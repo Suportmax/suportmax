@@ -3996,10 +3996,11 @@ function htmlOrcamentos(){
   </div>
 
   <div class="contagem" id="contagemOrc"></div>
-  <div class="tabela-wrap"><table>
+  <div class="tabela-wrap tabela-orc-desktop"><table>
     <thead><tr><th>Orçamento</th><th>Cliente</th><th>Subtotal</th><th>Total</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
     <tbody id="tabelaOrc"></tbody>
   </table></div>
+  <div class="orc-cards-mobile" id="cardsOrc"></div>
 
   <div class="nota-rodape" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
     <b>Como usar:</b> cadastre seus itens em <b>📦 Catálogo de produtos</b> e, ao montar o orçamento, é só escolhê-los no campo "Produto / serviço" — preço e descrição entram sozinhos.
@@ -4056,6 +4057,54 @@ function tabelaOrcHTML(){
   </tr>`).join('');
 }
 
+function cardsOrcHTML(){
+  const abaArquivados = filtroOrc.aba==='arquivados';
+  const todos = abaArquivados ? orcsArquivados() : orcsAtivos();
+  const l = listaOrcFiltrada();
+  if(!todos.length){
+    return `<div class="mobile-list-empty"><span class="big">${abaArquivados?'📦':'🧾'}</span>${abaArquivados?'Nenhum orçamento arquivado ainda.':'Nenhum orçamento criado ainda.'}</div>`;
+  }
+  if(!l.length) return `<div class="mobile-list-empty"><span class="big">🔍</span>Nenhum orçamento encontrado para essa busca/filtro.</div>`;
+  return l.map(o=>{
+    const os = osDeOrcamento(o.id);
+    const id = esc(String(o.id));
+    const acoes = `
+      <button class="btn sm primary" data-act="orc-ver" data-id="${id}">👁️ Visualizar</button>
+      <button class="btn sm ghost" data-act="orc-editar" data-id="${id}">✏️ Editar</button>
+      <details class="mobile-action-more">
+        <summary class="btn sm ghost">⋯ Mais ações</summary>
+        <div class="mobile-action-menu">
+          <button class="btn sm ghost" data-act="orc-link" data-id="${id}">🔗 Link público</button>
+          <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Cobrar por WhatsApp</button>
+          <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${o.status==='aprovado'?'':'opacity:.5'}">🛠️ Gerar ordem</button>
+          <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
+          <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
+          <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">📋 Duplicar</button>
+          <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${id}">💬 Enviar por WhatsApp</button>
+          <button class="btn sm ghost" data-act="orc-modelo" data-id="${id}">📝 Modelo de mensagem</button>
+          ${abaArquivados
+            ? `<button class="btn sm ghost" data-act="orc-desarquivar" data-id="${id}">↩️ Devolver à lista</button>`
+            : `<button class="btn sm ghost" data-act="orc-arquivar" data-id="${id}">📦 Arquivar</button>`}
+          <button class="btn sm del" data-act="orc-excluir" data-id="${id}">🗑️ Excluir</button>
+        </div>
+      </details>`;
+    return `<article class="mobile-record-card">
+      <div class="mobile-record-head">
+        <div><strong>${esc(o.numero||'—')}</strong><small>${fmtData(o.data)}${o.validade?` · válido até ${fmtData(o.validade)}`:''} · ${(o.itens||[]).length} item(ns)</small></div>
+        <strong class="mobile-record-total">${brl(totalOrc(o))}</strong>
+      </div>
+      <div class="mobile-record-details">
+        <div><span>Cliente</span><strong>${esc(nomeClienteOrc(o))}</strong><small>${esc((buscarCli(o.clienteId)||{}).empresa || o.clienteNome || '')}</small></div>
+        <div><span>Subtotal</span><strong>${brl(subtotalOrc(o))}</strong></div>
+      </div>
+      <div class="mobile-record-badges">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info">✍️ assinado</span>`:''}${os?`<span class="selo info">🛠️ ${esc(os.numero)}</span>`:''}${seloArquivado(o)}</div>
+      ${abaArquivados&&o.arquivadoMotivo?`<div class="mobile-record-note">${esc(o.arquivadoMotivo)}${o.arquivadoEm?' · '+esc(fmtDT(o.arquivadoEm)):''}</div>`:''}
+      <label class="mobile-record-status"><span>Status</span><select class="filtro" data-act="orc-status" data-id="${id}" title="Mudar status">${STATUS_ORC.map(s=>`<option value="${s.id}" ${o.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+      <div class="mobile-record-actions">${acoes}</div>
+    </article>`;
+  }).join('');
+}
+
 function ligarOrcamentos(){
   const b = document.getElementById('buscaOrc');
   b.addEventListener('input', ()=>{ filtroOrc.busca = b.value; atualizarTabelaOrc(); });
@@ -4080,6 +4129,8 @@ function ligarOrcamentos(){
 }
 function atualizarTabelaOrc(){
   document.getElementById('tabelaOrc').innerHTML = tabelaOrcHTML();
+  const cards = document.getElementById('cardsOrc');
+  if(cards) cards.innerHTML = cardsOrcHTML();
   const n = listaOrcFiltrada().length;
   const total = filtroOrc.aba==='arquivados' ? orcsArquivados().length : orcsAtivos().length;
   const el = document.getElementById('contagemOrc');
@@ -5062,10 +5113,11 @@ function htmlOrdens(){
   </div>
   <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px"></div>
   <div class="contagem" id="contOS"></div>
-  <div class="tabela-wrap"><table>
+  <div class="tabela-wrap tabela-os-desktop"><table>
     <thead><tr><th>Ordem</th><th>Cliente</th><th>Valor</th><th>Progresso</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
     <tbody id="tabelaOS"></tbody>
-  </table></div>`;
+  </table></div>
+  <div class="os-cards-mobile" id="cardsOS"></div>`;
 }
 function ligarOrdens(){
   const b = document.getElementById('buscaOS');
@@ -5126,9 +5178,46 @@ function tabelaOSHTML(){
     </tr>`;
   }).join('');
 }
+function cardsOSHTML(){
+  const todas = listaOrdens();
+  const l = listaOSFiltrada();
+  if(!todas.length) return `<div class="mobile-list-empty"><span class="big">🛠️</span>Nenhuma ordem de serviço ainda.<br>Crie uma ou converta um orçamento aprovado.</div>`;
+  if(!l.length) return `<div class="mobile-list-empty"><span class="big">🔍</span>Nenhuma ordem encontrada.</div>`;
+  return l.map(os=>{
+    const pr = osProgresso(os);
+    const venda = vendaDaOS(os);
+    const id = esc(String(os.id));
+    const fornecedor = os.fornecedorId&&buscarForn(os.fornecedorId);
+    return `<article class="mobile-record-card mobile-os-card" style="border-left:4px solid ${venda?'#10b981':'#ef4444'}">
+      <div class="mobile-record-head">
+        <div><strong>${esc(os.numero||'—')}</strong><small>${fmtData(os.data)}</small></div>
+        <strong class="mobile-record-total">${brl(totalOS(os))}</strong>
+      </div>
+      <div class="mobile-record-details">
+        <div><span>Cliente</span><strong>${esc(nomeClienteOrdem(os))}</strong><small>${esc((buscarCli(os.clienteId)||{}).empresa||'')}</small></div>
+        <div><span>Serviço</span><strong>${esc(os.descricao||'—')}</strong>${fornecedor?`<small>🚚 ${esc(fornecedor.nome)}</small>`:''}</div>
+      </div>
+      <div class="mobile-os-progress">${pr.total?`<span>${pr.feito}/${pr.total} etapas · ${pr.pct}%</span><div class="meta-barra"><i style="width:${pr.pct}%"></i></div>`:'<span class="mini">Sem checklist</span>'}</div>
+      <label class="mobile-record-status"><span>Status</span><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" data-act="os-status" data-id="${id}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+      <div class="mobile-record-actions">
+        <button class="btn sm primary" data-act="os-ver" data-id="${id}">👁️ Visualizar</button>
+        <button class="btn sm ghost" data-act="os-editar" data-id="${id}">✏️ Editar</button>
+        ${venda
+          ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
+          : `<button class="btn sm primary" data-act="os-venda" data-id="${id}">💰 Converter em venda</button>`}
+        <details class="mobile-action-more">
+          <summary class="btn sm ghost">⋯ Mais ações</summary>
+          <div class="mobile-action-menu"><button class="btn sm del" data-act="os-excluir" data-id="${id}">🗑️ Excluir ordem</button></div>
+        </details>
+      </div>
+    </article>`;
+  }).join('');
+}
 function atualizarTabelaOS(){
   const tb = document.getElementById('tabelaOS'); if(!tb) return;
   tb.innerHTML = tabelaOSHTML();
+  const cards = document.getElementById('cardsOS');
+  if(cards) cards.innerHTML = cardsOSHTML();
   const c = document.getElementById('contOS');
   if(c) c.textContent = `${listaOSFiltrada().length} de ${listaOrdens().length} ordem(ns)`;
 }

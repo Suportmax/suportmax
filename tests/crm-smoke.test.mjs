@@ -132,3 +132,73 @@ test('service contracts describe their items and identify the parties correctly'
   assert.match(context.legado, /prestação, pela CONTRATADA, dos serviços relacionados/);
   assert.match(context.legado, /SERVIÇOS CONTRATADOS\n1\. Suporte remoto — quantidade: 2/);
 });
+
+test('mobile quotation and service-order cards keep primary actions together', () => {
+  const app = read('CRM-basico.js');
+  const css = read('CRM-basico.css');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  const quotationContext = {
+    filtroOrc: { aba: 'ativos' },
+    STATUS_ORC: [{ id: 'novo', label: 'Novo' }],
+    orcsAtivos: () => [{ id: 'orc-1' }],
+    orcsArquivados: () => [],
+    listaOrcFiltrada: () => [{
+      id: 'orc-1', numero: 'ORC-001', data: '2026-12-10', clienteId: 'cli-1',
+      status: 'novo', itens: []
+    }],
+    osDeOrcamento: () => null,
+    esc: (value) => String(value ?? ''),
+    fmtData: (value) => value,
+    totalOrc: () => 120,
+    nomeClienteOrc: () => 'Cliente Exemplo',
+    buscarCli: () => ({ empresa: 'Empresa Exemplo' }),
+    subtotalOrc: () => 120,
+    brl: (value) => `R$ ${value}`,
+    seloValidade: () => '',
+    precisaNF: () => false,
+    badgeNF: () => '',
+    seloArquivado: () => '',
+    podeMarcarNF: () => false
+  };
+  runInNewContext(
+    `${getFunction('cardsOrcHTML')}\nglobalThis.resultado = cardsOrcHTML();`,
+    quotationContext
+  );
+  assert.match(quotationContext.resultado, /data-act="orc-ver"/);
+  assert.match(quotationContext.resultado, /data-act="orc-editar"/);
+  assert.match(quotationContext.resultado, /<details class="mobile-action-more">/);
+  assert.match(quotationContext.resultado, /data-act="orc-arquivar"/);
+
+  const orderContext = {
+    STATUS_OS: [{ id: 'aberta', label: 'Aberta' }],
+    listaOrdens: () => [{ id: 'os-1' }],
+    listaOSFiltrada: () => [{
+      id: 'os-1', numero: 'OS-001', data: '2026-12-10', clienteId: 'cli-1',
+      descricao: 'Suporte técnico', status: 'aberta'
+    }],
+    osProgresso: () => ({ feito: 0, total: 0, pct: 0 }),
+    vendaDaOS: () => null,
+    esc: (value) => String(value ?? ''),
+    buscarForn: () => null,
+    buscarCli: () => ({ empresa: 'Empresa Exemplo' }),
+    nomeClienteOrdem: () => 'Cliente Exemplo',
+    fmtData: (value) => value,
+    totalOS: () => 120,
+    brl: (value) => `R$ ${value}`
+  };
+  runInNewContext(
+    `${getFunction('cardsOSHTML')}\nglobalThis.resultado = cardsOSHTML();`,
+    orderContext
+  );
+  assert.match(orderContext.resultado, /data-act="os-ver"/);
+  assert.match(orderContext.resultado, /data-act="os-editar"/);
+  assert.match(orderContext.resultado, /data-act="os-venda"/);
+  assert.match(orderContext.resultado, /data-act="os-excluir"/);
+
+  assert.match(css, /\.tabela-orc-desktop,\.tabela-os-desktop\{display:none\}/);
+  assert.match(css, /\.orc-cards-mobile,\.os-cards-mobile\{display:flex/);
+});
