@@ -407,9 +407,14 @@ function resumoCaixa(){
   const recebido = orcs.reduce((s,o)=>s+pagoOrc(o),0);
   const aberto = orcs.reduce((s,o)=>s+abertoOrc(o),0);
   const vencido = contasReceber().filter(c=>c.vencido).reduce((s,c)=>s+c.aberto,0);
+  const aVencer30 = contasReceber().filter(c=>{
+    if(!c.venc) return false;
+    const dias=diasAte(c.venc);
+    return dias!=null&&dias>=0&&dias<=30;
+  }).reduce((s,c)=>s+c.aberto,0);
   const mesAtual = hojeISO().slice(0,7);
   const recebMes = orcs.reduce((s,o)=>s+pagamentosDe(o).filter(p=>String(p.data||'').slice(0,7)===mesAtual).reduce((a,p)=>a+(Number(p.valor)||0),0),0);
-  return {recebido, aberto, vencido, recebMes};
+  return {recebido, aberto, vencido, aVencer30, previsto:recebido+aberto, recebMes};
 }
 function addPagamento(orcId, valor, data, forma){
   const o = db.orcamentos.find(x=>x.id===orcId); if(!o) return;
@@ -892,13 +897,13 @@ async function carregarBackupsNuvem(){
     const {error:cleanupError}=await crmClient.rpc('crm_purge_old_backups');
     if(cleanupError) throw cleanupError;
     const {data,error}=await crmClient.from('crm_backups')
-      .select('id,created_at,snapshot_day')
+      .select('id,created_at,snapshot_day,backup_type')
       .order('created_at',{ascending:false})
       .limit(30);
     if(error) throw error;
     const backups=Array.isArray(data)?data:[];
     status.textContent=backups.length
-      ? `${backups.length} cópia(s) disponíveis · retenção de 30 dias`
+      ? `Última cópia ${backups[0].backup_type==='manual'?'manual':'automática'}: ${new Date(backups[0].created_at).toLocaleString('pt-BR')} · ${backups.length} disponível(is)`
       : 'Nenhuma cópia automática ainda.';
     status.className='nuvem-status '+(backups.length?'ok':'off');
     lista.innerHTML=backups.length?backups.map(b=>{
@@ -906,7 +911,7 @@ async function carregarBackupsNuvem(){
       const dataCriacao=Number.isNaN(criada.getTime())?'Data indisponível':criada.toLocaleString('pt-BR');
       const dia=String(b.snapshot_day||'').slice(0,10).split('-').reverse().join('/');
       return `<div class="linha-lista">
-        <div><div class="nm">Cópia de ${esc(dia||dataCriacao)}</div><div class="mt">Criada em ${esc(dataCriacao)}</div></div>
+        <div><div class="nm">Cópia ${b.backup_type==='manual'?'manual':'automática'} de ${esc(dia||dataCriacao)}</div><div class="mt">Criada em ${esc(dataCriacao)}</div></div>
         <button class="btn ghost sm" type="button" data-act="backup-nuvem-restaurar" data-id="${esc(b.id)}" aria-label="Restaurar cópia de ${esc(dia||dataCriacao)}">Restaurar</button>
       </div>`;
     }).join(''):'<p class="mini">A cópia inicial será criada antes da próxima alteração sincronizada.</p>';
@@ -919,6 +924,24 @@ async function carregarBackupsNuvem(){
     lista.innerHTML=precisaSchema
       ? '<p class="mini">Execute o arquivo <code>crm-schema.sql</code> no SQL Editor do Supabase para ativar os backups privados.</p>'
       : '<p class="mini">Confira sua conexão e toque em “Atualizar lista” para tentar novamente.</p>';
+  }
+}
+
+async function criarBackupNuvem(){
+  if(!crmClient||!nuvemLigada){ toast('Conecte-se à nuvem antes de criar um backup.','erro'); return; }
+  const btn=document.querySelector('[data-act="backup-nuvem-agora"]');
+  if(btn) btn.disabled=true;
+  try{
+    const {data,error}=await crmClient.rpc('crm_create_manual_backup');
+    if(error) throw error;
+    if(!Array.isArray(data)||!data.length||!data[0].id) throw new Error('O Supabase não confirmou a criação do backup.');
+    await carregarBackupsNuvem();
+    toast('Backup manual criado com segurança na nuvem.','ok');
+  }catch(e){
+    console.warn('Não foi possível criar o backup manual na nuvem.',e);
+    toast('Falha ao criar backup na nuvem: '+String(e&&e.message||e),'erro');
+  }finally{
+    if(btn) btn.disabled=false;
   }
 }
 
@@ -1863,6 +1886,16 @@ function render(){
 /* =========================================================
    PAINEL
    ========================================================= */
+function pendenciasPainel(){
+  const hoje=hojeISO();
+  return {
+    acompanhamentos:listaOrcamentos().filter(acompanhamentoOrcPendente),
+    ordensAtrasadas:listaOrdens().filter(o=>o.prazo&&o.prazo<hoje&&!['concluida','cancelada','vendida'].includes(o.status)),
+    cobrancasAtrasadas:contasReceber().filter(c=>c.vencido),
+    contratosProximos:contratosVencendo(15),
+    tarefasPendentes:listaTarefas().filter(t=>!t.arquivada&&statusTarefa(t)!=='concluida'&&t.data&&t.data<=hoje)
+  };
+}
 function htmlPainel(){
   const t = db.clientes.length;
   const negoc = db.clientes.filter(c=>['negociando','orcamento','visita'].includes(stageNormal(c.status))).length;
@@ -1887,7 +1920,10 @@ function htmlPainel(){
     const venc = orcamentosVencendo(5);
     const nfp = listaOrcamentos().filter(nfPendente);
     const osab = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
-    if(!venc.length && !nfp.length && !osab.length) return '';
+    const pendencias=pendenciasPainel();
+    if(!venc.length&&!nfp.length&&!osab.length&&!pendencias.acompanhamentos.length
+      &&!pendencias.ordensAtrasadas.length&&!pendencias.cobrancasAtrasadas.length
+      &&!pendencias.contratosProximos.length&&!pendencias.tarefasPendentes.length) return '';
     if(!cartaoLigado('atencao')) return '';
     return `<div class="card painel-atencao">
       <div class="card-h"><h2>Precisa da sua atenção</h2></div>
@@ -1895,6 +1931,11 @@ function htmlPainel(){
         ${venc.length?`<div><span class="selo vence">⏳ ${venc.length} orçamento(s) vencendo/vencido(s)</span><span class="mini">${venc.slice(0,3).map(o=>esc(o.numero)).join(' · ')}</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
         ${nfp.length?`<div><span class="selo vence">📄 ${nfp.length} NF pendente(s) de emissão</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
         ${osab.length?`<div><span class="selo info">🛠️ ${osab.length} ordem(ns) de serviço em aberto</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
+        ${pendencias.acompanhamentos.length?`<div><span class="selo vence">⏰ ${pendencias.acompanhamentos.length} retorno(s) de orçamento para hoje/atrasado(s)</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
+        ${pendencias.ordensAtrasadas.length?`<div><span class="selo vence">🚨 ${pendencias.ordensAtrasadas.length} ordem(ns) com prazo vencido</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
+        ${pendencias.cobrancasAtrasadas.length?`<div><span class="selo vence">💰 ${pendencias.cobrancasAtrasadas.length} conta(s) a receber vencida(s)</span><button class="link-btn" data-go="financeiro">Ver →</button></div>`:''}
+        ${pendencias.contratosProximos.length?`<div><span class="selo vence">📄 ${pendencias.contratosProximos.length} contrato(s) vencido(s) ou vencendo em 15 dias</span><button class="link-btn" data-go="contratos">Ver →</button></div>`:''}
+        ${pendencias.tarefasPendentes.length?`<div><span class="selo info">📋 ${pendencias.tarefasPendentes.length} tarefa(s) pendente(s) para hoje ou atrasada(s)</span><button class="link-btn" data-go="tarefas">Ver →</button></div>`:''}
       </div>
     </div>`;
   })();
@@ -2239,7 +2280,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='orc-nf') formNotaFiscal(id);
   else if(btn.dataset.act==='orc-link') mostrarLinkOrc(id);
   else if(btn.dataset.act==='orc-os') converterOrcEmOS(id);
-  else if(btn.dataset.act==='orc-zap-fup') enviarFollowupZap(id);
+  else if(btn.dataset.act==='orc-zap-fup') acompanharOrcamento(id);
   else if(btn.dataset.act==='orc-arquivar'){
     const o = buscarOrc(id); if(!o) return;
     o.arquivado = true;
@@ -2363,6 +2404,7 @@ document.getElementById('view').addEventListener('click', e=>{
   /* Dados: backup interno, etiquetas, auditoria */
   else if(btn.dataset.act==='backup-restaurar') restaurarBackup(id);
   else if(btn.dataset.act==='backup-nuvem-atualizar') carregarBackupsNuvem();
+  else if(btn.dataset.act==='backup-nuvem-agora') criarBackupNuvem();
   else if(btn.dataset.act==='backup-nuvem-restaurar') restaurarBackupNuvem(id);
   else if(btn.dataset.act==='backups-limpar'){
     if(!confirm('Excluir TODOS os backups internos armazenados neste navegador? Essa ação não afeta backups JSON baixados no PC.')) return;
@@ -4022,7 +4064,7 @@ function tabelaOrcHTML(){
     <td>
       <div class="nm">${esc(o.numero||'—')}</div>
       <div class="mt">${fmtData(o.data)}${o.validade?` · válido até ${fmtData(o.validade)}`:''} · ${(o.itens||[]).length} item(ns)</div>
-      <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info" title="Assinado por ${esc(o.assinatura.nome||'cliente')} em ${fmtData(o.assinatura.data)}">✍️ assinado</span>`:''}${osDeOrcamento(o.id)?`<span class="selo info">🛠️ ${esc(osDeOrcamento(o.id).numero)}</span>`:''}${seloArquivado(o)}</div>
+      <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info" title="Assinado por ${esc(o.assinatura.nome||'cliente')} em ${fmtData(o.assinatura.data)}">✍️ assinado</span>`:''}${o.acompanhamento&&o.acompanhamento.proximoContato?`<span class="selo ${diasAte(o.acompanhamento.proximoContato)<0?'vence':'info'}">⏰ Retorno ${fmtData(o.acompanhamento.proximoContato)}</span>`:''}${osDeOrcamento(o.id)?`<span class="selo info">🛠️ ${esc(osDeOrcamento(o.id).numero)}</span>`:''}${seloArquivado(o)}</div>
       ${abaArquivados && o.arquivadoMotivo?`<div class="mt">${esc(o.arquivadoMotivo)}${o.arquivadoEm?' · '+esc(fmtDT(o.arquivadoEm)):''}</div>`:''}
     </td>
     <td>
@@ -4040,7 +4082,7 @@ function tabelaOrcHTML(){
       <div class="acoes">
         <button class="icon-btn" title="Ver / Imprimir" data-act="orc-ver" data-id="${o.id}">👁️</button>
         <button class="icon-btn" title="Link público para o cliente" data-act="orc-link" data-id="${o.id}">🔗</button>
-        <button class="icon-btn" title="Cobrar / acompanhar por WhatsApp" data-act="orc-zap-fup" data-id="${o.id}">🔔</button>
+        <button class="icon-btn" title="Registrar acompanhamento e preparar WhatsApp" data-act="orc-zap-fup" data-id="${o.id}">🔔</button>
         <button class="icon-btn${o.status==='aprovado'?' ok-on':''}" title="${o.status==='aprovado'?'Gerar ordem de serviço':'Só em orçamentos aprovados'}" data-act="orc-os" data-id="${o.id}" style="${o.status==='aprovado'?'':'opacity:.35'}">🛠️</button>
         <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
         <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
@@ -4075,7 +4117,7 @@ function cardsOrcHTML(){
         <summary class="btn sm ghost">⋯ Mais ações</summary>
         <div class="mobile-action-menu">
           <button class="btn sm ghost" data-act="orc-link" data-id="${id}">🔗 Link público</button>
-          <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Cobrar por WhatsApp</button>
+          <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Acompanhar / WhatsApp</button>
           <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${o.status==='aprovado'?'':'opacity:.5'}">🛠️ Gerar ordem</button>
           <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
           <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
@@ -4097,7 +4139,7 @@ function cardsOrcHTML(){
         <div><span>Cliente</span><strong>${esc(nomeClienteOrc(o))}</strong><small>${esc((buscarCli(o.clienteId)||{}).empresa || o.clienteNome || '')}</small></div>
         <div><span>Subtotal</span><strong>${brl(subtotalOrc(o))}</strong></div>
       </div>
-      <div class="mobile-record-badges">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info">✍️ assinado</span>`:''}${os?`<span class="selo info">🛠️ ${esc(os.numero)}</span>`:''}${seloArquivado(o)}</div>
+      <div class="mobile-record-badges">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info">✍️ assinado</span>`:''}${o.acompanhamento&&o.acompanhamento.proximoContato?`<span class="selo ${diasAte(o.acompanhamento.proximoContato)<0?'vence':'info'}">⏰ Retorno ${fmtData(o.acompanhamento.proximoContato)}</span>`:''}${os?`<span class="selo info">🛠️ ${esc(os.numero)}</span>`:''}${seloArquivado(o)}</div>
       ${abaArquivados&&o.arquivadoMotivo?`<div class="mobile-record-note">${esc(o.arquivadoMotivo)}${o.arquivadoEm?' · '+esc(fmtDT(o.arquivadoEm)):''}</div>`:''}
       <label class="mobile-record-status"><span>Status</span><select class="filtro" data-act="orc-status" data-id="${id}" title="Mudar status">${STATUS_ORC.map(s=>`<option value="${s.id}" ${o.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
       <div class="mobile-record-actions">${acoes}</div>
@@ -5085,6 +5127,74 @@ function valorServicoOS(os){ return Math.max(0, Number(os && os.valor)||0); }
 /* Total da OS = soma dos itens + valor de serviço avulso (OS antigas, sem itens, valem só o valor) */
 function totalOS(os){ return Math.max(0, subtotalOS(os) + valorServicoOS(os)); }
 function vendaDaOS(os){ return (os && os.venda && (os.venda.id||os.venda.lancamentoId)) ? os.venda : null; }
+const BUCKET_FOTOS_OS = 'crm-os-fotos';
+function comprimirFotoOS(file){
+  return new Promise((resolve,reject)=>{
+    if(!file||!/^image\//.test(file.type)){ reject(new Error('Escolha um arquivo de imagem.')); return; }
+    if(file.size>15*1024*1024){ reject(new Error('A foto original deve ter até 15 MB.')); return; }
+    const leitor=new FileReader();
+    leitor.onerror=()=>reject(new Error('Não foi possível ler a foto.'));
+    leitor.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error('A imagem está inválida ou não pode ser aberta.'));
+      img.onload=()=>{
+        let w=img.naturalWidth,h=img.naturalHeight;
+        if(!w||!h){reject(new Error('A imagem não possui dimensões válidas.'));return;}
+        const max=1600,escala=Math.min(1,max/Math.max(w,h));
+        w=Math.round(w*escala);h=Math.round(h*escala);
+        const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+        const ctx=canvas.getContext('2d');
+        if(!ctx){reject(new Error('Não foi possível processar a foto neste aparelho.'));return;}
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0,w,h);
+        canvas.toBlob(blob=>{
+          if(!blob){reject(new Error('Não foi possível comprimir a foto.'));return;}
+          if(blob.size>5*1024*1024){reject(new Error('A foto comprimida excedeu o limite de 5 MB.'));return;}
+          resolve(blob);
+        },'image/jpeg',0.78);
+      };
+      img.src=String(leitor.result||'');
+    };
+    leitor.readAsDataURL(file);
+  });
+}
+async function enviarFotosPendentesOS(osId,fotos){
+  if(!fotos.length) return [];
+  if(!navigator.onLine||!crmClient||!nuvemLigada) throw new Error('Conecte-se à nuvem para enviar as fotos da ordem.');
+  const {data:userData,error:userError}=await crmClient.auth.getUser();
+  if(userError) throw userError;
+  const userId=userData&&userData.user&&userData.user.id;
+  if(!userId) throw new Error('Não foi possível confirmar a conta para proteger as fotos.');
+  const storage=crmClient.storage.from(BUCKET_FOTOS_OS);
+  const enviados=[];
+  const referencias=[];
+  for(const foto of fotos){
+    const path=`${userId}/${osId}/${uid()}.jpg`;
+    const {error}=await storage.upload(path,foto.blob,{contentType:'image/jpeg',upsert:false});
+    if(error){
+      if(enviados.length){
+        const {error:cleanupError}=await storage.remove(enviados);
+        if(cleanupError) console.warn('Não foi possível remover todas as fotos parciais após falha no envio.',cleanupError);
+      }
+      throw error;
+    }
+    enviados.push(path);
+    referencias.push({id:foto.id,etapa:foto.etapa,path,criadaEm:agoraDT()});
+  }
+  return referencias;
+}
+async function urlsFotosOS(fotos){
+  const validas=(Array.isArray(fotos)?fotos:[]).filter(f=>f&&f.path);
+  if(!validas.length) return [];
+  if(!navigator.onLine||!crmClient||!nuvemLigada) throw new Error('Conecte-se à nuvem para abrir as fotos da ordem.');
+  const {data,error}=await crmClient.storage.from(BUCKET_FOTOS_OS)
+    .createSignedUrls(validas.map(f=>f.path),3600);
+  if(error) throw error;
+  return validas.map((foto,i)=>{
+    const signed=data&&data[i]&&data[i].signedUrl;
+    if(!signed) throw new Error('O Supabase não retornou o acesso temporário a uma das fotos.');
+    return {...foto,url:signed};
+  });
+}
 
 function htmlOrdens(){
   const todas = listaOrdens().slice().sort((a,b)=>String(b.criadoEm||b.data||'').localeCompare(String(a.criadoEm||a.data||'')));
@@ -5225,12 +5335,16 @@ function atualizarTabelaOS(){
 function formOrdem(id){
   const os = id ? buscarOrdem(id) : null;
   if(id && !os) return;
+  const idOSForm=os?os.id:uid();
   const v = os ? JSON.parse(JSON.stringify(os)) : {
     id:null, numero:'', clienteId:'', clienteNome:'', orcamentoId:'', data:hojeISO(),
     status:'aberta', valor:0, descricao:'', responsavel:'', fornecedorId:'', prazo:'', obs:'', checklist:[], itens:[]
   };
   if(!Array.isArray(v.checklist)) v.checklist = [];
   if(!Array.isArray(v.itens)) v.itens = [];
+  v.fotos=Array.isArray(v.fotos)?v.fotos.filter(f=>f&&typeof f==='object'&&f.path)
+    .map(f=>({...f,id:f.id||uid(),etapa:f.etapa==='depois'?'depois':'antes'})):[];
+  const fotosPendentes=[];
   const clientes = db.clientes.slice().sort(ordenarPorNome);
   const orcsAprov = listaOrcamentos().filter(o=>o.status==='aprovado');
   const UN = ['un','cx','kg','m','m²','h','hora','serviço','pacote'];
@@ -5303,6 +5417,28 @@ function formOrdem(id){
             </div>
           </div>
 
+          <div class="subtitulo">📷 Fotos do serviço</div>
+          <div class="campo full">
+            <p class="mini">Fotos comprimidas e privadas na nuvem. O envio exige internet e cada ordem aceita até 6 fotos. Remover da ordem não apaga o arquivo, preservando cópias históricas.</p>
+            <div class="os-foto-acoes">
+              <input type="file" id="osFotoAntes" accept="image/*" capture="environment" hidden>
+              <button type="button" class="btn ghost sm" id="btnOsFotoAntes">📷 Foto do antes</button>
+              <input type="file" id="osFotoDepois" accept="image/*" capture="environment" hidden>
+              <button type="button" class="btn ghost sm" id="btnOsFotoDepois">📷 Foto do depois</button>
+            </div>
+            <div class="os-fotos-lista" id="osFotosLista" aria-live="polite"></div>
+          </div>
+
+          <div class="subtitulo">✍️ Assinatura do cliente</div>
+          <div class="campo full">
+            <p class="mini">Assinatura opcional, salva com os dados privados desta ordem.</p>
+            <canvas id="assinaturaOS" class="os-assinatura-canvas" aria-label="Campo para assinatura do cliente"></canvas>
+            <div class="os-assinatura-acoes">
+              <button type="button" class="btn ghost sm" id="btnLimparAssinaturaOS">🗑️ Limpar assinatura</button>
+              <span class="mini">Desenhe com o dedo ou mouse. Para trocar uma assinatura existente, limpe antes.</span>
+            </div>
+          </div>
+
           <div class="subtitulo">📝 Observações</div>
           <div class="campo full"><textarea name="obs" maxlength="1200" placeholder="Materiais, garantia, detalhes...">${esc(v.obs||'')}</textarea></div>
         </div>
@@ -5341,6 +5477,109 @@ function formOrdem(id){
     renderCheck();
   };
   document.getElementById('novoCheck').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); document.getElementById('btnAddCheck').click(); } });
+
+  const fotosLista=document.getElementById('osFotosLista');
+  let fotosRenderSeq=0;
+  async function atualizarFotosOS(){
+    const seq=++fotosRenderSeq;
+    let urls=[];
+    let erroFotos='';
+    if(v.fotos.length){
+      try{ urls=await urlsFotosOS(v.fotos); }
+      catch(err){
+        console.warn('Não foi possível carregar as fotos da ordem.',err);
+        erroFotos='Não foi possível carregar as fotos da nuvem. Verifique a conexão e a configuração do Supabase Storage.';
+      }
+    }
+    if(seq!==fotosRenderSeq) return;
+    const urlPorId=new Map(urls.map(f=>[f.id,f.url]));
+    fotosLista.innerHTML=(erroFotos?`<p class="mini os-fotos-erro">${esc(erroFotos)}</p>`:'')
+      +v.fotos.map(f=>`<div class="os-foto-item">
+        <div class="os-foto-mini">${urlPorId.has(f.id)?`<img src="${esc(urlPorId.get(f.id))}" alt="Foto ${f.etapa==='antes'?'do antes':'do depois'}">`:'<span>☁️</span>'}</div>
+        <span>${f.etapa==='antes'?'Antes':'Depois'}</span>
+        <button type="button" class="icon-btn del" data-os-foto-remover="${esc(f.id)}" aria-label="Remover foto">×</button>
+      </div>`).join('')
+      +fotosPendentes.map(f=>`<div class="os-foto-item">
+        <div class="os-foto-mini"><img src="${esc(f.preview)}" alt="Prévia da foto ${f.etapa==='antes'?'do antes':'do depois'}"></div>
+        <span>${f.etapa==='antes'?'Antes':'Depois'} · nova</span>
+        <button type="button" class="icon-btn del" data-os-foto-remover="${esc(f.id)}" aria-label="Remover foto">×</button>
+      </div>`).join('');
+  }
+  function configurarFotoOS(etapa){
+    const input=document.getElementById(etapa==='antes'?'osFotoAntes':'osFotoDepois');
+    const botao=document.getElementById(etapa==='antes'?'btnOsFotoAntes':'btnOsFotoDepois');
+    botao.onclick=()=>input.click();
+    input.onchange=async()=>{
+      const file=input.files&&input.files[0];
+      input.value='';
+      if(!file) return;
+      if(v.fotos.length+fotosPendentes.length>=6){toast('Cada ordem aceita no máximo 6 fotos.','aviso');return;}
+      try{
+        const blob=await comprimirFotoOS(file);
+        fotosPendentes.push({id:uid(),etapa,blob,preview:URL.createObjectURL(blob)});
+        await atualizarFotosOS();
+        toast('Foto pronta. Será enviada ao salvar a ordem.','ok');
+      }catch(err){
+        toast('Não foi possível preparar a foto: '+String(err&&err.message||err),'erro');
+      }
+    };
+  }
+  configurarFotoOS('antes');
+  configurarFotoOS('depois');
+  fotosLista.addEventListener('click',e=>{
+    const btn=e.target.closest('[data-os-foto-remover]');
+    if(!btn) return;
+    const idFoto=btn.dataset.osFotoRemover;
+    const existente=v.fotos.find(f=>f.id===idFoto);
+    if(existente){
+      v.fotos=v.fotos.filter(f=>f.id!==idFoto);
+    }else{
+      const pendente=fotosPendentes.find(f=>f.id===idFoto);
+      if(pendente) URL.revokeObjectURL(pendente.preview);
+      fotosPendentes.splice(0,fotosPendentes.length,...fotosPendentes.filter(f=>f.id!==idFoto));
+    }
+    atualizarFotosOS();
+  });
+  atualizarFotosOS();
+  function limparPreviewsFotosOS(){ fotosPendentes.forEach(f=>URL.revokeObjectURL(f.preview)); }
+  modal.querySelectorAll('[data-fechar]').forEach(btn=>btn.addEventListener('click',limparPreviewsFotosOS));
+
+  const canvasAssinatura=document.getElementById('assinaturaOS');
+  canvasAssinatura.width=900;
+  canvasAssinatura.height=360;
+  const ctxAssinatura=canvasAssinatura.getContext('2d');
+  let assinaturaAlterada=false;
+  let assinaturaApagada=false;
+  let desenhandoAssinatura=false;
+  ctxAssinatura.strokeStyle='#111827';
+  ctxAssinatura.lineWidth=6;
+  ctxAssinatura.lineCap='round';
+  ctxAssinatura.lineJoin='round';
+  if(v.assinaturaCliente){
+    const imagemAssinatura=new Image();
+    imagemAssinatura.onload=()=>ctxAssinatura.drawImage(imagemAssinatura,0,0,canvasAssinatura.width,canvasAssinatura.height);
+    imagemAssinatura.src=v.assinaturaCliente;
+  }
+  const pontoAssinatura=e=>{
+    const rect=canvasAssinatura.getBoundingClientRect();
+    return {x:(e.clientX-rect.left)*canvasAssinatura.width/rect.width,y:(e.clientY-rect.top)*canvasAssinatura.height/rect.height};
+  };
+  canvasAssinatura.addEventListener('pointerdown',e=>{
+    e.preventDefault();desenhandoAssinatura=true;assinaturaAlterada=true;assinaturaApagada=false;
+    canvasAssinatura.setPointerCapture(e.pointerId);
+    const p=pontoAssinatura(e);ctxAssinatura.beginPath();ctxAssinatura.moveTo(p.x,p.y);ctxAssinatura.lineTo(p.x+0.1,p.y+0.1);ctxAssinatura.stroke();
+  });
+  canvasAssinatura.addEventListener('pointermove',e=>{
+    if(!desenhandoAssinatura) return;
+    const p=pontoAssinatura(e);ctxAssinatura.lineTo(p.x,p.y);ctxAssinatura.stroke();
+  });
+  const terminarAssinatura=()=>{desenhandoAssinatura=false;};
+  canvasAssinatura.addEventListener('pointerup',terminarAssinatura);
+  canvasAssinatura.addEventListener('pointercancel',terminarAssinatura);
+  document.getElementById('btnLimparAssinaturaOS').onclick=()=>{
+    ctxAssinatura.clearRect(0,0,canvasAssinatura.width,canvasAssinatura.height);
+    assinaturaAlterada=true;assinaturaApagada=true;
+  };
 
   /* ---------- Itens: produtos e serviços da OS ---------- */
   const tbodyOS = document.getElementById('itensOSBody');
@@ -5493,7 +5732,7 @@ function formOrdem(id){
     inpBuscaCliOS.addEventListener('input', ()=>filtrarOpcoesCliente(inpBuscaCliOS, selCliOS, dicaBuscaCliOS));
   }
 
-  document.getElementById('fOS').onsubmit = e=>{
+  document.getElementById('fOS').onsubmit = async e=>{
     e.preventDefault();
     const f = new FormData(e.target);
     const clienteId = String(f.get('clienteId')||'');
@@ -5503,6 +5742,12 @@ function formOrdem(id){
       .map(i=>({id:i.id||uid(), produtoId:i.produtoId||'', desc:String(i.desc).trim(),
                 qtd:Math.max(0,Number(i.qtd)||0), unit:Math.max(0,Number(i.unit)||0),
                 descItem:Math.max(0,Number(i.descItem)||0), descTipo:(i.descTipo==='R$'?'R$':'%')}));
+    let fotosEnviadas=[];
+    try{ fotosEnviadas=await enviarFotosPendentesOS(idOSForm,fotosPendentes); }
+    catch(err){ toast('Não foi possível salvar as fotos: '+String(err&&err.message||err),'erro'); return; }
+    const assinaturaCliente=assinaturaAlterada
+      ? (assinaturaApagada?'':canvasAssinatura.toDataURL('image/png'))
+      : (v.assinaturaCliente||'');
     const dados = {
       clienteId,
       clienteNome:(buscarCli(clienteId)||{}).nome||'',
@@ -5515,12 +5760,15 @@ function formOrdem(id){
       descricao:String(f.get('descricao')||'').trim(),
       obs:String(f.get('obs')||'').trim(),
       checklist:v.checklist,
+      fotos:[...v.fotos,...fotosEnviadas],
+      assinaturaCliente,
+      assinaturaData:assinaturaCliente?(assinaturaAlterada?hojeISO():(v.assinaturaData||'')):'',
       itens
     };
     let osSalvo;
     if(os){ Object.assign(os, dados); osSalvo = os; toast('Ordem de serviço atualizada.'); }
     else{
-      osSalvo = {id:uid(), criadoEm:agoraDT(), numero:novoNumeroOS(),
+      osSalvo = {id:idOSForm, criadoEm:agoraDT(), numero:novoNumeroOS(),
         orcamentoId:v.orcamentoId||'', ...dados};
       listaOrdens().unshift(osSalvo);
       toast('Ordem de serviço criada!');
@@ -5528,11 +5776,11 @@ function formOrdem(id){
     /* Serviço concluído/vendido: o orçamento vinculado vai para a aba Arquivados */
     if(osSalvo.status==='concluida') arquivarOrcamento(osSalvo, 'Serviço concluído');
     else if(osSalvo.status==='vendida') arquivarOrcamento(osSalvo, 'Serviço vendido');
-    salvar(); fecharModal(); view='ordens'; render();
+    salvar(); limparPreviewsFotosOS(); fecharModal(); view='ordens'; render();
   };
 }
 
-function osDocHTML(os){
+function osDocHTML(os,fotos){
   const em = db.emissor || emissorVazio();
   const c = buscarCli(os.clienteId);
   const pr = osProgresso(os);
@@ -5574,6 +5822,7 @@ function osDocHTML(os){
     ${pr.total?`<div class="obs"><b>Checklist (${pr.feito}/${pr.total} — ${pr.pct}%):</b><br>
       ${(os.checklist||[]).map(i=>`${i.feito?'☑':'☐'} ${esc(i.tarefa)}`).join('<br>')}</div>`:''}
     ${os.obs?`<div class="obs"><b>Observações:</b><br>${esc(os.obs)}</div>`:''}
+    ${fotos&&fotos.length?`<div class="os-doc-fotos"><b>Fotos do serviço</b><div>${fotos.map(f=>`<figure><img src="${esc(f.url)}" alt="Foto do ${f.etapa==='depois'?'depois':'antes'}"><figcaption>${f.etapa==='depois'?'Depois':'Antes'}</figcaption></figure>`).join('')}</div></div>`:''}
     <div style="margin-top:9px">
       ${itensOS(os).length?`<div class="tot-line"><span>SUBTOTAL DOS ITENS</span><b>${brl(subtotalOS(os))}</b></div>`:''}
       ${valorServicoOS(os)>0?`<div class="tot-line"><span>${itensOS(os).length?'SERVIÇO AVULSO':'VALOR DO SERVIÇO'}</span><b>${brl(valorServicoOS(os))}</b></div>`:''}
@@ -5581,18 +5830,24 @@ function osDocHTML(os){
     </div>
     ${vendaDaOS(os)?`<div class="obs" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534"><b>Vendida:</b> ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${esc(os.venda.forma)}`:''}${os.venda.numero?` · pedido nº ${esc(os.venda.numero)}`:''}</div>`:''}
     <div class="assinaturas">
-      <div>Assinatura do cliente</div>
+      <div>${os.assinaturaCliente?`<img class="os-assinatura-impressa" src="${esc(os.assinaturaCliente)}" alt="Assinatura do cliente"><div>Assinatura do cliente${os.assinaturaData?' · '+fmtData(os.assinaturaData):''}</div>`:'Assinatura do cliente'}</div>
       <div>Responsável técnico</div>
     </div>
     <div class="rodape-doc"><div>Emitido em ${fmtData(hojeISO())} · Ordem de serviço ${esc(os.numero||'')}</div></div>`;
 }
-function verOrdem(id){
+async function verOrdem(id){
   const os = buscarOrdem(id); if(!os) return;
-  espelharDoc(osDocHTML(os));   /* Ctrl+P no PC imprime só a OS, sem botões por cima do preço */
+  let fotos=[];
+  if(Array.isArray(os.fotos)&&os.fotos.length){
+    try{ fotos=await urlsFotosOS(os.fotos); }
+    catch(err){ console.warn('Não foi possível abrir as fotos da ordem.',err); toast('A ordem será aberta sem as fotos: '+String(err&&err.message||err),'aviso'); }
+  }
+  const documento=osDocHTML(os,fotos);
+  espelharDoc(documento);   /* Ctrl+P no PC imprime só a OS, sem botões por cima do preço */
   abrirModal(`
     <div class="modal-h"><h2>🛠️ Ordem de serviço</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b">
-      <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${osDocHTML(os)}</div>
+      <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${documento}</div>
     </div>
     <div class="modal-f">
       <button type="button" class="btn ghost" id="btnEditOS">✏️ Editar</button>
@@ -5608,11 +5863,11 @@ function verOrdem(id){
   if(btnCompOS) btnCompOS.onclick = ()=>{ fecharModal(); verComprovanteOS(id); };
   const btnVendaOS = document.getElementById('btnVendaOS');
   if(btnVendaOS) btnVendaOS.onclick = ()=>{ fecharModal(); converterOSemVenda(id); };
-  document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(osDocHTML(os));
+  document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(documento);
 }
-function excluirOrdem(id){
+async function excluirOrdem(id){
   const os = buscarOrdem(id); if(!os) return;
-  if(!confirm(`Excluir a ordem de serviço ${os.numero}?`)) return;
+  if(!confirm(`Excluir a ordem de serviço ${os.numero}? As fotos continuarão privadas na nuvem para preservar cópias históricas.`)) return;
   db.ordens = listaOrdens().filter(x=>x.id!==id);
   salvar(); render(); toast('Ordem de serviço excluída.');
 }
@@ -5846,6 +6101,62 @@ function enviarFollowupZap(id, ehCliente){
   const tel = telZap(c&&c.telefone);
   if(!tel){ toast('Este cliente não tem telefone cadastrado.','erro'); return; }
   window.open('https://wa.me/'+tel+'?text='+encodeURIComponent(textoFollowupOrc(o)),'_blank','noopener');
+}
+function acompanhamentoOrcPendente(o){
+  const acompanhamento=o&&o.acompanhamento;
+  if(!acompanhamento||!acompanhamento.proximoContato||['aprovado','entregue','recusado','cancelado'].includes(o.status)) return false;
+  const dias=diasAte(acompanhamento.proximoContato);
+  return Number.isFinite(dias)&&dias<=0;
+}
+function acompanharOrcamento(id){
+  const o=buscarOrc(id); if(!o) return;
+  const a=o.acompanhamento||{};
+  abrirModal(`
+    <form id="fAcompanhamentoOrc">
+      <div class="modal-h"><h2>⏰ Acompanhar orçamento ${esc(o.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-b">
+        <p class="mini">A mensagem abre no WhatsApp para você revisar e enviar. O CRM só registra o contato quando você confirmar abaixo.</p>
+        <div class="form-grid">
+          <div class="campo"><label>Último contato</label><input type="date" name="ultimoContato" value="${esc(a.ultimoContato||'')}"></div>
+          <div class="campo"><label>Próximo retorno</label><input type="date" name="proximoContato" value="${esc(a.proximoContato||'')}"></div>
+          <div class="campo full"><label>Próxima ação / observação</label><input name="nota" maxlength="180" value="${esc(a.nota||'')}" placeholder="Ex.: confirmar aprovação na sexta-feira"></div>
+          <div class="campo full"><label>Mensagem para revisar no WhatsApp</label><textarea id="textoFollowupOrc" rows="6">${esc(textoFollowupOrc(o))}</textarea></div>
+        </div>
+      </div>
+      <div class="modal-f">
+        <button type="button" class="btn ghost" id="btnAbrirZapFollowup">💬 Abrir WhatsApp</button>
+        <button type="button" class="btn ghost" id="btnMarcarContatoOrc">✅ Marcar contato feito hoje</button>
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primary">Salvar acompanhamento</button>
+      </div>
+    </form>`);
+  modal.querySelectorAll('[data-fechar]').forEach(btn=>btn.onclick=fecharModal);
+  const form=document.getElementById('fAcompanhamentoOrc');
+  const salvarAcompanhamento=(marcarContato)=>{
+    const f=new FormData(form);
+    o.acompanhamento={
+      ultimoContato:marcarContato?hojeISO():String(f.get('ultimoContato')||''),
+      proximoContato:String(f.get('proximoContato')||''),
+      nota:String(f.get('nota')||'').trim()
+    };
+    o.atualizadoEm=agoraDT();
+    auditar('orcamento',`Acompanhamento do orçamento ${o.numero||''} atualizado`);
+    salvar();
+    fecharModal();
+    view='orcamentos';
+    render();
+    toast(marcarContato?'Contato registrado.':'Acompanhamento salvo.','ok');
+  };
+  form.onsubmit=e=>{e.preventDefault();salvarAcompanhamento(false);};
+  document.getElementById('btnMarcarContatoOrc').onclick=()=>salvarAcompanhamento(true);
+  document.getElementById('btnAbrirZapFollowup').onclick=()=>{
+    const cliente=buscarCli(o.clienteId);
+    const tel=telZap(cliente&&cliente.telefone);
+    if(!tel){toast('Este cliente não tem telefone cadastrado.','erro');return;}
+    const texto=document.getElementById('textoFollowupOrc').value.trim();
+    if(!texto){toast('Escreva uma mensagem antes de abrir o WhatsApp.','erro');return;}
+    window.open('https://wa.me/'+tel+'?text='+encodeURIComponent(texto),'_blank','noopener');
+  };
 }
 
 /* =========================================================
@@ -7058,6 +7369,17 @@ function relOrdensVendidas(){
     return true;
   });
 }
+function relOrdensComLucro(){
+  const {ini,fim,cliente}=relFiltro;
+  return listaOrdens().filter(o=>{
+    if(!['vendida','concluida'].includes(o.status)) return false;
+    if(cliente!=='todos'&&o.clienteId!==cliente) return false;
+    const data=dataVendaOS(o);
+    if(ini&&data<ini) return false;
+    if(fim&&data>fim) return false;
+    return true;
+  }).sort((a,b)=>dataVendaOS(b).localeCompare(dataVendaOS(a)));
+}
 /* =========================================================
    FINANCEIRO — contas a receber, pagamentos e fluxo de caixa
    ========================================================= */
@@ -7082,9 +7404,11 @@ function htmlFinanceiro(){
   }).reduce((s,o)=>s+pagamentosDe(o).filter(p=>String(p.data||'').slice(0,7)===mesAtual).reduce((a,p)=>a+(Number(p.valor)||0),0),0);
   return `
   <div class="grid-stats">
+    ${stat('Total previsto', brl(r.previsto), '📊')}
     ${stat('Recebido (orçamentos)', brl(r.recebido), '💵')}
     ${stat('Recebido no mês', brl(recebMesFechado), '📅')}
     ${stat('Em aberto', brl(r.aberto), '⏳', r.aberto>0)}
+    ${stat('A vencer em 30 dias', brl(r.aVencer30), '🗓️')}
     ${stat('Vencido', brl(r.vencido), '🚨', r.vencido>0)}
     ${stat('Saldo do mês (caixa)', brl(recebMesFechado + manualMes.saldo), '🧮', (recebMesFechado + manualMes.saldo)<0)}
   </div>
@@ -7828,6 +8152,7 @@ function htmlRelatorios(){
   const todos = listaOrcamentos();
   /* vendas realizadas a partir das Ordens de Serviço (Ordens de serviço -> Vender) */
   const vendas = relOrdensVendidas();
+  const ordensComLucro = relOrdensComLucro();
   const totalVendas = vendas.reduce((s,o)=>s+valorVendaOS(o),0);
   const total = os.reduce((s,o)=>s+totalOrc(o),0) + totalVendas;
   const aprov = os.filter(o=>o.status==='aprovado');
@@ -7995,6 +8320,25 @@ function htmlRelatorios(){
             <div class="rel-linha"><span class="rel-nome">Margem média</span><b class="rel-valor">${margemPeriodo.toFixed(1)}%</b></div>
           </div>`
         : `<div class="vazio"><span class="big">💵</span>Sem vendas no período.</div>`)}
+  </div>
+
+  <div class="op-card" style="margin-bottom:16px">
+    <h4>🛠️ Resultado estimado por ordem de serviço</h4>
+    <p class="mini">Valor da OS menos o custo dos itens conforme o Catálogo. Itens sem custo cadastrado são considerados com custo zero; não inclui despesas gerais.</p>
+    ${ordensComLucro.length?`<div class="tabela-wrap"><table>
+      <thead><tr><th>Ordem</th><th>Data</th><th>Cliente</th><th>Valor da OS</th><th>Custo dos itens</th><th>Resultado estimado</th></tr></thead>
+      <tbody>${ordensComLucro.map(o=>{
+        const custo=custoOS(o), resultado=(o.status==='vendida'?valorVendaOS(o):totalOS(o))-custo;
+        return `<tr>
+          <td><b>${esc(o.numero||'—')}</b><div class="mt">${o.status==='vendida'?'Vendida':'Concluída'}</div></td>
+          <td>${fmtData(dataVendaOS(o))}</td>
+          <td>${esc(nomeClienteOrdem(o))}</td>
+          <td>${brl(o.status==='vendida'?valorVendaOS(o):totalOS(o))}</td>
+          <td>${brl(custo)}</td>
+          <td class="vl-total" style="color:${resultado>=0?'#15803d':'#b91c1c'}">${brl(resultado)}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>`:`<div class="vazio"><span class="big">🛠️</span>Nenhuma ordem concluída ou vendida no período selecionado.</div>`}
   </div>
 
   <div class="op-card" style="margin-bottom:16px">
@@ -8372,10 +8716,11 @@ function htmlDados(){
 
   <div class="op-card" style="margin-bottom:16px">
     <h4>🛡️ Backups automáticos na nuvem</h4>
-    <p>Antes da primeira alteração sincronizada de cada dia, o sistema guarda uma cópia privada desta conta. Mantém até 30 cópias, por no máximo 30 dias.</p>
-    <p class="mini">As cópias incluem os dados e as fotos do catálogo; muitas fotos podem aumentar o espaço usado no Supabase.</p>
+    <p>Antes da primeira alteração sincronizada de cada dia, o sistema guarda uma cópia privada desta conta. Também é possível criar uma cópia manual antes de mudanças importantes. Mantém até 30 cópias por no máximo 30 dias.</p>
+    <p class="mini">Os dados e as fotos do catálogo são incluídos nas cópias; as fotos das ordens ficam em armazenamento privado separado e não são apagadas ao excluir uma ordem, para preservar referências em backups.</p>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <span class="nuvem-status off" id="backupNuvemStatus" style="margin:0">Carregando backups…</span>
+      <button class="btn primary sm" type="button" data-act="backup-nuvem-agora">💾 Criar backup na nuvem</button>
       <button class="btn ghost sm" type="button" data-act="backup-nuvem-atualizar">↻ Atualizar lista</button>
     </div>
     <div id="backupNuvemLista" style="margin-top:8px" aria-live="polite"></div>
@@ -9481,6 +9826,16 @@ function checarNotificacoes(forcar){
     if(hoje) partes.push(`${hoje} para hoje`);
     if(atrasados) partes.push(`${atrasados} atrasado(s)`);
     notificar('⏰ Follow-ups pendentes', partes.join(' · ') + '. Toque para abrir a agenda.', 'followup-'+hojeISO());
+  }
+
+  const retornosOrc=listaOrcamentos().filter(acompanhamentoOrcPendente);
+  if(retornosOrc.length){
+    notificar('🧾 Retorno de orçamento', `${retornosOrc.length} acompanhamento(s) de orçamento para hoje ou atrasado(s).`, 'orc-fup-'+hojeISO());
+  }
+
+  const osAtrasadas=pendenciasPainel().ordensAtrasadas;
+  if(osAtrasadas.length){
+    notificar('🛠️ Ordens de serviço atrasadas', `${osAtrasadas.length} ordem(ns) com prazo vencido.`, 'os-atrasada-'+hojeISO());
   }
 
   /* títulos a receber vencidos */

@@ -202,3 +202,139 @@ test('mobile quotation and service-order cards keep primary actions together', (
   assert.match(css, /\.tabela-orc-desktop,\.tabela-os-desktop\{display:none\}/);
   assert.match(css, /\.orc-cards-mobile,\.os-cards-mobile\{display:flex/);
 });
+
+test('the dashboard identifies quote follow-ups and overdue work across CRM areas', () => {
+  const app = read('CRM-basico.js');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  const context = {
+    hojeISO: () => '2026-12-10',
+    diasAte: (date) => date < '2026-12-10' ? -1 : date === '2026-12-10' ? 0 : 1,
+    listaOrcamentos: () => [
+      { status: 'enviado', acompanhamento: { proximoContato: '2026-12-10' } },
+      { status: 'aprovado', acompanhamento: { proximoContato: '2026-12-09' } }
+    ],
+    listaOrdens: () => [
+      { status: 'aberta', prazo: '2026-12-09' },
+      { status: 'concluida', prazo: '2026-12-01' }
+    ],
+    contasReceber: () => [{ vencido: true }],
+    contratosVencendo: () => [{ id: 'contract-1' }],
+    listaTarefas: () => [
+      { data: '2026-12-10', status: 'pendente', arquivada: false },
+      { data: '2026-12-09', status: 'concluida', arquivada: false },
+      { data: '2026-12-09', status: 'pendente', arquivada: true }
+    ],
+    statusTarefa: (task) => task.status
+  };
+  runInNewContext(
+    `${getFunction('acompanhamentoOrcPendente')}\n${getFunction('pendenciasPainel')}\n` +
+      'globalThis.resultado = pendenciasPainel();',
+    context
+  );
+
+  assert.equal(context.resultado.acompanhamentos.length, 1);
+  assert.equal(context.resultado.ordensAtrasadas.length, 1);
+  assert.equal(context.resultado.cobrancasAtrasadas.length, 1);
+  assert.equal(context.resultado.contratosProximos.length, 1);
+  assert.equal(context.resultado.tarefasPendentes.length, 1);
+});
+
+test('financial summaries distinguish forecast, near-term receivables, and amounts overdue', () => {
+  const app = read('CRM-basico.js');
+  const match = app.match(/^function resumoCaixa\(\)\s*\{[\s\S]*?^\}/m);
+  assert.ok(match, 'Expected resumoCaixa to exist');
+  const context = {
+    listaOrcamentos: () => [
+      { status: 'aprovado', total: 100, recebido: 30 },
+      { status: 'entregue', total: 50, recebido: 50 }
+    ],
+    totalOrc: (orc) => orc.total,
+    pagoOrc: (orc) => orc.recebido,
+    abertoOrc: (orc) => orc.total - orc.recebido,
+    contasReceber: () => [
+      { vencido: true, aberto: 10, venc: 'atrasado' },
+      { vencido: false, aberto: 60, venc: 'em-30-dias' },
+      { vencido: false, aberto: 20, venc: 'depois' }
+    ],
+    diasAte: (date) => ({ atrasado: -1, 'em-30-dias': 30, depois: 31 })[date],
+    hojeISO: () => '2026-12-10',
+    pagamentosDe: () => []
+  };
+  runInNewContext(`${match[0]}\nglobalThis.resultado = resumoCaixa();`, context);
+
+  assert.equal(context.resultado.previsto, 150);
+  assert.equal(context.resultado.recebido, 80);
+  assert.equal(context.resultado.aberto, 70);
+  assert.equal(context.resultado.vencido, 10);
+  assert.equal(context.resultado.aVencer30, 60);
+});
+
+test('order photos upload only to the authenticated user’s private storage folder', async () => {
+  const app = read('CRM-basico.js');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^async function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  const uploads = [];
+  const storage = {
+    upload: async (path, blob, options) => {
+      uploads.push({ path, blob, options });
+      return { error: null };
+    },
+    remove: async () => ({ error: null }),
+    createSignedUrls: async (paths) => ({
+      data: paths.map((path) => ({ signedUrl: `https://private.example/${path}` })),
+      error: null
+    })
+  };
+  const context = {
+    BUCKET_FOTOS_OS: 'crm-os-fotos',
+    navigator: { onLine: true },
+    nuvemLigada: true,
+    crmClient: {
+      auth: { getUser: async () => ({ data: { user: { id: 'user-123' } }, error: null }) },
+      storage: { from: (bucket) => { assert.equal(bucket, 'crm-os-fotos'); return storage; } }
+    },
+    uid: () => 'photo-uuid',
+    agoraDT: () => '2026-12-10T12:00:00'
+  };
+  runInNewContext(
+    `${getFunction('enviarFotosPendentesOS')}\n${getFunction('urlsFotosOS')}\n` +
+      'globalThis.resultado = enviarFotosPendentesOS("os-1", [{id:"photo-1",etapa:"antes",blob:{size:100}}]);',
+    context
+  );
+  const references = await context.resultado;
+  assert.equal(references[0].etapa, 'antes');
+  assert.match(references[0].path, /^user-123\/os-1\/photo-uuid\.jpg$/);
+  assert.equal(uploads[0].options.contentType, 'image/jpeg');
+
+  context.resultado = context.urlsFotosOS(references);
+  const signed = await context.resultado;
+  assert.match(signed[0].url, /^https:\/\/private\.example\/user-123\//);
+
+  context.navigator.onLine = false;
+  await assert.rejects(context.enviarFotosPendentesOS('os-1', [{ id: 'photo-2', blob: {} }]), /Conecte-se à nuvem/);
+});
+
+test('Supabase schema supports manual snapshots and private order-photo storage', () => {
+  const schema = read('crm-schema.sql');
+  const app = read('CRM-basico.js');
+
+  assert.match(schema, /backup_type text not null default 'automatico'/i);
+  assert.match(schema, /create unique index if not exists crm_backups_one_automatic_per_day_idx/i);
+  assert.match(schema, /create or replace function public\.crm_create_manual_backup\(\)[\s\S]*?security definer[\s\S]*?insert into public\.crm_backups[\s\S]*?'manual'/i);
+  assert.match(schema, /grant execute on function public\.crm_create_manual_backup\(\) to authenticated/i);
+  assert.match(schema, /insert into storage\.buckets[\s\S]*?'crm-os-fotos'[\s\S]*?false/i);
+  assert.match(schema, /create policy "crm_os_photos_select_own"[\s\S]*?storage\.foldername\(name\)\)\[1\] = \(select auth\.uid\(\)::text\)/i);
+  assert.match(schema, /create policy "crm_os_photos_insert_own"/i);
+  assert.match(schema, /create policy "crm_os_photos_delete_own"/i);
+  assert.doesNotMatch(schema, /create policy "crm_os_photos_update_own"/i);
+  const deleteOrder = app.match(/^async function excluirOrdem\([^\n]*\)\s*\{[\s\S]*?^\}/m);
+  assert.ok(deleteOrder, 'Expected excluirOrdem to exist');
+  assert.doesNotMatch(deleteOrder[0], /storage\.from\(BUCKET_FOTOS_OS\)\.remove/);
+});
