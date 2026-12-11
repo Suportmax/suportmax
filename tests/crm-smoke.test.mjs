@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -40,4 +41,52 @@ test('administrator access fails closed until the Supabase role is confirmed', (
 
   assert.match(app, /function souAdmin\(\)\{\s*return papelConfirmado && db\.role === 'admin';\s*\}/);
   assert.match(schema, /role\s+text not null default 'comum'/i);
+});
+
+test('monthly contract receipts include the selected company, service, and period', () => {
+  const app = read('CRM-basico.js');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  const context = {
+    db: { emissor: { nome: 'Prestador Exemplo', doc: '00.000.000/0001-00' } },
+    MARCA_NOME: 'SUPORT MAX',
+    emissorVazio: () => ({}),
+    buscarCli: () => ({
+      nome: 'Maria Souza',
+      empresa: 'Empresa Exemplo Ltda.',
+      endereco: 'Rua de Teste, 10'
+    }),
+    docCliente: () => ({ rotulo: 'CNPJ', valor: '12.345.678/0001-90' }),
+    esc: (value) => String(value ?? ''),
+    brl: (value) => `R$ ${Number(value).toFixed(2)}`,
+    valorEmTexto: () => 'mil e quinhentos reais',
+    fmtData: (value) => value
+  };
+
+  runInNewContext(
+    `${getFunction('textoCompetenciaRecibo')}\n${getFunction('reciboMensalContratoHTML')}\n` +
+      `globalThis.resultado = reciboMensalContratoHTML(` +
+      `{ id: 'contrato-123456', clienteId: 'cliente-1', descricao: 'Suporte mensal' }, ` +
+      `{ competencia: '2026-12', dataPagamento: '2026-12-10', valor: 1500, forma: 'Pix' });`,
+    context
+  );
+
+  assert.match(context.resultado, /RECIBO MENSAL Nº RM-202612-123456/);
+  assert.match(context.resultado, /Empresa Exemplo Ltda\./);
+  assert.match(context.resultado, /CNPJ: 12\.345\.678\/0001-90/);
+  assert.match(context.resultado, /Suporte mensal/);
+  assert.match(context.resultado, /competência <b>dezembro de 2026<\/b>/i);
+  assert.match(context.resultado, /R\$ 1500\.00/);
+});
+
+test('the recurring-contract receipt button requires confirmation of payment', () => {
+  const app = read('CRM-basico.js');
+
+  assert.match(app, /data-act="cont-recibo"/);
+  assert.match(app, /function formReciboMensalContrato\(id\)/);
+  assert.match(app, /name="confirmado" required/);
+  assert.match(app, /if\(!d\.confirmado\)/);
 });

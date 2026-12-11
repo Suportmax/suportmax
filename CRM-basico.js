@@ -2322,6 +2322,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='cont-renovar'){ const c=(db.contratos||[]).find(x=>x.id===id); if(c){ renovarContrato(c,1); salvar(); render(); toast('Contrato renovado por mais 1 mês.'); } }
   else if(btn.dataset.act==='cont-renovar-todos') renovarTodosVencidos();
   else if(btn.dataset.act==='cont-lembrete') lembreteContrato(id);
+  else if(btn.dataset.act==='cont-recibo') formReciboMensalContrato(id);
   /* Contratos de serviço */
   else if(btn.dataset.act==='ct-ver') verContrato(id);
   else if(btn.dataset.act==='ct-editar') formContratoServico(id);
@@ -7373,6 +7374,7 @@ function tabelaContratoHTML(){
       <td>${c.proximoVenc?`${fmtData(c.proximoVenc)} ${badge}`:'—'}</td>
       <td><select class="filtro" aria-label="Status do contrato de ${esc(c.clienteNome||nomeClienteOrc(c)||'')}" style="min-width:130px;padding:6px 8px" data-act="cont-status" data-id="${c.id}">${STATUS_CONTRATO.map(([v,r])=>`<option value="${v}" ${c.status===v?'selected':''}>${r}</option>`).join('')}</select></td>
       <td><div class="acoes">
+        <button class="icon-btn" title="Gerar recibo mensal" aria-label="Gerar recibo mensal de ${esc(c.clienteNome||'cliente')}" data-act="cont-recibo" data-id="${c.id}">🧾</button>
         <button class="icon-btn" title="Enviar lembrete (WhatsApp)" data-act="cont-lembrete" data-id="${c.id}">💬</button>
         <button class="icon-btn" title="Renovar +1 mês" data-act="cont-renovar" data-id="${c.id}">🔄</button>
         <button class="icon-btn" title="Editar" data-act="cont-editar" data-id="${c.id}">✏️</button>
@@ -7402,6 +7404,7 @@ function cardContratoHTML(c){
     </div>
     <div class="cc-acoes">
       ${cl&&cl.telefone?`<a class="btn ghost sm" href="https://wa.me/${telZap(cl.telefone)}" target="_blank" rel="noopener">💬 WhatsApp</a>`:''}
+      <button class="btn ghost sm" data-act="cont-recibo" data-id="${c.id}">🧾 Recibo mensal</button>
       <button class="btn ghost sm" data-act="cont-lembrete" data-id="${c.id}">📨 Lembrete</button>
       <button class="btn ghost sm" data-act="cont-renovar" data-id="${c.id}">🔄 Renovar</button>
       <button class="btn ghost sm" data-act="cont-editar" data-id="${c.id}">✏️ Editar</button>
@@ -7477,6 +7480,79 @@ function contratosHTMLImpressao(){
     <div class="rodape-doc">Documento gerado pelo CRM ${esc(MARCA_NOME)} — ${em.email?esc(em.email):''}</div>`;
 }
 function imprimirContratos(){ imprimirDoc(contratosHTMLImpressao()); }
+function textoCompetenciaRecibo(competencia){
+  const [ano,mes]=String(competencia||'').split('-').map(Number);
+  if(!ano||!mes||mes<1||mes>12) return '';
+  return new Date(ano,mes-1,15,12).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+}
+function reciboMensalContratoHTML(c, dados){
+  const cli=buscarCli(c.clienteId)||{};
+  const em=db.emissor||emissorVazio();
+  const empresa=cli.empresa||cli.nome||c.clienteNome||'Cliente';
+  const doc=docCliente(cli);
+  const empresaInfo=[doc&&`${doc.rotulo}: ${doc.valor}`,cli.empresa&&cli.nome&&cli.nome!==cli.empresa?`A/C ${cli.nome}`:'',cli.endereco].filter(Boolean).map(esc).join(' · ');
+  const competencia=textoCompetenciaRecibo(dados.competencia);
+  const ref=String(dados.competencia||'').replace('-','');
+  const idContrato=String(c.id||c.clienteId||'').replace(/[^a-z0-9]/gi,'').slice(-6).toUpperCase()||'CONTR';
+  const numero=`RM-${ref}-${idContrato}`;
+  const valor=Number(dados.valor)||0;
+  const forma=String(dados.forma||'').trim();
+  return `
+  <div class="recibo">
+    <div class="rc-topo">
+      <div><div class="rc-emp">${esc(em.nome||MARCA_NOME)}</div>
+        <div class="rc-emp-info">${[em.doc&&`Documento: ${em.doc}`,em.telefone,em.email].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="rc-valor"><div class="rc-lbl">Valor recebido</div><div class="rc-num">${brl(valor)}</div></div>
+    </div>
+    <h1 class="rc-titulo">RECIBO MENSAL Nº ${esc(numero)}</h1>
+    <p class="rc-txt">Recebi(emos) de <b>${esc(empresa)}</b>${empresaInfo?` (${empresaInfo})`:''} a importância de <b>${brl(valor)}</b> (${esc(valorEmTexto(valor))}), referente à mensalidade de prestação de serviços de <b>${esc(c.descricao||'manutenção e suporte')}</b>, competência <b>${esc(competencia)}</b>, conforme contrato de prestação de serviços.</p>
+    <p class="rc-txt"><b>Data do recebimento:</b> ${fmtData(dados.dataPagamento)}${forma?` · <b>Forma de pagamento:</b> ${esc(forma)}`:''}</p>
+    <p class="rc-txt">Este recibo comprova o recebimento somente da mensalidade e competência indicadas. Não substitui nota fiscal quando exigida.</p>
+    <p class="rc-local">${fmtData(dados.dataPagamento)}</p>
+    <div class="rc-assin"><div>${esc(em.nome||MARCA_NOME)}${em.doc?`<br><span>${esc(em.doc)}</span>`:''}</div></div>
+  </div>`;
+}
+function formReciboMensalContrato(id){
+  const c=(db.contratos||[]).find(x=>x.id===id);
+  if(!c) return;
+  const cli=buscarCli(c.clienteId);
+  const nome=cli&&(cli.empresa||cli.nome)||c.clienteNome||'Cliente';
+  abrirModal(`
+    <form id="fReciboMensalContrato">
+      <div class="modal-h"><h2>🧾 Recibo mensal do contrato</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-b">
+        <div class="info-orc">${esc(nome)} · ${esc(c.descricao||'Prestação de serviços')} · ${brl(valorMensalContrato(c))}/mês</div>
+        <p class="mini" style="margin:12px 0">Confira os dados. O recibo declara que o pagamento foi recebido e não altera o status financeiro do contrato.</p>
+        <div class="linha-campos">
+          <div class="campo"><label>Competência</label><input type="month" name="competencia" value="${hojeISO().slice(0,7)}" required></div>
+          <div class="campo"><label>Data do recebimento</label><input type="date" name="dataPagamento" value="${hojeISO()}" required></div>
+          <div class="campo"><label>Valor recebido (R$)</label><input type="number" name="valor" min="0.01" step="0.01" value="${valorMensalContrato(c).toFixed(2)}" required></div>
+          <div class="campo"><label>Forma de pagamento</label><select name="forma"><option value="">Não informada</option>${FORMAS_PGTO.map(f=>`<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></div>
+        </div>
+        <label style="display:flex;align-items:flex-start;gap:8px;margin-top:12px;font-size:13px">
+          <input type="checkbox" name="confirmado" required style="margin-top:3px">
+          <span>Confirmo que recebi o pagamento referente à competência selecionada.</span>
+        </label>
+      </div>
+      <div class="modal-f" style="flex-wrap:wrap">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primary">🖨️ Gerar recibo / PDF</button>
+      </div>
+    </form>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  document.getElementById('fReciboMensalContrato').addEventListener('submit',e=>{
+    e.preventDefault();
+    const d=Object.fromEntries(new FormData(e.target).entries());
+    const valor=Number(d.valor);
+    if(!textoCompetenciaRecibo(d.competencia)){ toast('Selecione uma competência válida.','erro'); return; }
+    if(!d.dataPagamento){ toast('Informe a data do recebimento.','erro'); return; }
+    if(!(valor>0)){ toast('Informe um valor recebido maior que zero.','erro'); return; }
+    if(!d.confirmado){ toast('Confirme o recebimento antes de gerar o recibo.','erro'); return; }
+    const html=reciboMensalContratoHTML(c,{competencia:d.competencia,dataPagamento:d.dataPagamento,valor,forma:d.forma});
+    fecharModal();
+    imprimirDoc(html);
+  });
+}
 function formContrato(id){
   const c = id ? (db.contratos||[]).find(x=>x.id===id) : null;
   if(id && !c) return;
