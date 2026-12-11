@@ -7500,8 +7500,11 @@ function reciboMensalContratoHTML(c, dados){
   return `
   <div class="recibo">
     <div class="rc-topo">
-      <div><div class="rc-emp">${esc(em.nome||MARCA_NOME)}</div>
-        <div class="rc-emp-info">${[em.doc&&`Documento: ${em.doc}`,em.telefone,em.email].filter(Boolean).map(esc).join(' · ')}</div></div>
+      <div class="rc-marca">
+        <img class="rc-logo" src="${LOGO_DATA_URI}" alt="${esc(em.nome||MARCA_NOME)}">
+        <div><div class="rc-emp">${esc(em.nome||MARCA_NOME)}</div>
+          <div class="rc-emp-info">${[em.doc&&`Documento: ${em.doc}`,em.telefone,em.email].filter(Boolean).map(esc).join(' · ')}</div></div>
+      </div>
       <div class="rc-valor"><div class="rc-lbl">Valor recebido</div><div class="rc-num">${brl(valor)}</div></div>
     </div>
     <h1 class="rc-titulo">RECIBO MENSAL Nº ${esc(numero)}</h1>
@@ -9609,38 +9612,48 @@ const STATUS_CT = [
   {id:'recusado', label:'Recusado', cls:'vencido'}
 ];
 /* Modelo padrão do texto do contrato — editável no app (cada contrato pode ser
-   ajustado). Use {{cliente}}, {{empresa}}, {{cnpj}}, {{total}}, {{prazo}},
-   {{pagamento}}, {{garantia}} e {{data}}: são trocados automaticamente no documento. */
+   ajustado). Use {{cliente}}, {{empresa}}, {{cnpj}}, {{servicos}}, {{total}},
+   {{prazo}}, {{pagamento}}, {{garantia}} e {{data}} como campos automáticos. */
 const MODELO_CONTRATO_PADRAO = `CONTRATO DE PRESTAÇÃO DE SERVIÇOS
 
-Pelo presente instrumento particular, de um lado {{empresa}}, doravante denominada CONTRATANTE, e de outro lado {{cliente}}, doravante denominada CONTRATADA, resolvem celebrar o presente Contrato de Prestação de Serviços, que se regerá pelas cláusulas e condições a seguir.
+Pelo presente instrumento particular, de um lado {{cliente}}, doravante denominada CONTRATANTE, e de outro lado {{empresa}}, doravante denominada CONTRATADA, resolvem celebrar o presente Contrato de Prestação de Serviços, que se regerá pelas cláusulas e condições a seguir.
 
-1. OBJETO
-1.1. Constitui objeto deste contrato a prestação, pela CONTRATANTE, dos serviços relacionados na planilha de valores deste instrumento.
+1. OBJETO E ESCOPO DOS SERVIÇOS
+1.1. A CONTRATADA prestará à CONTRATANTE os serviços descritos neste contrato:
+{{servicos}}
+1.2. As quantidades, os valores e os itens abrangidos são os indicados no quadro de serviços deste instrumento.
+1.3. Serviços, peças, licenças ou materiais não descritos dependem de orçamento e aprovação prévia da CONTRATANTE.
 
-2. VALORES E FORMA DE PAGAMENTO
-2.1. O valor total dos serviços é de {{total}}.
-2.2. Forma de pagamento: {{pagamento}}.
+2. EXECUÇÃO E ATENDIMENTO
+2.1. A execução seguirá o escopo contratado e o prazo acordado: {{prazo}}.
+2.2. A modalidade e o agendamento do atendimento serão combinados entre as partes conforme a descrição de cada serviço e as condições deste contrato.
+2.3. A CONTRATADA informará à CONTRATANTE se identificar necessidade de alteração do escopo ou de serviços adicionais.
 
-3. PRAZO DE EXECUÇÃO
-3.1. O prazo para execução e conclusão dos serviços é de {{prazo}}.
+3. VALORES E FORMA DE PAGAMENTO
+3.1. O valor total dos serviços é de {{total}}.
+3.2. Forma e condições de pagamento: {{pagamento}}.
 
-4. GARANTIA
-4.1. Garantia concedida: {{garantia}}.
+4. PRAZO E ALTERAÇÕES
+4.1. O prazo para execução e conclusão dos serviços é de {{prazo}}.
+4.2. Qualquer alteração de escopo, prazo ou valor deverá ser aprovada previamente pelas partes.
 
 5. OBRIGAÇÕES DA CONTRATANTE
-5.1. Fornecer as informações, o acesso e as condições necessárias à execução dos serviços.
-5.2. Efetuar o pagamento na forma convencionada neste instrumento.
+5.1. Fornecer as informações, os acessos e as condições necessários à execução dos serviços.
+5.2. Indicar um contato responsável para acompanhar a execução e validar as entregas.
+5.3. Efetuar o pagamento na forma convencionada neste instrumento.
 
 6. OBRIGAÇÕES DA CONTRATADA
-6.1. Executar os serviços com zelo, observando as boas práticas de mercado.
-6.2. Garantir a qualidade dos serviços executados durante o período de garantia.
+6.1. Executar os serviços com zelo e de acordo com o escopo aprovado e as boas práticas aplicáveis.
+6.2. Manter a CONTRATANTE informada sobre o andamento e eventuais impedimentos relevantes.
 
-7. RESCISÃO
-7.1. Qualquer das partes poderá rescindir o presente contrato mediante aviso prévio, respeitadas as obrigações já assumidas.
+7. GARANTIA
+7.1. A garantia dos serviços será de {{garantia}}, observadas as condições acordadas entre as partes.
 
-8. FORO
-8.1. Fica eleito o foro da comarca de Lauro de Freitas/BA para dirimir as controvérsias oriundas deste contrato.
+8. RESCISÃO
+8.1. Qualquer das partes poderá rescindir o presente contrato mediante aviso prévio, respeitadas as obrigações já assumidas.
+
+9. FORO
+9.1. Fica eleito o foro da comarca de Lauro de Freitas/BA para dirimir as controvérsias oriundas deste contrato.
 
 Lauro de Freitas/BA, {{data}}.`;
 
@@ -9659,16 +9672,32 @@ function ctDescGeral(c){
 function totalCT(c){ return Math.max(0, ctSubtotal(c)+ctFrete(c)-ctDescGeral(c)); }
 function nomeClienteCT(c){ const cl=buscarCli(c.clienteId); return cl?cl.nome:(c.clienteNome||'Cliente'); }
 function modeloContratoTexto(){ return (db.prefs&&db.prefs.contratoModelo) || MODELO_CONTRATO_PADRAO; }
+function textoServicosContrato(c){
+  return (Array.isArray(c.itens)?c.itens:[])
+    .filter(i=>i&&String(i.desc||'').trim())
+    .map((i,n)=>`${n+1}. ${String(i.desc).trim()}${Number(i.qtd)>0?` — quantidade: ${Number(i.qtd)}`:''}`)
+    .join('\n') || 'Serviços não especificados no quadro de itens.';
+}
 /* Texto final do contrato: troca os marcadores {{...}} pelos dados reais */
 function textoContratoFinal(c){
   const em=db.emissor||{};
+  let t = (c.clausulas==null || c.clausulas==='') ? modeloContratoTexto() : String(c.clausulas);
+  t=t
+    .replace('de um lado {{empresa}}, doravante denominada CONTRATANTE, e de outro lado {{cliente}}, doravante denominada CONTRATADA',
+      'de um lado {{cliente}}, doravante denominada CONTRATANTE, e de outro lado {{empresa}}, doravante denominada CONTRATADA')
+    .replace('a prestação, pela CONTRATANTE, dos serviços relacionados na planilha de valores deste instrumento.',
+      'a prestação, pela CONTRATADA, dos serviços relacionados na planilha de valores deste instrumento.');
+  if(!t.includes('{{servicos}}') && !/SERVIÇOS CONTRATADOS|DESCRIÇÃO DOS SERVIÇOS/i.test(t)){
+    const bloco='\n\nSERVIÇOS CONTRATADOS\n{{servicos}}';
+    t=t.includes('\n2. VALORES') ? t.replace('\n2. VALORES',`${bloco}\n\n2. VALORES`) : t+bloco;
+  }
   const mapa={
     cliente:nomeClienteCT(c), empresa:em.nome||MARCA_NOME, cnpj:em.doc||'',
     total:brl(totalCT(c)), prazo:c.prazo||'a combinar', pagamento:c.pagamento||'a combinar',
     garantia:c.garantia||'conforme combinado', data:fmtData(c.data||hojeISO()),
+    servicos:textoServicosContrato(c),
     endereco:em.endereco||'', telefone:em.telefone||'', email:em.email||''
   };
-  let t = (c.clausulas==null || c.clausulas==='') ? modeloContratoTexto() : String(c.clausulas);
   Object.keys(mapa).forEach(k=>{ t=t.split('{{'+k+'}}').join(mapa[k]); });
   return t;
 }
@@ -9856,7 +9885,7 @@ function formContratoServico(id, orcId){
           <div class="subtitulo">📝 Texto do contrato (cláusulas)</div>
           <div class="campo full">
             <textarea name="clausulas" rows="16" style="min-height:260px;font-size:13.5px;line-height:1.55">${esc(v.clausulas||modeloContratoTexto())}</textarea>
-            <div class="mini">No documento, <b>{{cliente}}</b>, <b>{{empresa}}</b>, <b>{{cnpj}}</b>, <b>{{total}}</b>, <b>{{prazo}}</b>, <b>{{pagamento}}</b>, <b>{{garantia}}</b> e <b>{{data}}</b> são trocados automaticamente.</div>
+            <div class="mini">No documento, <b>{{cliente}}</b>, <b>{{empresa}}</b>, <b>{{cnpj}}</b>, <b>{{servicos}}</b>, <b>{{total}}</b>, <b>{{prazo}}</b>, <b>{{pagamento}}</b>, <b>{{garantia}}</b> e <b>{{data}}</b> são trocados automaticamente.</div>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
               <button type="button" class="btn ghost sm" id="ctSalvarModelo">⭐ Salvar este texto como padrão</button>
               <button type="button" class="btn ghost sm" id="ctRestaurarModelo">↩ Voltar ao texto padrão</button>
