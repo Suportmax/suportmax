@@ -47,8 +47,16 @@ create table if not exists public.crm_backups (
     dados       jsonb not null,
     created_at  timestamptz not null default now(),
     snapshot_day date not null default current_date,
-    constraint crm_backups_user_day_key unique (user_id, snapshot_day)
+    backup_type text not null default 'automatico'
 );
+
+alter table public.crm_backups
+    add column if not exists backup_type text not null default 'automatico';
+alter table public.crm_backups
+    drop constraint if exists crm_backups_user_day_key;
+create unique index if not exists crm_backups_one_automatic_per_day_idx
+    on public.crm_backups (user_id, snapshot_day)
+    where backup_type = 'automatico';
 
 create index if not exists crm_backups_user_created_idx
     on public.crm_backups (user_id, created_at desc);
@@ -70,9 +78,9 @@ set search_path = ''
 as $$
 begin
     if new.dados is distinct from old.dados then
-        insert into public.crm_backups (user_id, dados, snapshot_day)
-        values (old.user_id, old.dados, current_date)
-        on conflict (user_id, snapshot_day) do nothing;
+        insert into public.crm_backups (user_id, dados, snapshot_day, backup_type)
+        values (old.user_id, old.dados, current_date, 'automatico')
+        on conflict (user_id, snapshot_day) where backup_type = 'automatico' do nothing;
 
         delete from public.crm_backups b
         where b.user_id = old.user_id
@@ -112,6 +120,79 @@ $$;
 
 revoke all on function public.crm_purge_old_backups() from public, anon;
 grant execute on function public.crm_purge_old_backups() to authenticated;
+
+create or replace function public.crm_create_manual_backup()
+returns table (id uuid, created_at timestamptz)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+    v_user_id uuid := auth.uid();
+    v_dados jsonb;
+    v_id uuid;
+    v_created_at timestamptz;
+begin
+    if v_user_id is null then
+        raise exception 'Authentication required' using errcode = '42501';
+    end if;
+
+    select state.dados into v_dados
+    from public.crm_state as state
+    where state.user_id = v_user_id;
+
+    if not found then
+        raise exception 'CRM data not found for this user' using errcode = 'P0002';
+    end if;
+
+    insert into public.crm_backups (user_id, dados, snapshot_day, backup_type)
+    values (v_user_id, v_dados, current_date, 'manual')
+    returning crm_backups.id, crm_backups.created_at into v_id, v_created_at;
+
+    delete from public.crm_backups as b
+    where b.user_id = v_user_id
+      and (
+          b.created_at < now() - interval '30 days'
+          or b.id in (
+              select retained.id from public.crm_backups as retained
+              where retained.user_id = v_user_id
+              order by retained.created_at desc, retained.id desc
+              offset 30
+          )
+      );
+
+    return query select v_id, v_created_at;
+end;
+$$;
+
+revoke all on function public.crm_create_manual_backup() from public, anon, authenticated;
+grant execute on function public.crm_create_manual_backup() to authenticated;
+
+-- Private order-photo storage. Object names start with the owning user's auth UID.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('crm-os-fotos', 'crm-os-fotos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+set public = false,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "crm_os_photos_select_own" on storage.objects;
+create policy "crm_os_photos_select_own"
+    on storage.objects for select to authenticated
+    using (bucket_id = 'crm-os-fotos' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+drop policy if exists "crm_os_photos_insert_own" on storage.objects;
+create policy "crm_os_photos_insert_own"
+    on storage.objects for insert to authenticated
+    with check (bucket_id = 'crm-os-fotos' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+drop policy if exists "crm_os_photos_update_own" on storage.objects;
+
+-- Deletion is restricted to the owner's folder and is used only to clean up failed uploads.
+drop policy if exists "crm_os_photos_delete_own" on storage.objects;
+create policy "crm_os_photos_delete_own"
+    on storage.objects for delete to authenticated
+    using (bucket_id = 'crm-os-fotos' and (storage.foldername(name))[1] = (select auth.uid()::text));
 
 -- 3) Cadastro de contas autorizadas e papel (admin/comum)
 create table if not exists public.crm_members (
