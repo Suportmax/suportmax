@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="CRM Básico Suport Max: gestão de clientes, orçamentos, ordens de serviço, financeiro e catálogo de produtos para tecnologia da informação.">
 <meta name="theme-color" content="#0f172a">
 <!-- Cartão de compartilhamento (WhatsApp/LinkedIn): o cliente vê "ORÇAMENTO SUPORT MAX" e o link gigante fica escondido dentro do cartão -->
@@ -1179,6 +1179,40 @@ body.tema-escuro .stat .ico{background:#17263d}
   .toolbar .btn{flex:1 1 auto;justify-content:center}
   .card-h{padding:12px 14px}
   .card-b{padding:8px 10px}
+}
+@media(max-width:980px){
+  body,.app{min-height:100vh;min-height:100dvh}
+  .sidebar{
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  .topbar{padding-top:calc(10px + env(safe-area-inset-top,0px))}
+  .view{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+  .login-screen{
+    padding:calc(20px + env(safe-area-inset-top,0px))
+      calc(20px + env(safe-area-inset-right,0px))
+      calc(20px + env(safe-area-inset-bottom,0px))
+      calc(20px + env(safe-area-inset-left,0px));
+    overflow-y:auto;
+  }
+  .login-campo input,.campo input,.campo select,.campo textarea,
+  .toolbar input,.toolbar select,.busca-global input{font-size:16px}
+  .overlay{
+    min-height:100vh;min-height:100dvh;
+    padding:calc(12px + env(safe-area-inset-top,0px)) 10px
+      calc(12px + env(safe-area-inset-bottom,0px));
+  }
+  .overlay.cadastro-overlay{padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+  .modal:not(.cadastro-compacto){
+    max-height:calc(100vh - 24px);
+    max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px);
+    overflow-y:auto;
+    overscroll-behavior:contain;
+  }
+  .modal.cadastro-compacto{
+    max-height:calc(100vh - 16px);
+    max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 16px);
+  }
 }
 </style>
 </head>
