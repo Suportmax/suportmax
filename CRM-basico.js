@@ -2274,6 +2274,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='orc-excluir') excluirOrc(id);
   else if(btn.dataset.act==='orc-duplicar') duplicarOrc(id);
   else if(btn.dataset.act==='orc-zap') enviarZap(id);
+  else if(btn.dataset.act==='orc-pdf-zap') enviarPdfOrcZap(id);
   else if(btn.dataset.act==='orc-mail') enviarMail(id);
   else if(btn.dataset.act==='orc-copiar') copiarOrc(id);
   else if(btn.dataset.act==='orc-produtos') catalogoProdutos();
@@ -4083,6 +4084,7 @@ function tabelaOrcHTML(){
         <button class="icon-btn" title="Ver / Imprimir" data-act="orc-ver" data-id="${o.id}">👁️</button>
         <button class="icon-btn" title="Link público para o cliente" data-act="orc-link" data-id="${o.id}">🔗</button>
         <button class="icon-btn" title="Registrar acompanhamento e preparar WhatsApp" data-act="orc-zap-fup" data-id="${o.id}">🔔</button>
+        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF no WhatsApp" data-act="orc-pdf-zap" data-id="${o.id}">📄</button>
         <button class="icon-btn${o.status==='aprovado'?' ok-on':''}" title="${o.status==='aprovado'?'Gerar ordem de serviço':'Só em orçamentos aprovados'}" data-act="orc-os" data-id="${o.id}" style="${o.status==='aprovado'?'':'opacity:.35'}">🛠️</button>
         <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
         <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
@@ -4113,6 +4115,7 @@ function cardsOrcHTML(){
     const acoes = `
       <button class="btn sm primary" data-act="orc-ver" data-id="${id}">👁️ Visualizar</button>
       <button class="btn sm ghost" data-act="orc-editar" data-id="${id}">✏️ Editar</button>
+      <button class="btn sm ghost" data-act="orc-pdf-zap" data-id="${id}">📄 Enviar PDF no WhatsApp</button>
       <details class="mobile-action-more">
         <summary class="btn sm ghost">⋯ Mais ações</summary>
         <div class="mobile-action-menu">
@@ -4776,6 +4779,7 @@ function verOrc(id){
       ${(o.status==='aprovado'||o.status==='entregue')?`<button type="button" class="btn ghost" id="btnRecibo">🧾 Recibo</button>`:''}
       <button type="button" class="btn ok" data-act="orc-mail" data-id="${o.id}">✉️ E-mail</button>
       <button type="button" class="btn ok" data-act="orc-zap" data-id="${o.id}">💬 WhatsApp</button>
+      <button type="button" class="btn ok" data-act="orc-pdf-zap" data-id="${o.id}">📄 Enviar PDF no WhatsApp</button>
       <button type="button" class="btn primary" id="btnImprimir">🖨️ Imprimir / PDF</button>
     </div>`, true);
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
@@ -4788,6 +4792,7 @@ function verOrc(id){
   modal.querySelector('[data-act="orc-copiar"]').onclick = ()=>copiarOrc(o.id);
   modal.querySelector('[data-act="orc-mail"]').onclick = ()=>enviarMail(o.id);
   modal.querySelector('[data-act="orc-zap"]').onclick = ()=>enviarZap(o.id);
+  modal.querySelector('[data-act="orc-pdf-zap"]').onclick = ()=>enviarPdfOrcZap(o.id);
 }
 
 /* =========================================================
@@ -4951,10 +4956,34 @@ function imprimirDoc(html){
   area.dataset.espelho = '';           /* conteúdo impresso de verdade (não é só espelho) */
   area.innerHTML = `<div class="orc-doc orc-print">${html}</div>`;
   document.body.classList.add('imprimindo','com-doc');
-  const limpar = ()=>{ document.body.classList.remove('imprimindo'); window.removeEventListener('afterprint', limpar); };
+  let saiuDaTela = false;
+  let finalizado = false;
+  const limpar = ()=>{
+    if(finalizado) return;
+    finalizado = true;
+    document.body.classList.remove('imprimindo','com-doc');
+    window.removeEventListener('afterprint', limpar);
+    window.removeEventListener('blur', aoSair);
+    window.removeEventListener('focus', aoVoltar);
+    document.removeEventListener('visibilitychange', aoVisibilidade);
+  };
+  const aoSair = ()=>{ saiuDaTela = true; };
+  const aoVoltar = ()=>{ if(saiuDaTela) limpar(); };
+  const aoVisibilidade = ()=>{
+    if(document.hidden) aoSair();
+    else aoVoltar();
+  };
   window.addEventListener('afterprint', limpar);
-  try{ window.print(); }catch(e){ toast('Não foi possível abrir a janela de impressão.','erro'); }
-  setTimeout(limpar, 1500);
+  window.addEventListener('blur', aoSair);
+  window.addEventListener('focus', aoVoltar);
+  document.addEventListener('visibilitychange', aoVisibilidade);
+  try{
+    if(typeof window.print!=='function') throw new Error('Impressão indisponível neste navegador.');
+    window.print();
+  }catch(e){
+    limpar();
+    toast('Não foi possível abrir a janela de impressão.','erro');
+  }
 }
 /* Espelha o documento na área de impressão: assim o Ctrl+P do PC (com o orçamento
    aberto no 👁️) imprime só o orçamento, sem botões nem a interface do CRM. */
@@ -4988,7 +5017,205 @@ function imprimirCupom(html, larguraCm){
   setTimeout(limpar, 1500);
 }
 function imprimirOrc(o){ imprimirDoc(orcDocHTML(o)); }
+function gerarPdfOrc(o){
+  const JsPDF = window.jspdf && window.jspdf.jsPDF;
+  if(!JsPDF) throw new Error('O gerador de PDF não foi carregado. Verifique sua conexão e tente novamente.');
 
+  const pdf = new JsPDF({unit:'mm',format:'a4'});
+  const margem = 14;
+  const largura = pdf.internal.pageSize.getWidth();
+  const altura = pdf.internal.pageSize.getHeight();
+  const larguraConteudo = largura - margem * 2;
+  const limite = altura - margem;
+  let y = margem;
+
+  function novaPagina(){
+    pdf.addPage();
+    y = margem;
+    pdf.setFont('helvetica','bold');
+    pdf.setFontSize(10);
+    pdf.text(`Orçamento ${o.numero||''} — continuação`,margem,y);
+    y += 8;
+  }
+  function garantirEspaco(espaco){
+    if(y + espaco > limite) novaPagina();
+  }
+  function escrever(texto, opcoes){
+    const config = opcoes || {};
+    const tamanho = config.tamanho || 9;
+    const alturaLinha = config.alturaLinha || 4.5;
+    pdf.setFont('helvetica',config.negrito?'bold':'normal');
+    pdf.setFontSize(tamanho);
+    const linhas = pdf.splitTextToSize(String(texto||''),config.largura||larguraConteudo);
+    linhas.forEach((linha)=>{
+      garantirEspaco(alturaLinha);
+      pdf.text(linha,config.x===undefined?margem:config.x,y,config.alinhamento?{align:config.alinhamento}:undefined);
+      y += alturaLinha;
+    });
+    if(config.espacoDepois) y += config.espacoDepois;
+  }
+  function secao(titulo){
+    garantirEspaco(11);
+    y += 2;
+    pdf.setFont('helvetica','bold');
+    pdf.setFontSize(10);
+    pdf.text(titulo,margem,y);
+    y += 6;
+  }
+  function linha(){
+    garantirEspaco(5);
+    pdf.setDrawColor(203,213,225);
+    pdf.line(margem,y,largura-margem,y);
+    y += 5;
+  }
+
+  pdf.setProperties({title:`Orçamento ${o.numero||''}`});
+  const em = db.emissor || emissorVazio();
+  const cli = buscarCli(o.clienteId) || {};
+  escrever(em.nome||MARCA_NOME,{tamanho:13,negrito:true});
+  [em.endereco,em.telefone&&`Tel.: ${em.telefone}`,em.email,em.doc].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8}));
+  y += 2;
+  escrever('ORÇAMENTO',{tamanho:17,negrito:true});
+  escrever(`Nº ${o.numero||'—'}   Data: ${fmtData(o.data)}   Validade: ${o.validade?fmtData(o.validade):'10 dias'}`,{tamanho:9});
+  linha();
+
+  secao('DADOS DO CLIENTE');
+  escrever(cli.nome||nomeClienteOrc(o),{negrito:true});
+  if(cli.empresa) escrever(`Empresa: ${cli.empresa}`);
+  const documento = docCliente(cli);
+  if(documento) escrever(`${documento.rotulo}: ${documento.valor}`);
+  if(cli.telefone) escrever(`Telefone: ${cli.telefone}`);
+  if(cli.email) escrever(`E-mail: ${cli.email}`);
+  y += 3;
+
+  secao('ITENS DO ORÇAMENTO');
+  const colQtd = margem + 108;
+  const colUn = margem + 125;
+  const colUnit = margem + 154;
+  const colTotal = largura - margem;
+  const colDesc = 94;
+  pdf.setFont('helvetica','bold');
+  pdf.setFontSize(8);
+  pdf.text('DESCRIÇÃO',margem,y);
+  pdf.text('QTDE',colQtd,y,{align:'right'});
+  pdf.text('UN',colUn,y,{align:'right'});
+  pdf.text('VLR UNIT.',colUnit,y,{align:'right'});
+  pdf.text('VLR TOTAL',colTotal,y,{align:'right'});
+  y += 5;
+  linha();
+  (o.itens||[]).forEach((item)=>{
+    const produto = item.produtoId ? buscarProd(item.produtoId) : null;
+    const unidade = produto&&produto.un ? produto.un : (item.un||'UN');
+    const desconto = itemDescV(item);
+    const descricao = `${item.desc||'—'}${desconto>0?` (desconto: - ${brl(desconto)})`:''}`;
+    pdf.setFont('helvetica','normal');
+    pdf.setFontSize(8);
+    const linhas = pdf.splitTextToSize(descricao,colDesc);
+    garantirEspaco(5);
+    pdf.text(linhas[0],margem,y);
+    pdf.text(String(Number(item.qtd)||0),colQtd,y,{align:'right'});
+    pdf.text(String(unidade),colUn,y,{align:'right'});
+    pdf.text(brl(item.unit),colUnit,y,{align:'right'});
+    pdf.text(brl(itemTotal(item)),colTotal,y,{align:'right'});
+    y += 4.5;
+    linhas.slice(1).forEach((linhaDesc)=>{
+      garantirEspaco(4.5);
+      pdf.text(linhaDesc,margem,y);
+      y += 4.5;
+    });
+    y += 1;
+  });
+  linha();
+
+  const totais = [
+    ['Subtotal',brl(subtotalBrutoOrc(o))],
+    ...(descItensOrc(o)>0?[['Descontos nos itens',`- ${brl(descItensOrc(o))}`]]:[]),
+    ...(freteOrc(o)>0?[['Frete/instalação',`+ ${brl(freteOrc(o))}`]]:[]),
+    ...(descGeralV(o)>0?[[`Desconto geral${o.descGeralTipo==='%'?` (${Number(o.desconto)||0}%)`:''}`,`- ${brl(descGeralV(o))}`]]:[])
+  ];
+  totais.forEach(([rotulo,valor])=>{
+    garantirEspaco(5);
+    pdf.setFont('helvetica','normal');
+    pdf.setFontSize(9);
+    pdf.text(rotulo,margem,y);
+    pdf.text(valor,colTotal,y,{align:'right'});
+    y += 5;
+  });
+  garantirEspaco(8);
+  pdf.setFont('helvetica','bold');
+  pdf.setFontSize(12);
+  pdf.text('TOTAL GERAL',margem,y);
+  pdf.text(brl(totalOrc(o)),colTotal,y,{align:'right'});
+  y += 9;
+
+  if(o.obs) {
+    secao('OBSERVAÇÕES');
+    escrever(o.obs,{tamanho:9});
+  }
+  if(nfEmitida(o)){
+    secao('NOTA FISCAL');
+    escrever(`NF emitida${nfDe(o).numero?` nº ${nfDe(o).numero}`:''}${nfDe(o).emitidaEm?` em ${fmtData(nfDe(o).emitidaEm)}`:''}.`);
+  }
+  escrever('Forma de pagamento: A combinar',{tamanho:9,espacoDepois:4});
+  escrever(o.assinatura?`Assinado por ${o.assinatura.nome||nomeClienteOrc(o)} em ${fmtData(o.assinatura.data)}.`:'Assinatura do cliente: ____________________________________',{tamanho:9});
+  [em.telefone,em.email,em.site].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8}));
+  return pdf;
+}
+function baixarBlob(blob,nome){
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = nome;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function enviarPdfOrcZap(id){
+  const o = buscarOrc(id); if(!o) return;
+  const nome = `orcamento-${String(o.numero||o.id||'documento').replace(/[^\w-]/g,'-')}.pdf`;
+  let blob;
+  let arquivo;
+  try{
+    blob = gerarPdfOrc(o).output('blob');
+    if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
+  }catch(e){
+    console.error('Erro ao gerar PDF do orçamento:',e);
+    toast(e&&e.message?e.message:'Não foi possível gerar o PDF do orçamento.','erro');
+    return;
+  }
+
+  if(arquivo && navigator.share && navigator.canShare){
+    let podeCompartilhar = false;
+    try{ podeCompartilhar = navigator.canShare({files:[arquivo]}); }
+    catch(e){ console.error('Erro ao verificar compartilhamento de PDF:',e); }
+    if(podeCompartilhar){
+      try{
+        return navigator.share({
+          files:[arquivo],
+          title:`Orçamento ${o.numero||''}`,
+          text:`Segue o orçamento ${o.numero||''} no valor de ${brl(totalOrc(o))}.`
+        }).then(()=>toast('PDF compartilhado. Selecione o WhatsApp para enviar.'))
+          .catch((e)=>{
+            if(e&&e.name==='AbortError') return;
+            console.error('Erro ao compartilhar PDF do orçamento:',e);
+            toast(e&&e.message?`Não foi possível compartilhar o PDF: ${e.message}`:'Não foi possível compartilhar o PDF.','erro');
+          });
+      }catch(e){
+        console.error('Erro ao compartilhar PDF do orçamento:',e);
+        toast(e&&e.message?`Não foi possível compartilhar o PDF: ${e.message}`:'Não foi possível compartilhar o PDF.','erro');
+      }
+      return;
+    }
+  }
+
+  baixarBlob(blob,nome);
+  const mensagem = textoProntoOrc(o);
+  const linkZapOrc = linkZap(o) || `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+  const janela = window.open(linkZapOrc,'_blank');
+  if(janela) janela.opener = null;
+  toast('PDF baixado. Anexe o arquivo à conversa no WhatsApp antes de enviar.');
+}
 function excluirOrc(id){
   const o = buscarOrc(id); if(!o) return;
   if(!confirm(`Excluir o orçamento ${o.numero}? Essa ação não pode ser desfeita.`)) return;

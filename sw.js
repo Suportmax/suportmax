@@ -2,10 +2,11 @@
    Estratégia:
    - Navegação (abrir a página): rede primeiro, caindo para o cache quando offline.
    - Demais requisições do mesmo site: cache primeiro, atualizando em segundo plano.
-   - Requisições para outros domínios (ex.: Supabase) nunca são interceptadas. */
+   - Requisições para outros domínios são ignoradas, exceto os SDKs necessários ao app. */
 
-const CACHE = 'suportmax-crm-v74';
+const CACHE = 'suportmax-crm-v75';
 const SDK_SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+const SDK_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
 const ESSENCIAIS = [
   './',
   './CRM-basico.html',
@@ -40,7 +41,8 @@ self.addEventListener('fetch', (e) => {
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
   const ehSdkSupabase = req.url === SDK_SUPABASE;
-  if (url.origin !== self.location.origin && !ehSdkSupabase) return;
+  const ehSdkJspdf = req.url === SDK_JSPDF;
+  if (url.origin !== self.location.origin && !ehSdkSupabase && !ehSdkJspdf) return;
 
   /* Navegação: tenta a rede, cai para o cache (abre offline) */
   if (req.mode === 'navigate') {
@@ -59,14 +61,15 @@ self.addEventListener('fetch', (e) => {
   }
 
   /* Guarda o SDK após uma carga online para restaurar sessões já autenticadas offline. */
-  if (ehSdkSupabase) {
+  if (ehSdkSupabase || ehSdkJspdf) {
+    const sdkUrl = ehSdkSupabase ? SDK_SUPABASE : SDK_JSPDF;
     e.respondWith(
-      caches.match(SDK_SUPABASE).then((cacheado) => cacheado ||
+      caches.match(sdkUrl).then((cacheado) => cacheado ||
         fetch(req).then((resp) => {
           const copia = resp.clone();
-          caches.open(CACHE).then((c) => c.put(SDK_SUPABASE, copia)).catch(() => {});
+          caches.open(CACHE).then((c) => c.put(sdkUrl, copia)).catch(() => {});
           return resp;
-        }).catch(() => caches.match(SDK_SUPABASE))
+        }).catch(() => caches.match(sdkUrl))
       )
     );
     return;

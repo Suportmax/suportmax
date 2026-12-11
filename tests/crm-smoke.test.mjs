@@ -16,8 +16,13 @@ test('the CRM links its local assets and the service worker caches them', () => 
 
   assert.match(html, /href=["']\.\/CRM-basico\.css["']/);
   assert.match(html, /src=["']\.\/CRM-basico\.js["']/);
+  assert.match(html, /src=["']https:\/\/cdn\.jsdelivr\.net\/npm\/jspdf@2\.5\.2\/dist\/jspdf\.umd\.min\.js["']/);
   assert.match(essentials, /['"]\.\/CRM-basico\.css['"]/);
   assert.match(essentials, /['"]\.\/CRM-basico\.js['"]/);
+  assert.match(worker, /const SDK_JSPDF = ['"]https:\/\/cdn\.jsdelivr\.net\/npm\/jspdf@2\.5\.2\/dist\/jspdf\.umd\.min\.js['"]/);
+  assert.match(worker, /const sdkUrl = ehSdkSupabase \? SDK_SUPABASE : SDK_JSPDF/);
+  assert.match(worker, /caches\.match\(sdkUrl\)/);
+  assert.match(worker, /\.put\(sdkUrl, copia\)/);
 });
 
 test('the extracted CRM script parses successfully', () => {
@@ -170,6 +175,7 @@ test('mobile quotation and service-order cards keep primary actions together', (
   );
   assert.match(quotationContext.resultado, /data-act="orc-ver"/);
   assert.match(quotationContext.resultado, /data-act="orc-editar"/);
+  assert.match(quotationContext.resultado, /data-act="orc-pdf-zap"/);
   assert.match(quotationContext.resultado, /<details class="mobile-action-more">/);
   assert.match(quotationContext.resultado, /data-act="orc-arquivar"/);
 
@@ -201,6 +207,173 @@ test('mobile quotation and service-order cards keep primary actions together', (
 
   assert.match(css, /\.tabela-orc-desktop,\.tabela-os-desktop\{display:none\}/);
   assert.match(css, /\.orc-cards-mobile,\.os-cards-mobile\{display:flex/);
+});
+
+test('quotation PDF contains client, item, and total details', () => {
+  const app = read('CRM-basico.js');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  class FakePdf {
+    constructor() {
+      this.textos = [];
+      this.internal = { pageSize: { getWidth: () => 210, getHeight: () => 297 } };
+    }
+    setProperties() {}
+    setFont() {}
+    setFontSize() {}
+    setDrawColor() {}
+    line() {}
+    addPage() {}
+    splitTextToSize(text) { return [String(text)]; }
+    text(texto) { this.textos.push(String(texto)); }
+  }
+  const context = {
+    window: { jspdf: { jsPDF: FakePdf } },
+    db: { emissor: { nome: 'SUPORT MAX' } },
+    MARCA_NOME: 'SUPORT MAX',
+    emissorVazio: () => ({}),
+    buscarCli: () => ({ nome: 'Maria Souza', telefone: '(71) 99999-0000' }),
+    docCliente: () => null,
+    nomeClienteOrc: () => 'Maria Souza',
+    fmtData: (value) => value,
+    brl: (value) => `R$ ${Number(value).toFixed(2)}`,
+    itemDescV: () => 0,
+    itemTotal: () => 120,
+    buscarProd: () => null,
+    subtotalBrutoOrc: () => 120,
+    descItensOrc: () => 0,
+    freteOrc: () => 0,
+    descGeralV: () => 0,
+    totalOrc: () => 120,
+    nfEmitida: () => false,
+    nfDe: () => null
+  };
+  runInNewContext(
+    `${getFunction('gerarPdfOrc')}\n` +
+      `globalThis.resultado = gerarPdfOrc({numero:'ORC-001',data:'2026-12-10',clienteId:'cli-1',itens:[{desc:'Suporte técnico',qtd:1,un:'UN',unit:120}]});`,
+    context
+  );
+
+  assert.ok(context.resultado instanceof FakePdf);
+  assert.ok(context.resultado.textos.some((text) => text.includes('ORÇAMENTO')));
+  assert.ok(context.resultado.textos.some((text) => text.includes('Maria Souza')));
+  assert.ok(context.resultado.textos.some((text) => text.includes('Suporte técnico')));
+  assert.ok(context.resultado.textos.some((text) => text.includes('R$ 120.00')));
+});
+
+test('quotation print content stays active until the print lifecycle ends', () => {
+  const app = read('CRM-basico.js');
+  const match = app.match(/^function imprimirDoc\([^\n]*\)\s*\{[\s\S]*?^\}/m);
+  assert.ok(match, 'Expected imprimirDoc to exist');
+  const classes = new Set();
+  const handlers = {};
+  const documentHandlers = {};
+  const area = { dataset: {}, innerHTML: '' };
+  const context = {
+    document: {
+      body: { classList: {
+        add: (...names) => names.forEach((name) => classes.add(name)),
+        remove: (...names) => names.forEach((name) => classes.delete(name))
+      } },
+      hidden: false,
+      getElementById: () => area,
+      addEventListener: (name, callback) => { documentHandlers[name] = callback; },
+      removeEventListener: (name) => { delete documentHandlers[name]; }
+    },
+    window: {
+      addEventListener: (name, callback) => { handlers[name] = callback; },
+      removeEventListener: (name) => { delete handlers[name]; },
+      print: () => {}
+    },
+    toast: () => {}
+  };
+  runInNewContext(`${match[0]}\nglobalThis.imprimir = () => imprimirDoc('<p>Orçamento</p>');`, context);
+  context.imprimir();
+
+  assert.ok(classes.has('imprimindo'));
+  assert.ok(classes.has('com-doc'));
+  handlers.afterprint();
+  assert.ok(!classes.has('imprimindo'));
+  assert.ok(!classes.has('com-doc'));
+});
+
+test('the mobile PDF action shares a PDF file through the native share sheet', async () => {
+  const app = read('CRM-basico.js');
+  const match = app.match(/^function enviarPdfOrcZap\([^\n]*\)\s*\{[\s\S]*?^\}/m);
+  assert.ok(match, 'Expected enviarPdfOrcZap to exist');
+  let compartilhado;
+  const orcamento = { id: 'orc-1', numero: 'ORC-001' };
+  const context = {
+    buscarOrc: () => orcamento,
+    gerarPdfOrc: () => ({ output: () => ({ conteudo: 'PDF' }) }),
+    File: class {
+      constructor(parts, name, options) {
+        this.parts = parts;
+        this.name = name;
+        this.type = options.type;
+      }
+    },
+    navigator: {
+      canShare: ({ files }) => files[0].type === 'application/pdf',
+      share: (dados) => { compartilhado = dados; return Promise.resolve(); }
+    },
+    window: {},
+    totalOrc: () => 120,
+    brl: () => 'R$ 120,00',
+    toast: () => {},
+    console
+  };
+  runInNewContext(`${match[0]}\nglobalThis.resultado = enviarPdfOrcZap('orc-1');`, context);
+  await context.resultado;
+
+  assert.equal(compartilhado.files[0].name, 'orcamento-ORC-001.pdf');
+  assert.equal(compartilhado.files[0].type, 'application/pdf');
+  assert.match(compartilhado.text, /ORC-001/);
+});
+
+test('unsupported file sharing downloads the PDF and opens WhatsApp with a message', () => {
+  const app = read('CRM-basico.js');
+  const getFunction = (name) => {
+    const match = app.match(new RegExp(`^function ${name}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `Expected ${name} to exist`);
+    return match[0];
+  };
+  const anchor = { click() { this.clicked = true; }, remove() {} };
+  const avisos = [];
+  let linkWhatsApp = '';
+  const context = {
+    buscarOrc: () => ({ id: 'orc-1', numero: 'ORC-001' }),
+    gerarPdfOrc: () => ({ output: () => ({ conteudo: 'PDF' }) }),
+    navigator: {},
+    URL: { createObjectURL: () => 'blob:orcamento', revokeObjectURL: () => {} },
+    document: {
+      body: { appendChild: () => {} },
+      createElement: () => anchor
+    },
+    window: {
+      setTimeout: () => 1,
+      open: (link) => { linkWhatsApp = link; return null; }
+    },
+    totalOrc: () => 120,
+    textoProntoOrc: () => 'Segue o orçamento ORC-001.',
+    linkZap: () => null,
+    toast: (message) => avisos.push(message)
+  };
+  runInNewContext(
+    `${getFunction('baixarBlob')}\n${getFunction('enviarPdfOrcZap')}\n` +
+      `globalThis.enviar = () => enviarPdfOrcZap('orc-1');`,
+    context
+  );
+  context.enviar();
+
+  assert.equal(anchor.clicked, true);
+  assert.equal(anchor.href, 'blob:orcamento');
+  assert.equal(anchor.download, 'orcamento-ORC-001.pdf');
+  assert.match(linkWhatsApp, /^https:\/\/wa\.me\/\?text=/);
+  assert.match(avisos[0], /Anexe o arquivo/);
 });
 
 test('the dashboard identifies quote follow-ups and overdue work across CRM areas', () => {
