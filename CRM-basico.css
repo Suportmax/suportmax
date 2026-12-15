@@ -1546,3 +1546,55 @@ body.tema-escuro .selo.vencido{background:rgba(224,36,36,.16);color:#fca5a5;bord
 body.tema-escuro .selo.vence{background:rgba(232,147,12,.16);color:#fcd34d;border-color:rgba(232,147,12,.45)}
 body.tema-escuro .selo.ok{background:rgba(14,159,110,.16);color:#6ee7b7;border-color:rgba(14,159,110,.45)}
 body.tema-escuro .selo.info{background:rgba(74,155,245,.16);color:#93c5fd;border-color:rgba(74,155,245,.45)}
+
+/* ----- Prévia de documento no celular (só tela; impressão/PDF intactos) -----
+   O cabeçalho de 3 colunas (logo | empresa | título) espremia o nome e os
+   dados da empresa numa coluna estreita, quebrando palavra no meio. Em tela
+   estreita empilha: logo+empresa em linha cheia, título/número/data abaixo,
+   blocos um por linha e tabela larga com rolagem horizontal contida. */
+@media screen and (max-width:640px){
+  .orc-doc .orc-orcamento .orc-head,.orc-doc .topo,.rc-topo{flex-direction:column;align-items:stretch;gap:8px}
+  .orc-doc .orc-orcamento .orc-head-left,.orc-doc .marca-doc,.rc-marca{display:flex;gap:10px;align-items:flex-start;min-width:0}
+  .orc-doc .orc-orcamento .orc-logo{width:84px;max-width:84px}
+  .orc-doc .doc-logo{width:96px;max-width:96px}
+  .rc-logo{width:84px;max-width:84px}
+  .orc-doc .orc-orcamento .orc-emp,.orc-doc .marca-txt,.rc-marca>div{flex:1 1 auto;min-width:0;overflow-wrap:break-word;word-break:normal}
+  .orc-doc .orc-orcamento .orc-emp-nome{font-size:14px;overflow-wrap:break-word;word-break:normal}
+  .orc-doc .orc-orcamento .orc-emp-info{font-size:11px;line-height:1.45;overflow-wrap:break-word;word-break:normal}
+  .orc-doc .marca-txt,.rc-marca>div{font-size:11.5px;line-height:1.45}
+  .orc-doc .orc-orcamento .orc-head-right,.orc-doc .doc-titulo,.orc-doc .emissor,.rc-valor{max-width:none;text-align:left;overflow-wrap:break-word;word-break:normal}
+  .orc-doc .orc-orcamento .orc-titulo{font-size:15px}
+  .orc-doc .orc-orcamento .orc-num{font-size:13px}
+  .orc-doc .orc-orcamento .orc-datas{font-size:11px}
+  .orc-doc .orc-orcamento .orc-blocos,.orc-doc .duas{flex-direction:column;gap:8px}
+  .orc-doc .orc-orcamento .orc-bloco,.orc-doc .bloco{flex:none;width:100%;min-width:0}
+  /* Tabelas de itens/condições: respiro menor, valor inteiro sem cortar */
+  .orc-doc th,.orc-doc td{padding:5px 4px;font-size:11px;overflow-wrap:break-word;word-break:normal}
+  .orc-doc .orc-orcamento th{padding:4px;font-size:9.5px}
+  .orc-doc .orc-orcamento td{padding:4px;font-size:10.5px}
+  .orc-doc .num-c,.orc-doc td.num,.orc-doc th.num{white-space:nowrap;font-size:10.5px}
+  .orc-doc a{overflow-wrap:anywhere}
+  /* Tabelas largas (contratos 6 col., contador 8 col., listas): rolagem
+     horizontal dentro do bloco, sem espremer nem estourar a tela */
+  .orc-doc .tab-doc,.orc-doc .lp-tab{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+  .orc-doc .tab-doc thead,.orc-doc .tab-doc tbody,.orc-doc .tab-doc tfoot,
+  .orc-doc .lp-tab thead,.orc-doc .lp-tab tbody,.orc-doc .lp-tab tfoot{display:table;width:640px;table-layout:fixed;border-collapse:collapse}
+  .orc-doc .orc-orcamento .orc-totais-wrap{justify-content:stretch}
+  .orc-doc .orc-orcamento .orc-totais{width:100%;min-width:0;max-width:none}
+  .orc-doc .tot-line{justify-content:space-between;gap:12px}
+  .orc-doc .assinaturas{flex-direction:column;gap:30px}
+  .orc-doc .rodape-contato{flex-direction:column;align-items:center;gap:2px}
+  .orc-doc .os-doc-fotos figure{width:calc(50% - 4px)}
+}
+@media screen and (max-width:640px){
+  /* Colunas de itens no celular: descrição cede espaço para o valor caber inteiro */
+  .orc-doc .orc-orcamento th:nth-child(1),.orc-doc .orc-orcamento td:nth-child(1){width:40%}
+  .orc-doc .orc-orcamento th:nth-child(2),.orc-doc .orc-orcamento td:nth-child(2){width:9%}
+  .orc-doc .orc-orcamento th:nth-child(3),.orc-doc .orc-orcamento td:nth-child(3){width:7%}
+  .orc-doc .orc-orcamento th:nth-child(4),.orc-doc .orc-orcamento td:nth-child(4){width:22%}
+  .orc-doc .orc-orcamento th:nth-child(5),.orc-doc .orc-orcamento td:nth-child(5){width:22%}
+  .orc-doc th:nth-child(1):nth-last-child(4),.orc-doc td:nth-child(1):nth-last-child(4){width:48%}
+  .orc-doc th:nth-child(3):nth-last-child(2),.orc-doc td:nth-child(3):nth-last-child(2){width:21%}
+  .orc-doc th:nth-child(4):nth-last-child(1),.orc-doc td:nth-child(4):nth-last-child(1){width:21%}
+  .orc-doc .num-c,.orc-doc td.num,.orc-doc th.num{font-size:10px}
+}
