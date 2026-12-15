@@ -361,19 +361,19 @@ body.tema-escuro .foto-prod-prev{background:#0d1728}
 }
 /* Recibo */
 .recibo{font-size:13.5px;line-height:1.6;color:#0f172a}
-.rc-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:18px}
+.rc-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:2px solid #0b4ea2;padding-bottom:10px;margin-bottom:18px}
 .rc-marca{display:flex;align-items:flex-start;gap:10px;min-width:0}
-.rc-logo{width:96px;max-height:58px;object-fit:contain;flex:0 0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:3px}
-.rc-emp{font-size:16px;font-weight:800}
+.rc-logo{width:96px;max-height:58px;object-fit:contain;flex:0 0 auto;background:#fff;border:1px solid #d7e4f3;border-radius:6px;padding:3px}
+.rc-emp{font-size:16px;font-weight:800;color:#0b4ea2;text-transform:uppercase}
 .rc-emp-info{font-size:11.5px;color:#64748b;margin-top:3px}
 .rc-valor{text-align:right}
-.rc-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;font-weight:700}
-.rc-num{font-size:22px;font-weight:800;color:#0f172a}
-.rc-titulo{font-size:17px;font-weight:800;letter-spacing:1px;margin:6px 0 14px;text-align:center}
+.rc-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#0b4ea2;font-weight:700}
+.rc-num{font-size:22px;font-weight:800;color:#0b4ea2}
+.rc-titulo{font-size:17px;font-weight:800;letter-spacing:1px;margin:6px 0 14px;text-align:center;color:#0b4ea2}
 .rc-txt{margin-bottom:12px;text-align:justify}
 .rc-local{margin-top:26px;text-align:right}
 .rc-assin{margin-top:46px;display:flex;justify-content:center}
-.rc-assin > div{border-top:1px solid #0f172a;padding-top:6px;min-width:280px;text-align:center;font-size:12.5px;color:#334155}
+.rc-assin > div{border-top:1px solid #0b4ea2;padding-top:6px;min-width:280px;text-align:center;font-size:12.5px;color:#334155}
 /* Indicador offline */
 .offline-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:13px;margin-bottom:14px}
 .offline-banner b{font-weight:800}
@@ -862,72 +862,81 @@ table.itens .prod-pick{overflow:hidden}
 .info-resumo .link-btn{margin-left:auto}
 .envio{display:flex;gap:7px;flex-wrap:wrap}
 
-/* ---------- Documento de orçamento / impressão ---------- */
+/* ---------- Documentos (orçamento/OS/comprovante/contrato/recibo) ----------
+   Mesma interface na impressão HTML e no PDF do WhatsApp (jsPDF):
+   azul da marca #0b4ea2, faixas #e3eefc, bordas #b9d2ee/#d7e4f3. */
 #areaImpressao{display:none}
 body.modo-publico #areaImpressao{display:block}
 body.modo-publico{background:#f1f5f9;padding:20px 0}
-.orc-doc{font-size:12px;line-height:1.5;color:#000;background:#fff}
-.orc-doc .topo{display:flex;justify-content:space-between;gap:20px;border-bottom:3px solid #0f172a;padding-bottom:12px;margin-bottom:14px;flex-wrap:wrap}
-.orc-doc .num{font-size:19px;font-weight:800;letter-spacing:.5px}
+.orc-doc{font-size:12px;line-height:1.5;color:#0f172a;background:#fff}
+.orc-doc .topo{display:flex;justify-content:space-between;gap:20px;border-bottom:2px solid #0b4ea2;padding-bottom:10px;margin-bottom:12px;flex-wrap:wrap}
+.orc-doc .num{font-size:19px;font-weight:800;letter-spacing:.5px;color:#0b4ea2}
 .orc-doc .emissor{text-align:right;font-size:12.8px}
 .orc-doc .marca-doc{display:flex;gap:12px;align-items:flex-start;font-size:12.8px;color:#334155}
-.orc-doc .doc-logo{width:132px;height:auto;border-radius:6px;flex:0 0 auto;background:#fff;border:1px solid #e2e8f0;padding:4px 6px}
+.orc-doc .doc-logo{width:104px;height:auto;border-radius:6px;flex:0 0 auto;background:#fff;border:1px solid #d7e4f3;padding:4px 6px}
 .orc-doc .marca-txt{min-width:0}
 .orc-doc .duas{display:flex;gap:24px;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap}
-.orc-doc .bloco{min-width:180px}
-.orc-doc .bloco h4{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:#64748b;margin-bottom:3px}
-.orc-doc table{width:100%;border-collapse:collapse;min-width:0}
-.orc-doc th{background:#0f172a;color:#fff;border:none;padding:8px 10px;font-size:11.5px}
-.orc-doc td{padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:13.4px}
+.orc-doc .bloco{min-width:180px;border:1px solid #b9d2ee;padding:0 8px 7px}
+.orc-doc .bloco h4{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#0b4ea2;background:#e3eefc;border-bottom:1px solid #b9d2ee;margin:0 -8px 6px;padding:3px 8px}
+.orc-doc table{width:100%;border-collapse:collapse;min-width:0;border:1px solid #b9d2ee}
+.orc-doc th{background:#0b4ea2;color:#fff;border:1px solid #0b4ea2;padding:6px 8px;font-size:11.5px;text-align:left}
+.orc-doc td{padding:6px 8px;border:1px solid #d7e4f3;font-size:13px}
 .orc-doc .num-c{text-align:right;white-space:nowrap}
 .orc-doc .tot-line{display:flex;justify-content:flex-end;gap:26px;padding:5px 0;font-size:13.6px}
 .orc-doc .tot-line span:first-child{color:#64748b}
-.orc-doc .tot-line.geral{font-size:17.5px;font-weight:800;border-top:2px solid #0f172a;margin-top:5px;padding-top:8px}
-.orc-doc .obs{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;font-size:13px;white-space:pre-wrap;margin-top:14px}
-.orc-doc .rodape-doc{margin-top:16px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;padding-top:8px}
+.orc-doc .tot-line.geral{font-size:17.5px;font-weight:800;color:#0b4ea2;background:#e3eefc;border:1px solid #b9d2ee;margin-top:6px;padding:7px 10px}
+.orc-doc .obs{background:#fff;border:1px solid #b9d2ee;padding:8px 10px;font-size:13px;white-space:pre-wrap;margin-top:10px}
+.orc-doc .rodape-doc{margin-top:14px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #d7e4f3;padding-top:8px}
 .orc-doc .rodape-contato{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:center;margin-bottom:5px;font-size:12.3px;color:#334155}
 .orc-doc .rodape-contato span{white-space:nowrap}
-.orc-doc .rodape-contato a{color:#334155;text-decoration:none;border-bottom:1px dotted #94a3b8}
+.orc-doc .rodape-contato a{color:#0b4ea2;text-decoration:none;border-bottom:1px dotted #b9d2ee}
 .orc-doc .assinaturas{display:flex;gap:44px;margin-top:52px}
-.orc-doc .assinaturas div{flex:1;border-top:1px solid #0f172a;padding-top:6px;font-size:12.3px;text-align:center;color:#334155}
+.orc-doc .assinaturas div{flex:1;border-top:1px solid #0b4ea2;padding-top:6px;font-size:12.3px;text-align:center;color:#334155}
 .orc-doc .ct-clausulas{line-height:1.62;font-size:13px;text-align:justify}
 .orc-doc .ct-clausulas b{letter-spacing:.4px}
-/* ----- Layout do orçamento (modelo em blocos com bordas) ----- */
-.orc-doc .orc-orcamento{font-size:12px;line-height:1.45;color:#000}
-.orc-doc .orc-orcamento .orc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:10px;flex-wrap:wrap}
+/* ----- Modelo em blocos (orçamento e OS, igual ao PDF do WhatsApp) ----- */
+.orc-doc .orc-orcamento{font-size:12px;line-height:1.45;color:#0f172a}
+.orc-doc .orc-orcamento .orc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:2px solid #0b4ea2;padding-bottom:8px;margin-bottom:10px;flex-wrap:wrap}
 .orc-doc .orc-orcamento .orc-head-left{display:flex;gap:10px;align-items:flex-start;min-width:0}
 .orc-doc .orc-orcamento .orc-logo{width:96px;max-width:96px;height:auto;max-height:60px;object-fit:contain;flex:0 0 auto;border-radius:0;background:#fff;border:none;padding:0}
 .orc-doc .orc-orcamento .orc-emp{min-width:0}
-.orc-doc .orc-orcamento .orc-emp-nome{font-size:15px;font-weight:800;text-transform:uppercase;line-height:1.2}
+.orc-doc .orc-orcamento .orc-emp-nome{font-size:15px;font-weight:800;text-transform:uppercase;line-height:1.2;color:#0b4ea2}
 .orc-doc .orc-orcamento .orc-emp-info{font-size:10.5px;line-height:1.35}
 .orc-doc .orc-orcamento .orc-head-right{text-align:right;flex:0 0 auto}
-.orc-doc .orc-orcamento .orc-titulo{font-size:16px;font-weight:800;text-transform:uppercase;letter-spacing:.8px;line-height:1.2}
+.orc-doc .orc-orcamento .orc-titulo{font-size:16px;font-weight:800;text-transform:uppercase;letter-spacing:.8px;line-height:1.2;color:#0b4ea2}
 .orc-doc .orc-orcamento .orc-num{font-size:13.5px;font-weight:800;margin-top:1px}
 .orc-doc .orc-orcamento .orc-datas{font-size:10.5px;margin-top:3px;line-height:1.35}
 .orc-doc .orc-orcamento .orc-blocos{display:flex;gap:10px;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap}
-.orc-doc .orc-orcamento .orc-bloco{border:1px solid #000;flex:1 1 240px;min-width:200px}
-.orc-doc .orc-orcamento .orc-bloco-titulo{background:#f1f1f1;border-bottom:1px solid #000;padding:2px 6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
-.orc-doc .orc-orcamento .orc-bloco-corpo{padding:4px 6px;font-size:11px;line-height:1.35}
+.orc-doc .orc-orcamento .orc-bloco{border:1px solid #b9d2ee;flex:1 1 240px;min-width:200px}
+.orc-doc .orc-orcamento .orc-bloco-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;padding:3px 7px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+.orc-doc .orc-orcamento .orc-bloco-corpo{padding:5px 7px;font-size:11px;line-height:1.4}
 .orc-doc .orc-orcamento .orc-bloco-corpo div{margin:1px 0}
-.orc-doc .orc-orcamento table{width:100%;border-collapse:collapse;border:1px solid #000;margin:0}
-.orc-doc .orc-orcamento th{background:#f1f1f1;color:#000;border:1px solid #000;padding:3px 5px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;text-align:left}
-.orc-doc .orc-orcamento td{padding:3px 5px;border:1px solid #000;font-size:11px;border-bottom:1px solid #000}
+.orc-doc .orc-orcamento table{width:100%;border-collapse:collapse;border:1px solid #b9d2ee;margin:0}
+.orc-doc .orc-orcamento th{background:#0b4ea2;color:#fff;border:1px solid #0b4ea2;padding:5px 6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;text-align:left}
+.orc-doc .orc-orcamento td{padding:4px 6px;border:1px solid #d7e4f3;font-size:11px}
 .orc-doc .orc-orcamento .num-c{text-align:right;white-space:nowrap}
 .orc-doc .orc-orcamento .orc-totais-wrap{display:flex;justify-content:flex-end;margin-top:8px}
-.orc-doc .orc-orcamento .orc-totais{border:1px solid #000;min-width:240px;max-width:340px}
-.orc-doc .orc-orcamento .orc-tot-linha{display:flex;justify-content:space-between;gap:16px;padding:2px 6px;font-size:11px;border-bottom:1px solid #000}
+.orc-doc .orc-orcamento .orc-totais{border:1px solid #b9d2ee;min-width:240px;max-width:340px;width:100%}
+.orc-doc .orc-orcamento .orc-tot-linha{display:flex;justify-content:space-between;gap:16px;padding:4px 7px;font-size:11px;border-bottom:1px solid #d7e4f3}
 .orc-doc .orc-orcamento .orc-tot-linha:last-child{border-bottom:none}
-.orc-doc .orc-orcamento .orc-tot-linha.geral{background:#f1f1f1;font-size:12.5px;font-weight:800}
-.orc-doc .orc-orcamento .orc-obs{border:1px solid #000;margin-top:10px}
-.orc-doc .orc-orcamento .orc-obs-titulo{background:#f1f1f1;border-bottom:1px solid #000;padding:2px 6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
-.orc-doc .orc-orcamento .orc-obs-corpo{padding:4px 6px;font-size:11px;white-space:pre-wrap;line-height:1.4}
-.orc-doc .orc-orcamento .orc-pagto{border:1px solid #000;margin-top:10px}
-.orc-doc .orc-orcamento .orc-pagto-titulo{background:#f1f1f1;border-bottom:1px solid #000;padding:2px 6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
-.orc-doc .orc-orcamento .orc-pagto-corpo{padding:4px 6px;font-size:11px;line-height:1.4}
-.orc-doc .orc-orcamento .orc-rodape{margin-top:12px;text-align:center;font-size:10px;color:#333}
+.orc-doc .orc-orcamento .orc-tot-linha.geral{background:#e3eefc;color:#0b4ea2;font-size:12.5px;font-weight:800;padding:6px 7px}
+.orc-doc .orc-orcamento .orc-obs{border:1px solid #b9d2ee;margin-top:10px}
+.orc-doc .orc-orcamento .orc-obs-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;padding:3px 7px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+.orc-doc .orc-orcamento .orc-obs-corpo{padding:5px 7px;font-size:11px;white-space:pre-wrap;line-height:1.45}
+.orc-doc .orc-orcamento .orc-pagto{border:1px solid #b9d2ee;margin-top:10px}
+.orc-doc .orc-orcamento .orc-pagto-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;padding:3px 7px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+.orc-doc .orc-orcamento .orc-pagto-corpo{padding:5px 7px;font-size:11px;line-height:1.45}
+.orc-doc .orc-orcamento .orc-rodape{margin-top:14px;text-align:center;font-size:10.5px;color:#64748b;border-top:1px solid #d7e4f3;padding-top:8px}
 .orc-doc .orc-orcamento .orc-assin-linha{margin-top:30px;display:flex;justify-content:center}
-.orc-doc .orc-orcamento .orc-assin-bloco{border-top:1px solid #000;padding-top:3px;min-width:220px;text-align:center;font-size:10.5px}
+.orc-doc .orc-orcamento .orc-assin-bloco{border-top:1px solid #0b4ea2;padding-top:4px;min-width:220px;text-align:center;font-size:10.5px}
 .orc-doc .orc-orcamento .assin-img{width:100%;max-width:170px;height:auto;display:block;margin:0 auto 2px}
+.orc-doc .orc-orcamento.orc-os th:nth-child(1),.orc-doc .orc-orcamento.orc-os td:nth-child(1){width:55%}
+.orc-doc .orc-orcamento.orc-os th:nth-child(2),.orc-doc .orc-orcamento.orc-os td:nth-child(2){width:10%}
+.orc-doc .orc-orcamento.orc-os th:nth-child(3),.orc-doc .orc-orcamento.orc-os td:nth-child(3){width:17%}
+.orc-doc .orc-orcamento.orc-os th:nth-child(4),.orc-doc .orc-orcamento.orc-os td:nth-child(4){width:18%}
+.orc-doc .orc-orcamento .assinaturas{margin-top:36px;gap:36px}
+.orc-doc .marca-txt>div:first-child{color:#0b4ea2;text-transform:uppercase;font-size:14px !important;line-height:1.25}
+.orc-doc .tot-line.geral span:first-child{color:#0b4ea2}
 .orc-doc .assin-img{width:100%;max-width:210px;height:auto;display:block;margin:0 auto 2px}
 /* ----- Contenção dos documentos (tela, link público e impressão) -----
    Nada pode passar da largura disponível: palavra longa sem espaço (e-mail,
@@ -946,10 +955,10 @@ body.modo-publico{background:#f1f5f9;padding:20px 0}
 .orc-doc .topo>*{min-width:0}
 .orc-doc .marca-doc{min-width:0;flex:1 1 0}
 .orc-doc .marca-txt{overflow-wrap:anywhere}
-.orc-doc .doc-logo{max-width:min(132px,100%);max-height:64px;object-fit:contain}
+.orc-doc .doc-logo{max-width:min(104px,100%);max-height:64px;object-fit:contain}
 .orc-doc .doc-titulo,.orc-doc .emissor{min-width:0;flex:0 1 auto;max-width:48%;text-align:right;overflow-wrap:anywhere}
-.orc-doc .doc-titulo .t{font-size:15px;font-weight:800;letter-spacing:.5px}
-.orc-doc .doc-titulo .n{font-size:19px;font-weight:800;letter-spacing:.5px}
+.orc-doc .doc-titulo .t{font-size:15px;font-weight:800;letter-spacing:.5px;color:#0b4ea2}
+.orc-doc .doc-titulo .n{font-size:19px;font-weight:800;letter-spacing:.5px;color:#0f172a}
 .orc-doc .badge,.orc-doc .selo{white-space:normal}
 .orc-doc .doc-info{margin-bottom:12px;font-size:12.8px;line-height:1.55;overflow-wrap:anywhere}
 .orc-doc .duas>*{min-width:0;max-width:100%}
@@ -968,12 +977,12 @@ body.modo-publico{background:#f1f5f9;padding:20px 0}
 /* Qualidade de leitura: algarismos alinhados (pt-BR), zebra discreta nas
    tabelas longas e célula vazia sem colapsar a linha */
 .orc-doc table,.orc-doc .tot-line,.orc-doc .orc-orcamento .orc-totais,.rc-num,.lp-tab{font-variant-numeric:tabular-nums}
-.orc-doc tbody tr:nth-child(even){background:#f8fafc}
-.orc-doc .orc-orcamento tbody tr:nth-child(even){background:#fafafa}
+.orc-doc tbody tr:nth-child(even){background:#f2f7fd}
+.orc-doc .orc-orcamento tbody tr:nth-child(even){background:#f2f7fd}
 .orc-doc td:empty::after{content:"\00a0"}
 .orc-doc .doc-info h1{font-size:18px;line-height:1.25;margin-bottom:6px}
 .orc-doc .doc-info p{margin:3px 0}
-.orc-doc .doc-info .mini{display:block;background:#f8fafc;border-radius:6px;padding:6px 8px;margin-top:6px;line-height:1.5}
+.orc-doc .doc-info .mini{display:block;background:#eef4fc;border:1px solid #d7e4f3;padding:6px 8px;margin-top:6px;line-height:1.5}
 .orc-doc .ct-clausulas{hyphens:auto}
 .rc-txt{text-align:left;line-height:1.65}
 .orc-doc .tot-line.geral b{white-space:nowrap}
@@ -1065,7 +1074,7 @@ body.tema-escuro .assin-area,body.tema-escuro .assin-preview{background:#0d1728;
   .orc-doc thead{display:table-header-group}
   .orc-doc tfoot{display:table-footer-group}
   .orc-doc tr{break-inside:avoid;page-break-inside:avoid}
-  .orc-doc .topo,.orc-doc .orc-head,.orc-doc .rc-topo,.orc-doc .assinaturas,.orc-doc .orc-assin-linha,.orc-doc .orc-totais-wrap,.orc-doc .tot-line,.orc-doc .os-doc-fotos figure{break-inside:avoid;page-break-inside:avoid}
+  .orc-doc .topo,.orc-doc .orc-head,.orc-doc .rc-topo,.orc-doc .assinaturas,.orc-doc .orc-assin-linha,.orc-doc .orc-totais-wrap,.orc-doc .orc-blocos,.orc-doc .duas,.orc-doc .tot-line,.orc-doc .os-doc-fotos figure{break-inside:avoid;page-break-inside:avoid}
   .orc-doc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .orc-doc .doc-info h1,.lista-print h1{break-after:avoid;page-break-after:avoid}
   .orc-doc .orc-orcamento .orc-pagto,.orc-doc .rodape-doc{break-inside:avoid;page-break-inside:avoid}
@@ -1390,10 +1399,11 @@ body.tema-escuro .stat .ico{background:#17263d}
 .os-fotos-erro{width:100%;color:var(--erro)}
 .os-assinatura-canvas{display:block;width:100%;height:150px;border:1px solid var(--borda);border-radius:10px;background:#fff;touch-action:none}
 .os-assinatura-acoes{justify-content:space-between;margin-top:7px}
-.os-doc-fotos{margin:12px 0;padding:10px;border:1px solid #dbe3eb;border-radius:8px}
+.os-doc-fotos{margin:10px 0 0;padding:8px 10px;border:1px solid #b9d2ee}
+.os-doc-fotos>b{color:#0b4ea2;text-transform:uppercase;font-size:10px;letter-spacing:.5px}
 .os-doc-fotos>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px}
 .os-doc-fotos figure{width:calc(33.333% - 6px);margin:0;text-align:center;font-size:10px}
-.os-doc-fotos img{display:block;width:100%;max-height:180px;object-fit:contain;border:1px solid #dbe3eb;border-radius:5px}
+.os-doc-fotos img{display:block;width:100%;max-height:180px;object-fit:contain;border:1px solid #d7e4f3}
 .os-doc-fotos figcaption{margin-top:3px}
 .os-assinatura-impressa{display:block;max-width:220px;max-height:70px;object-fit:contain;margin:0 auto 4px}
 @media(max-width:560px){
@@ -1598,3 +1608,162 @@ body.tema-escuro .selo.info{background:rgba(74,155,245,.16);color:#93c5fd;border
   .orc-doc th:nth-child(4):nth-last-child(1),.orc-doc td:nth-child(4):nth-last-child(1){width:21%}
   .orc-doc .num-c,.orc-doc td.num,.orc-doc th.num{font-size:10px}
 }
+
+/* ===== Auditoria visual completa (celular + desktop) ===== */
+/* FABs nunca por cima de modal/menu: mesmo z-index do overlay fazia o +
+   cobrir Cancelar/ações na foto do CLAUDIO. Some com modal ou menu abertos. */
+body:has(.overlay.open) .fab-novo,body:has(.overlay.open) .fab-hoje,
+body.menu-aberto .fab-novo,body.menu-aberto .fab-hoje{display:none !important}
+/* Toast: não cobre barra inferior/menu no celular e não sai da tela */
+@media(max-width:760px){
+  #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));align-items:stretch}
+  .toast{max-width:none}
+}
+@media(min-width:761px){ .toast{max-width:min(340px,calc(100vw - 44px))} }
+/* Desktop: hambúrguer só no celular; título/subtítulo sem quebrar feio */
+@media(min-width:901px){ .menu-mobile{display:none !important} }
+.topbar>div{min-width:0}
+.topbar h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar-actions{flex-wrap:nowrap}
+.busca-global{flex:0 1 auto;min-width:0}
+.busca-global input{width:min(250px,26vw)}
+@media(max-width:980px){ .topbar-actions{flex-wrap:wrap} .busca-global input{width:100%} }
+/* Menu lateral: item longo não quebra/clippa */
+.nav-item>span:not(.ico):not(.pill){min-width:0;overflow-wrap:break-word;line-height:1.25}
+/* Tabelas da interface: ações em linha, nome com largura decente */
+.tabela-wrap td .acoes{flex-wrap:wrap;min-width:118px}
+.tabela-wrap td .nm{overflow-wrap:break-word}
+@media(max-width:640px){
+  .tabela-wrap table{min-width:620px}
+  .tabela-wrap th,.tabela-wrap td{padding:9px 10px}
+  .tabela-wrap td:first-child{min-width:185px}
+  .tabela-wrap td:nth-child(2){min-width:150px}
+  .tabela-wrap td .mt{overflow-wrap:anywhere}
+}
+/* Campos: grid nunca estoura; label não espreme */
+.form-grid>*{min-width:0}
+.campo{min-width:0}
+.campo label{overflow-wrap:break-word}
+.campo input,.campo select,.campo textarea{min-width:0;max-width:100%}
+.modal-h h2{min-width:0;overflow-wrap:break-word}
+.modal-h .x{flex:0 0 auto}
+.modal-f .btn{white-space:normal;text-align:center;justify-content:center}
+/* Prévia documento celular: respiros menores (validado por medição:
+   tabela útil era 276px, coluna valor 61px; UN transbordava) */
+@media screen and (max-width:640px){
+  .modal-b{padding:12px}
+  .modal-h{padding:14px 14px}
+  .modal-f{padding:12px 14px}
+  .orc-doc{padding:12px !important}
+  .orc-doc .orc-orcamento th:nth-child(1),.orc-doc .orc-orcamento td:nth-child(1){width:34%}
+  .orc-doc .orc-orcamento th:nth-child(2),.orc-doc .orc-orcamento td:nth-child(2){width:10%}
+  .orc-doc .orc-orcamento th:nth-child(3),.orc-doc .orc-orcamento td:nth-child(3){width:8%}
+  .orc-doc .orc-orcamento th:nth-child(4),.orc-doc .orc-orcamento td:nth-child(4){width:24%}
+  .orc-doc .orc-orcamento th:nth-child(5),.orc-doc .orc-orcamento td:nth-child(5){width:24%}
+}
+/* Classes usadas no JS sem definição: campos lado a lado e linha de botões */
+.linha-campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;align-items:end}
+.btn-linha{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.modal-b>form{display:flex;flex-direction:column;gap:12px}
+/* Variáveis referenciadas e nunca definidas (chip selecionado invisível) */
+:root{--primaria:var(--prim);--fundo:var(--bg)}
+body.tema-escuro{--primaria:var(--prim);--fundo:var(--bg)}
+/* Tema escuro: labels e superfícies claras fixas legíveis */
+body.tema-escuro .campo label{color:#c7d7ee}
+body.tema-escuro .contagem{color:var(--suave)}
+body.tema-escuro table.itens input,body.tema-escuro table.itens select,
+body.tema-escuro .painel-inline,body.tema-escuro .check-linha,
+body.tema-escuro .chk,body.tema-escuro .qr-box{background:#0d1728;color:#e6f0fc}
+body.tema-escuro .itens-wrap,body.tema-escuro table.itens tr{background:var(--painel)}
+/* Celular: Backup/Exportar e tema duplicado fora da topbar (ficam no menu) */
+@media(max-width:980px){.topbar-actions .btn.only-desktop{display:none !important}}
+@media(max-width:900px){#btnTema{display:none !important}}
+/* Rodapé de prévia com muitos botões: 2 por linha, com rolagem própria */
+@media(max-width:640px){
+  .modal-f:has(>.btn:nth-of-type(5)){max-height:38dvh;overflow-y:auto}
+  .modal-f:has(>.btn:nth-of-type(5)) .btn{flex:1 1 calc(50% - 6px);padding:8px 6px;font-size:12.5px}
+}
+/* Cadastro compacto: labels de 2 linhas alinham os inputs */
+@media(max-width:560px){
+  .cadastro-compacto .campo label{min-height:calc(2*1.45em);display:flex;align-items:flex-end}
+  .cadastro-compacto .campo input,.cadastro-compacto .campo select{padding:9px 8px}
+}
+/* Toast não bloqueia toque */
+#toast{pointer-events:none;max-width:calc(100vw - 24px)}
+.toast{overflow-wrap:anywhere}
+/* Com modal aberto, aviso vai para o topo: não cobre Cancelar/Salvar */
+body:has(.overlay.open) #toast{top:14px;bottom:auto}
+/* Fim da lista livre dos dois FABs */
+@media(max-width:980px){.view{padding-bottom:calc(144px + env(safe-area-inset-bottom,0px))}}
+@media(max-width:760px){.view{padding-bottom:calc(206px + env(safe-area-inset-bottom,0px))}}
+/* iOS sem zoom ao focar itens/busca do seletor/link */
+@media(max-width:980px){table.itens input,table.itens select,.picker-busca input,.link-box input{font-size:16px}}
+/* Alvos de toque maiores no celular */
+@media(max-width:760px){
+  .icon-btn{width:40px;height:40px}
+  .btn.sm{min-height:36px}
+  .modal-h .x{width:40px;height:40px}
+  .nav-item{min-height:46px}
+}
+/* Popover Adiar nunca sai da tela no celular */
+@media(max-width:640px){
+  .menu-pop{position:fixed;left:12px;right:12px;top:auto;bottom:calc(70px + env(safe-area-inset-bottom,0px));min-width:0;z-index:60}
+}
+/* Contraste do botão primário; modal sem rolagem dupla */
+.btn.primary{background:linear-gradient(180deg,#1d6fe0,#0b4ea2)}
+@media(max-width:980px){.modal:not(.cadastro-compacto){overflow:hidden}}
+.fab-novo,.fab-hoje{z-index:17}
+/* Tema escuro (complemento): textos #334155/#475569 e fundos claros fixos */
+body.tema-escuro .hist-item .resumo,body.tema-escuro .funil-meta .fm-lbl,
+body.tema-escuro .ff-etapa .ff-nome,body.tema-escuro .agenda-nota{color:#cbd5e1}
+body.tema-escuro .card-cli,body.tema-escuro .conv-item{background:#0d1728}
+body.tema-escuro .seg{background:#0d1728}
+body.tema-escuro .nota-rodape{background:#2a2410;color:#fcd34d;border-color:#92600a}
+body.tema-escuro .funil-meta .fm-sub,body.tema-escuro .ff-etapa .ff-tot{color:var(--suave)}
+/* Selos de alerta longos quebram em vez de cortar no card */
+@media(max-width:640px){.painel-alertas .selo{white-space:normal;overflow-wrap:anywhere;text-align:left}}
+.selo{max-width:100%}
+/* Financeiro: descrição do lançamento com espaço no celular */
+@media(max-width:560px){
+  .lanc-linha{flex-wrap:wrap}
+  .lanc-info{flex:1 1 calc(100% - 40px);min-width:0}
+  .lanc-val{margin-left:29px}
+}
+/* Relatórios: badge longo não estoura a página */
+.rel-linha .badge{white-space:normal;flex:0 1 auto;min-width:0;text-align:center}
+.rel-linha>*{min-width:0}
+/* Agenda semana: colunas legíveis com rolagem contida no celular */
+@media(max-width:640px){.semana{grid-template-columns:repeat(7,minmax(118px,1fr));overflow-x:auto;padding-bottom:8px}}
+/* Cabeçalho de card quebra em vez de espremer título/complemento */
+.card-h{flex-wrap:wrap}
+.card-h h2,.card-h h3{min-width:0}
+@media(max-width:560px){.card-h .mini{margin-left:0 !important;flex:1 1 100%}}
+/* KPI: valor monetário não quebra ao lado do ícone */
+@media(max-width:560px){.stat .val{clear:both;font-size:19px;overflow-wrap:anywhere}}
+/* Select de status legível */
+.mobile-record-status select{max-width:74% !important}
+@media(max-width:640px){.mobile-record-status select{font-size:13px}}
+/* Busca de cliente no orçamento encolhe sem estourar */
+#buscaCliOrc{min-width:0}
+/* Segmentos da agenda rolam contidos no celular */
+.seg{max-width:100%}
+@media(max-width:640px){.seg{flex-wrap:nowrap;overflow-x:auto}}
+/* Grid de formulário nunca empurra o card */
+@media(min-width:901px){.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Contraste de prioridade/assinatura */
+.prio.media,.cal-chip.media{color:#92400e}
+.prio.baixa{color:#166534}
+.assin-dica{color:#64748b}
+/* Texto longo não estoura card/histórico */
+.msg-texto{overflow-wrap:anywhere}
+.hist-item>div{min-width:0}
+/* Status em Compras com visual de selo */
+.tabela-wrap td .pill{display:inline-block;padding:2px 9px;border-radius:999px;background:#e3eefc;color:#0b4ea2;font-size:11.5px;font-weight:700;white-space:nowrap}
+
+/* Toast entra sem deslocar para fora da tela */
+@keyframes slide{from{opacity:0}to{opacity:1}}
+/* Desktop: coluna do nome não espreme em tabelas largas */
+@media(min-width:641px){.tabela-wrap td:has(.nm){min-width:220px}}
+/* Menu aberto: aviso fica atrás do menu, sem cobrir o Sair */
+body.menu-aberto #toast{z-index:18}

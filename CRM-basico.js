@@ -4738,7 +4738,7 @@ function orcDocHTML(o){
           ${em.telefone?`<div class="orc-emp-info">Tel.: ${esc(em.telefone)}</div>`:''}
           ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
           ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:''}
-          ${!temEm?`<div class="orc-emp-info" style="color:#666">Preencha seus dados na aba Dados</div>`:''}
+          ${!temEm?`<div class="orc-emp-info" style="color:#64748b">Preencha seus dados na aba Dados</div>`:''}
         </div>
       </div>
       <div class="orc-head-right">
@@ -4760,14 +4760,15 @@ function orcDocHTML(o){
           ${docCliente(cli)?`<div><b>${docCliente(cli).rotulo}:</b> ${esc(docCliente(cli).valor)}</div>`:''}
           ${cli&&cli.telefone?`<div><b>Telefone:</b> ${esc(cli.telefone)}</div>`:''}
           ${cli&&cli.email?`<div><b>E-mail:</b> ${esc(cli.email)}</div>`:''}
+          ${cli&&cli.endereco?`<div><b>Endereço:</b> ${esc(cli.endereco)}${cli.cep?` · CEP ${esc(cli.cep)}`:''}</div>`:''}
           ${!cli&&o.clienteNome&&!docCliente(cli)&&!(cli&&cli.telefone)?`<div>${esc(o.clienteNome)}</div>`:''}
         </div>
       </div>
       <div class="orc-bloco">
         <div class="orc-bloco-titulo">Condições</div>
         <div class="orc-bloco-corpo">
-          <div>Itens: ${(o.itens||[]).length}</div>
-          <div>Forma de Pagamento: A combinar</div>
+          <div><b>Itens:</b> ${(o.itens||[]).length}</div>
+          <div><b>Forma de Pagamento:</b> A combinar</div>
         </div>
       </div>
     </div>
@@ -4815,9 +4816,9 @@ function orcDocHTML(o){
 
     <div class="orc-rodape">
       <div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;align-items:center">
-        ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#333;text-decoration:none">${esc(em.telefone)}</a>`:''}
-        ${em.email?`<a href="mailto:${esc(String(em.email).trim())}" style="color:#333;text-decoration:none">${esc(em.email)}</a>`:''}
-        ${em.site?`<a href="${esc(urlComHttp(em.site))}" target="_blank" rel="noopener" style="color:#333;text-decoration:underline">${esc(em.site)}</a>`:''}
+        ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#0b4ea2;text-decoration:none">${esc(em.telefone)}</a>`:''}
+        ${em.email?`<a href="mailto:${esc(String(em.email).trim())}" style="color:#0b4ea2;text-decoration:none">${esc(em.email)}</a>`:''}
+        ${em.site?`<a href="${esc(urlComHttp(em.site))}" target="_blank" rel="noopener" style="color:#0b4ea2;text-decoration:underline">${esc(em.site)}</a>`:''}
       </div>
     </div>
   </div>`;
@@ -5097,8 +5098,9 @@ function gerarPdfOrc(o){
   const limite = altura - margem - 8;
   let y = margem;
   let repetirCabecalho = null;
-  const AZUL = [11,78,162], AZUL_CLARO = [239,246,255], CINZA = [71,85,105],
-        PRETO = [15,23,42], ZEBRA = [248,250,252], BRANCO = [255,255,255];
+  const AZUL = [11,78,162], AZUL_CLARO = [227,238,252], BORDA = [185,210,238],
+        BORDA_CLARA = [215,228,243], CINZA = [71,85,105], PRETO = [15,23,42],
+        ZEBRA = [242,247,253], BRANCO = [255,255,255];
   function cor(c){ if(typeof pdf.setTextColor==='function') pdf.setTextColor(c[0],c[1],c[2]); }
   function fundo(c,x,y,w,h){
     if(typeof pdf.setFillColor==='function'&&typeof pdf.rect==='function'){
@@ -5174,7 +5176,7 @@ function gerarPdfOrc(o){
     pdf.setFontSize(titulo.tamanho);
     pdf.text(titulo.texto,x0,y);
     cor(PRETO);
-    pdf.setDrawColor(203,213,225);
+    borda(BORDA_CLARA);
     pdf.line(x0,y+2,x1,y+2);
     y += 8;
     if(repetirCabecalho) repetirCabecalho();
@@ -5182,47 +5184,260 @@ function gerarPdfOrc(o){
   function garantir(espaco){
     if(y + espaco > limite) novaPagina();
   }
-  function escrever(texto,opcoes){
-    const c = opcoes || {};
-    if(!String(texto==null?'':texto).trim()) return;
-    const tamanho = c.tamanho || 9;
-    /* Altura da linha acompanha a fonte (titulo 16pt nao fica apertado). */
-    const alt = c.alturaLinha || Math.max(4.2,tamanho*0.5);
-    quebrar(texto,c.largura||larguraConteudo,tamanho,c.negrito).forEach((linhaTexto)=>{
-      garantir(alt);
-      cor(c.cor||PRETO);
-      pdf.setFont('helvetica',c.negrito?'bold':'normal');
-      pdf.setFontSize(tamanho);
-      const x = c.x!==undefined ? c.x : (c.alinhamento==='right' ? x1 : x0);
-      pdf.text(linhaTexto,x,y,c.alinhamento?{align:c.alinhamento}:undefined);
-      y += alt;
-    });
-    cor(PRETO);
-    if(c.espacoDepois) y += c.espacoDepois;
+  /* Mesmo desenho da impressão HTML (.orc-orcamento): cabeçalho lado a
+     lado, blocos com faixa azul clara, tabela th azul, totais em caixa à
+     direita e observações/pagamento em caixa com título. */
+  function borda(c){ if(typeof pdf.setDrawColor==='function') pdf.setDrawColor(c[0],c[1],c[2]); }
+  function retangulo(x,yy,w,h,corBorda,corFundo){
+    if(typeof pdf.rect!=='function') return;
+    if(corFundo&&typeof pdf.setFillColor==='function'){
+      pdf.setFillColor(corFundo[0],corFundo[1],corFundo[2]); pdf.rect(x,yy,w,h,'F');
+    }
+    if(corBorda){ borda(corBorda); espessura(0.25); pdf.rect(x,yy,w,h); espessura(0.2); }
   }
-  function secao(titulo){
-    const linhas = quebrar(titulo,larguraConteudo-5,10,true);
-    const altBloco = linhas.length*5 + 3;
-    garantir(altBloco + 5);
-    y += 3;
-    fundo(AZUL_CLARO,x0,y-4,larguraConteudo,altBloco);
-    fundo(AZUL,x0,y-4,1.2,altBloco);
-    cor(AZUL);
-    linhas.forEach((linhaTitulo)=>{
-      pdf.setFont('helvetica','bold');
-      pdf.setFontSize(10);
-      pdf.text(linhaTitulo,x0+3.5,y);
-      y += 5;
-    });
-    cor(PRETO);
-    y += 2.5;
+  function textoEm(texto,x,yy,tamanho,negrito,corTexto,alinhamento){
+    cor(corTexto||PRETO);
+    pdf.setFont('helvetica',negrito?'bold':'normal');
+    pdf.setFontSize(tamanho);
+    pdf.text(texto,x,yy,alinhamento?{align:alinhamento}:undefined);
   }
-  function linha(){
-    garantir(5);
-    pdf.setDrawColor(203,213,225);
-    espessura(0.2);
-    pdf.line(x0,y,x1,y);
-    y += 4.5;
+  /* Quebra o valor de um rótulo: 1ª linha mais curta (ao lado do rótulo
+     em negrito), seguintes na largura cheia do bloco. Palavra maior que
+     a coluna (e-mail, código) é cortada por caracteres. */
+  function quebrarValor(texto,largPrimeira,largResto,tamanho){
+    const linhas=[]; let atual='', larg=largPrimeira;
+    const fechar=()=>{ linhas.push(atual); atual=''; larg=largResto; };
+    String(texto==null?'':texto).split(/\s+/).filter(Boolean).forEach((palavra)=>{
+      let resto=palavra;
+      while(resto){
+        const candidata=atual?atual+' '+resto:resto;
+        if(medir(candidata,tamanho,false)<=Math.max(5,larg-0.3)){ atual=candidata; resto=''; break; }
+        if(atual){ fechar(); continue; }
+        let corte=1;
+        while(corte<resto.length&&medir(resto.slice(0,corte+1),tamanho,false)<=Math.max(5,larg-0.3)) corte++;
+        atual=resto.slice(0,corte); resto=resto.slice(corte);
+        if(resto) fechar();
+      }
+    });
+    if(atual||!linhas.length) linhas.push(atual);
+    return linhas;
+  }
+  /* Mistura de cor igual ao badge HTML (color-mix com branco/preto). */
+  function mistura(hex,alfa,base){
+    const n=parseInt(String(hex||'').replace('#',''),16);
+    if(!isFinite(n)) return AZUL;
+    return [(n>>16)&255,(n>>8)&255,n&255].map((v,i)=>Math.round(v*alfa+base[i]*(1-alfa)));
+  }
+  /* Cabeçalho lado a lado: logo+empresa à esquerda, título/número/datas
+     à direita, linha azul embaixo (igual ao .orc-head). */
+  function cabecalho(titulo,numero,datas,selo){
+    const yTopo=y, largDir=58, xDir=x1-largDir;
+    const largLogo=26, altLogo=largLogo*248/600;
+    let temLogo=true;
+    try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,yTopo,largLogo,altLogo); }
+    catch(e){ temLogo=false; console.warn('Logo nao desenhado no PDF.',e); }
+    const xEmp=temLogo?x0+largLogo+3.5:x0;
+    const largEmp=Math.max(30,xDir-3.5-xEmp);
+    let yEmp=yTopo+4;
+    quebrar((textoLimpo(em.nome)||MARCA_NOME).toUpperCase(),largEmp,10,true)
+      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp+=4.4; });
+    [textoLimpo(em.endereco),
+     textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
+     textoLimpo(em.email), textoLimpo(em.doc)
+    ].filter(Boolean).forEach((d)=>{
+      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
+    });
+    let yDir=yTopo+4.5;
+    const tit=ajustar(titulo,largDir,12.5,true);
+    textoEm(tit.texto,x1,yDir,tit.tamanho,true,AZUL,'right'); yDir+=5;
+    if(numero){
+      const num=ajustar(numero,largDir,10.5,true);
+      textoEm(num.texto,x1,yDir,num.tamanho,true,PRETO,'right'); yDir+=4.6;
+    }
+    (datas||[]).filter(Boolean).forEach((d)=>{
+      quebrar(d,largDir,8.5,false).forEach((l)=>{ textoEm(l,x1,yDir,8.5,false,CINZA,'right'); yDir+=3.8; });
+    });
+    if(selo&&selo.texto){
+      const largSelo=Math.min(largDir,medir(selo.texto,8,true)+8);
+      const xSelo=x1-largSelo;
+      if(typeof pdf.setFillColor==='function'&&(typeof pdf.roundedRect==='function'||typeof pdf.rect==='function')){
+        const fundoSelo=mistura(selo.cor,0.13,BRANCO), bordaSelo=mistura(selo.cor,0.38,BRANCO);
+        pdf.setFillColor(fundoSelo[0],fundoSelo[1],fundoSelo[2]);
+        borda(bordaSelo); espessura(0.25);
+        if(typeof pdf.roundedRect==='function') pdf.roundedRect(xSelo,yDir-3.4,largSelo,5.6,2.8,2.8,'FD');
+        else pdf.rect(xSelo,yDir-3.4,largSelo,5.6,'FD');
+        espessura(0.2);
+      }
+      textoEm(selo.texto,xSelo+largSelo/2,yDir+0.4,8,true,mistura(selo.cor,0.45,[11,18,32]),'center');
+      yDir+=6;
+    }
+    const yBase=Math.max(yTopo+(temLogo?altLogo:0),yEmp-1,yDir-1);
+    borda(AZUL); espessura(0.6); pdf.line(x0,yBase+2.5,x1,yBase+2.5); espessura(0.2);
+    y=yBase+6.5;
+    cor(PRETO);
+  }
+  /* Dois blocos lado a lado com faixa de título (Dados do Cliente |
+     Condições/Atendimento), mesma altura, como no HTML. */
+  function blocos(esq,dir){
+    const gap=3.5, larg=(larguraConteudo-gap)/2;
+    const preparar=(b)=>({titulo:b.titulo,linhas:b.linhas.map((l)=>({
+      rotulo:l.rotulo,
+      partes:quebrarValor(l.valor,larg-5-medir(l.rotulo+' ',8.5,true),larg-5,8.5)
+    }))});
+    const A=preparar(esq), B=preparar(dir);
+    const nLinhas=(b)=>b.linhas.reduce((soma,l)=>soma+Math.max(1,l.partes.length),0);
+    const alt=6+Math.max(nLinhas(A),nLinhas(B))*4.4+2.2;
+    garantir(alt+3.5);
+    [A,B].forEach((b,i)=>{
+      const x=x0+i*(larg+gap);
+      retangulo(x,y,larg,alt,BORDA,null);
+      retangulo(x,y,larg,6,BORDA,AZUL_CLARO);
+      const tit=ajustar(b.titulo.toUpperCase(),larg-5,8,true);
+      textoEm(tit.texto,x+2.5,y+4.2,tit.tamanho,true,AZUL);
+      let yy=y+10.2;
+      b.linhas.forEach((l)=>{
+        textoEm(l.rotulo,x+2.5,yy,8.5,true,PRETO);
+        const dx=medir(l.rotulo+' ',8.5,true);
+        l.partes.forEach((parte,j)=>{
+          if(parte) textoEm(parte,j===0?x+2.5+dx:x+2.5,yy,8.5,false,PRETO);
+          yy+=4.4;
+        });
+      });
+    });
+    y+=alt+3.5;
+    cor(PRETO);
+  }
+  /* Caixa com faixa de título (observações, pagamento, serviço...).
+     Caixa maior que o espaço da página continua na seguinte, com o
+     título repetido como "(continuação)". */
+  function caixaLinhas(titulo,linhas){
+    const altTotal=6+linhas.length*4.5+2.5;
+    if(altTotal<=limite-margem-12&&y+altTotal>limite) novaPagina();
+    let idx=0, primeira=true;
+    while(idx<linhas.length||primeira){
+      const cabem=Math.floor((limite-y-10.5)/4.5);
+      if(cabem<1){ novaPagina(); continue; }
+      const seg=linhas.slice(idx,idx+cabem);
+      const alt=6+seg.length*4.5+2.5;
+      retangulo(x0,y,larguraConteudo,alt,BORDA,null);
+      retangulo(x0,y,larguraConteudo,6,BORDA,AZUL_CLARO);
+      const tit=ajustar(primeira?titulo:`${titulo} (continuação)`,larguraConteudo-5,8,true);
+      textoEm(tit.texto,x0+2.5,y+4.2,tit.tamanho,true,AZUL);
+      let yy=y+10.2;
+      seg.forEach((l)=>{
+        if(l.caixa){
+          borda([100,116,139]); espessura(0.3);
+          if(typeof pdf.rect==='function') pdf.rect(x0+2.5,yy-3.2,3.6,3.6);
+          if(l.feito){
+            borda(AZUL);
+            pdf.line(x0+3.2,yy-1.4,x0+4,yy-0.4);
+            pdf.line(x0+4,yy-0.4,x0+5.5,yy-2.8);
+          }
+          espessura(0.2);
+        }
+        if(l.texto) textoEm(l.texto,x0+2.5+(l.recuo||0),yy,8.5,false,PRETO);
+        yy+=4.5;
+      });
+      y+=alt+3.5;
+      idx+=seg.length; primeira=false;
+      if(idx<linhas.length) novaPagina();
+    }
+    cor(PRETO);
+  }
+  function caixa(titulo,texto){
+    caixaLinhas(titulo,quebrar(texto,larguraConteudo-5,8.5,false).map((t)=>({texto:t})));
+  }
+  /* Totais em caixa à direita, TOTAL em faixa azul clara (igual ao
+     .orc-totais do HTML). */
+  function totaisCaixa(linhas){
+    const larg=82, x=x1-larg;
+    const rows=linhas.map((l)=>{
+      const tam=l.geral?10:8.5, altLinha=l.geral?5.5:4.5;
+      const rot=quebrar(l.rotulo,larg*0.52,tam,!!l.geral);
+      let tamVal=tam;
+      while(tamVal>6&&medir(l.valor,tamVal,!!l.geral)>larg*0.42) tamVal-=0.5;
+      const val=quebrar(l.valor,larg*0.42,tamVal,!!l.geral);
+      const n=Math.max(rot.length,val.length);
+      return {rot,val,tam,tamVal,altLinha,geral:!!l.geral,
+              alt:Math.max(l.geral?7:5.2,n*altLinha+1.2)};
+    });
+    const altTotal=rows.reduce((soma,r)=>soma+r.alt,0);
+    if(altTotal<=limite-margem-12&&y+altTotal>limite) novaPagina();
+    let idx=0;
+    while(idx<rows.length){
+      const seg=[]; let altSeg=0;
+      while(idx+seg.length<rows.length&&altSeg+rows[idx+seg.length].alt<=limite-y){
+        altSeg+=rows[idx+seg.length].alt; seg.push(rows[idx+seg.length]);
+      }
+      if(!seg.length){ novaPagina(); continue; }
+      retangulo(x,y,larg,altSeg,BORDA,null);
+      let yy=y;
+      seg.forEach((r,i)=>{
+        if(r.geral) fundo(AZUL_CLARO,x,yy,larg,r.alt);
+        if(i>0){ borda(BORDA_CLARA); espessura(0.2); pdf.line(x,yy,x+larg,yy); }
+        const base=yy+(r.geral?4.8:3.8);
+        r.rot.forEach((t,j)=>textoEm(t,x+2.5,base+j*r.altLinha,r.tam,r.geral,r.geral?AZUL:PRETO));
+        r.val.forEach((t,j)=>textoEm(t,x+larg-2.5,base+j*r.altLinha,r.tamVal,r.geral,r.geral?AZUL:PRETO,'right'));
+        yy+=r.alt;
+      });
+      retangulo(x,y,larg,altSeg,BORDA,null);
+      y+=altSeg+3.5; idx+=seg.length;
+      if(idx<rows.length) novaPagina();
+    }
+    cor(PRETO);
+  }
+  /* Tabela de itens: th azul, zebra, bordas azul-acinzentadas e
+     cabeçalho repetido a cada página (igual à tabela do HTML). */
+  function tabelaItens(fracoes,titulos,linhasItens){
+    const colunas=fracoes.map((f)=>f*larguraConteudo);
+    const colX=[];
+    colunas.reduce((acc,larg,i)=>{ colX[i]=acc; return acc+larg; },x0);
+    const colDir=colX.map((x,i)=>i===colunas.length-1?x1-2:x+colunas[i]-1.5);
+    function cabecalhoTabela(){
+      const repetir=repetirCabecalho;
+      repetirCabecalho=null;
+      garantir(10.6);
+      fundo(AZUL,x0,y,larguraConteudo,6.8);
+      retangulo(x0,y,larguraConteudo,6.8,AZUL,null);
+      titulos.forEach((titulo,i)=>{
+        const aj=ajustar(titulo,colunas[i]-(i===0?3.5:2.5),8,true);
+        if(i===0) textoEm(aj.texto,x0+2,y+4.6,aj.tamanho,true,BRANCO);
+        else textoEm(aj.texto,colDir[i],y+4.6,aj.tamanho,true,BRANCO,'right');
+      });
+      y+=10.6;
+      repetirCabecalho=repetir;
+    }
+    const alturaUtilPagina=limite-(margem+4+8+10.6);
+    const alturaLinha=(celulas)=>Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5+1;
+    if(linhasItens.length){
+      const primeira=alturaLinha(linhasItens[0]);
+      garantir(9.6+(primeira<=alturaUtilPagina?primeira:5.5));
+    }
+    cabecalhoTabela();
+    repetirCabecalho=cabecalhoTabela;
+    linhasItens.forEach((celulas,indice)=>{
+      const n=Math.max.apply(null,celulas.map((c)=>c.linhas.length));
+      /* Linha inteira muda de página se couber numa página; linha maior
+         que a página quebra entre linhas, repetindo o cabeçalho. */
+      if(y+alturaLinha(celulas)-1>limite&&alturaLinha(celulas)<=alturaUtilPagina) novaPagina();
+      for(let i=0;i<n;i++){
+        garantir(4.5);
+        const yTopo=y-3.8, altSeg=i===n-1?5.5:4.5;
+        if(indice%2===1) fundo(ZEBRA,x0,yTopo,larguraConteudo,altSeg);
+        borda(BORDA_CLARA); espessura(0.2);
+        [x0].concat(colX.slice(1),[x1]).forEach((xv)=>pdf.line(xv,yTopo,xv,yTopo+altSeg));
+        if(i===n-1) pdf.line(x0,yTopo+altSeg,x1,yTopo+altSeg);
+        celulas.forEach((cel,col)=>{
+          if(!cel.linhas[i]) return;
+          if(col===0) textoEm(cel.linhas[i],x0+2,y,cel.tamanho,cel.negrito,PRETO);
+          else textoEm(cel.linhas[i],colDir[col],y,cel.tamanho,cel.negrito,PRETO,'right');
+        });
+        y+=4.5;
+      }
+      y+=1;
+    });
+    repetirCabecalho=null;
+    cor(PRETO);
   }
   /* Célula numérica/unidade: reduz a fonte até 5,5pt e, se ainda não
      couber na coluna, quebra o valor em mais de uma linha. */
@@ -5231,84 +5446,69 @@ function gerarPdfOrc(o){
     while(tam>5.5 && medir(texto,tam,negrito)>larguraCol-0.3) tam -= 0.5;
     return {linhas:quebrar(texto,larguraCol,tam,negrito),tamanho:tam,negrito:!!negrito};
   }
-  /* Rótulo à esquerda + valor à direita sem se encontrarem: o valor
-     reduz a fonte e depois quebra; o rótulo quebra na sua faixa. */
-  function linhaTotal(rotulo,valor,opcoes){
-    const c = opcoes || {};
-    const tamanho = c.tamanho || 9;
-    const alt = c.alturaLinha || 5;
-    const largRotulo = larguraConteudo*0.44;
-    const largValor = larguraConteudo*0.52;
-    const rot = quebrar(rotulo,largRotulo,tamanho,c.negrito);
-    let tamValor = tamanho;
-    while(tamValor>6 && medir(valor,tamValor,c.negrito)>largValor-0.3) tamValor -= 0.5;
-    const val = quebrar(valor,largValor,tamValor,c.negrito);
-    const n = Math.max(rot.length,val.length);
-    /* TOTAL em faixa azul clara, mantido inteiro numa pagina se couber,
-       com respiro p/ a borda nao cortar a linha anterior. */
-    if(c.destaque){
-      const pagAntes = typeof pdf.getNumberOfPages==='function' ? pdf.getNumberOfPages() : 0;
-      if(n*alt+7 <= limite-margem-12) garantir(n*alt+7); else garantir(alt);
-      if((typeof pdf.getNumberOfPages==='function'?pdf.getNumberOfPages():0)===pagAntes) y += 2.5;
-    }else garantir(alt);
-    const yTopo = y;
-    for(let i=0;i<n;i++){
-      garantir(alt);
-      if(c.destaque && i===0){
-        fundo(AZUL_CLARO,x0,y-5,larguraConteudo,n*alt+3);
-        pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
-        espessura(0.4);
-        pdf.line(x0,y-5,x1,y-5);
-        espessura(0.2);
+  /* Imagem da assinatura já capturada, na proporção original. */
+  function imagemAssinatura(img,largMax,altMax){
+    if(!img) return null;
+    try{
+      const props=pdf.getImageProperties(img);
+      const esc=Math.min(largMax/props.width,altMax/props.height);
+      return {larg:props.width*esc,alt:props.height*esc,
+              fmt:/^data:image\/png/i.test(img)?'PNG':'JPEG'};
+    }catch(e){ return null; }
+  }
+  function desenharAssinatura(img,med,xCentro,yy){
+    try{ pdf.addImage(img,med.fmt,xCentro-med.larg/2,yy,med.larg,med.alt); return true; }
+    catch(e){ return false; }
+  }
+  /* Assinaturas em 2 colunas (OS), rótulo centralizado sob a linha,
+     igual ao .assinaturas do HTML. */
+  function assinaturas(rotulos,imgEsq){
+    const med=imagemAssinatura(imgEsq,58,17);
+    garantir((med?med.alt:0)+16);
+    y+=med?2:6;
+    const larg=(larguraConteudo-10)/2;
+    if(med&&desenharAssinatura(imgEsq,med,x0+larg/2,y)) y+=med.alt+1.5;
+    else if(med) y+=6;
+    rotulos.forEach((rotulo,i)=>{
+      const x=x0+i*(larg+10);
+      borda(AZUL); espessura(0.3); pdf.line(x,y,x+larg,y); espessura(0.2);
+      const aj=ajustar(rotulo,larg,8.5,false);
+      textoEm(aj.texto,x+larg/2,y+4.5,aj.tamanho,false,CINZA,'center');
+    });
+    y+=7;
+    cor(PRETO);
+  }
+  /* Assinatura centralizada (orçamento), igual ao .orc-assin-linha. */
+  function assinaturaCentral(rotulo,img,nome,dataTxt){
+    const larg=62, x=x0+(larguraConteudo-larg)/2;
+    const med=imagemAssinatura(img,50,16);
+    garantir((med?med.alt:0)+17);
+    y+=med?2:6;
+    if(med&&desenharAssinatura(img,med,x+larg/2,y)) y+=med.alt+1.5;
+    else if(med) y+=6;
+    borda(AZUL); espessura(0.3); pdf.line(x,y,x+larg,y); espessura(0.2);
+    if(nome||dataTxt){
+      if(nome){
+        const aj=ajustar(nome,larg,8.5,true);
+        textoEm(aj.texto,x+larg/2,y+4.5,aj.tamanho,true,PRETO,'center');
       }
-      if(rot[i]){
-        cor(c.destaque?AZUL:CINZA);
-        pdf.setFont('helvetica',c.negrito?'bold':'normal');
-        pdf.setFontSize(tamanho);
-        pdf.text(rot[i],c.destaque?x0+3:x0,y);
-      }
-      if(val[i]){
-        cor(c.destaque?AZUL:PRETO);
-        pdf.setFont('helvetica',c.negrito?'bold':'normal');
-        pdf.setFontSize(tamValor);
-        pdf.text(val[i],c.destaque?x1-3:x1,y,{align:'right'});
-      }
-      y += alt;
+      if(dataTxt) textoEm(`Assinado em ${dataTxt}`,x+larg/2,y+(nome?8.5:4.5),8,false,CINZA,'center');
+      y+=nome&&dataTxt?11:7;
+    }else{
+      textoEm(rotulo,x+larg/2,y+4.5,8.5,false,PRETO,'center');
+      y+=7;
     }
     cor(PRETO);
-    if(c.destaque) y = Math.max(y,yTopo+n*alt+1);
-    if(c.espacoDepois) y += c.espacoDepois;
-  }
-  /* Assinaturas em colunas alinhadas: espaco p/ assinar, linha e rotulo
-     embaixo (sem underscores que possam estourar a largura). */
-  function assinaturas(rotulos){
-    garantir(19);
-    y += 8;
-    const larg = (larguraConteudo-10)/2;
-    rotulos.forEach((rotulo,i)=>{
-      const x = x0 + i*(larg+10);
-      pdf.setDrawColor(100,116,139);
-      espessura(0.3);
-      pdf.line(x,y,x+larg,y);
-      const aj = ajustar(rotulo,larg,8,false);
-      cor(CINZA);
-      pdf.setFont('helvetica','normal');
-      pdf.setFontSize(aj.tamanho);
-      pdf.text(aj.texto,x,y+4.5);
-    });
-    espessura(0.2);
-    cor(PRETO);
-    y += 7;
   }
   /* Rodape discreto em todas as paginas, dentro das margens laterais. */
   function aplicarRodape(){
     if(typeof pdf.getNumberOfPages!=='function'||typeof pdf.setPage!=='function') return;
     const totalPaginas = pdf.getNumberOfPages();
     const contato = [textoLimpo(em.nome)||MARCA_NOME,textoLimpo(em.telefone),
-      textoLimpo(em.email)||textoLimpo(em.site)].filter(Boolean).join(' · ');
+      textoLimpo(em.email),textoLimpo(em.site)].filter(Boolean).join(' · ');
     for(let p=1;p<=totalPaginas;p++){
       pdf.setPage(p);
-      pdf.setDrawColor(203,213,225);
+      borda(BORDA_CLARA);
       espessura(0.2);
       pdf.line(x0,altura-margem+1,x1,altura-margem+1);
       const pag = `Página ${p} de ${totalPaginas}`;
@@ -5326,130 +5526,61 @@ function gerarPdfOrc(o){
   const em = db.emissor || emissorVazio();
   pdf.setProperties({title:`Orçamento ${textoLimpo(o.numero)}`.trim(),
     author:textoLimpo(em.nome)||MARCA_NOME});
-  /* Logo na proporcao original (600x248). */
-  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,46,46*248/600); y += 46*248/600 + 3; }
-  catch(e){ console.warn('Logo nao desenhado no PDF.',e); y = margem + 4.5; }
   const cli = buscarCli(o.clienteId) || {};
-  escrever(textoLimpo(em.nome)||MARCA_NOME,{tamanho:11,negrito:true,cor:AZUL});
-  [textoLimpo(em.endereco),
-   [textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,textoLimpo(em.email)].filter(Boolean).join(' · '),
-   [textoLimpo(em.doc),textoLimpo(em.site)].filter(Boolean).join(' · ')
-  ].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8.5,cor:CINZA}));
-  y += 3;
-  escrever('ORÇAMENTO',{tamanho:16,negrito:true,cor:AZUL});
-  escrever([textoLimpo(o.numero)&&`Nº ${textoLimpo(o.numero)}`,
-    dataLimpa(o.data)&&`Data: ${dataLimpa(o.data)}`,
-    `Validade: ${dataLimpa(o.validade)||(o.validade?'':'10 dias')}`
-  ].filter((t)=>t&&!t.endsWith(': ')).join(' · '),{tamanho:9,cor:CINZA});
-  linha();
-
-  secao('DADOS DO CLIENTE');
-  escrever(textoLimpo(cli.nome)||nomeClienteOrc(o),{tamanho:10,negrito:true});
-  if(textoLimpo(cli.empresa)) escrever(`Empresa: ${textoLimpo(cli.empresa)}`);
+  cabecalho('ORÇAMENTO',textoLimpo(o.numero)?`Nº ${textoLimpo(o.numero)}`:'',
+    [dataLimpa(o.data)&&`Data: ${dataLimpa(o.data)}`,
+     o.validade?(dataLimpa(o.validade)&&`Validade: ${dataLimpa(o.validade)}`):'Validade: 10 dias'],
+    null);
   const documento = docCliente(cli);
-  if(documento&&textoLimpo(documento.valor)) escrever(`${documento.rotulo}: ${textoLimpo(documento.valor)}`);
-  if(textoLimpo(cli.endereco)) escrever(`Endereço: ${textoLimpo(cli.endereco)}${textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''}`);
-  if(textoLimpo(cli.telefone)) escrever(`Telefone: ${textoLimpo(cli.telefone)}`);
-  if(textoLimpo(cli.email)) escrever(`E-mail: ${textoLimpo(cli.email)}`);
-
-  /* Colunas proporcionais somando a largura útil:
-     descrição 50% · qtde 10% · un 9% · vlr unit. 15,5% · vlr total 15,5% */
-  const colunas = [0.50,0.10,0.09,0.155,0.155].map((f)=>f*larguraConteudo);
-  const colX = [];
-  colunas.reduce((acc,larg,i)=>{ colX[i] = acc; return acc + larg; },x0);
-  const colDir = colX.map((x,i)=> i===colunas.length-1 ? x1-2 : x+colunas[i]-1.5);
-  const colTexto = colunas.map((larg,i)=> larg-(i===0?3.5:2.5));
-  function cabecalhoItens(){
-    const repetir = repetirCabecalho;
-    repetirCabecalho = null;
-    garantir(11);
-    y += 2;
-    fundo(AZUL,x0,y-4.5,larguraConteudo,7);
-    cor(BRANCO);
-    ['DESCRIÇÃO','QTDE','UN','VLR UNIT.','VLR TOTAL'].forEach((titulo,i)=>{
-      const aj = ajustar(titulo,colTexto[i],8,true);
-      pdf.setFont('helvetica','bold');
-      pdf.setFontSize(aj.tamanho);
-      if(i===0) pdf.text(aj.texto,x0+2,y);
-      else pdf.text(aj.texto,colDir[i],y,{align:'right'});
-    });
-    cor(PRETO);
-    y += 6.5;
-    repetirCabecalho = repetir;
-  }
+  blocos(
+    {titulo:'Dados do Cliente',linhas:[
+      {rotulo:'Nome:',valor:textoLimpo(cli.nome)||nomeClienteOrc(o)},
+      {rotulo:'Empresa:',valor:textoLimpo(cli.empresa)},
+      documento?{rotulo:`${documento.rotulo}:`,valor:textoLimpo(documento.valor)}:null,
+      {rotulo:'Telefone:',valor:textoLimpo(cli.telefone)},
+      {rotulo:'E-mail:',valor:textoLimpo(cli.email)},
+      {rotulo:'Endereço:',valor:textoLimpo(cli.endereco)&&(textoLimpo(cli.endereco)+(textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''))}
+    ].filter((l)=>l&&textoLimpo(l.valor))},
+    {titulo:'Condições',linhas:[
+      {rotulo:'Itens:',valor:String((o.itens||[]).length)},
+      {rotulo:'Forma de Pagamento:',valor:'A combinar'}
+    ]}
+  );
+  /* Colunas iguais às do HTML: descrição 46% · qtde 10% · un 8% ·
+     vlr unit. 18% · vlr total 18% */
+  const fracoes = [0.46,0.10,0.08,0.18,0.18];
+  const colTexto = fracoes.map((f,i)=>f*larguraConteudo-(i===0?3.5:2.5));
   const linhasItens = (o.itens||[]).map((item)=>{
     const produto = item.produtoId ? buscarProd(item.produtoId) : null;
     const unidade = textoLimpo(produto&&produto.un) || textoLimpo(item.un) || 'UN';
     const desconto = itemDescV(item);
-    const descricao = `${textoLimpo(item.desc)||'Item sem descrição'}${desconto>0?` (desconto de ${brl(desconto)})`:''}`;
+    const descricao = `${textoLimpo(item.desc)||'Item sem descrição'}${desconto>0?`\nDesconto item: - ${brl(desconto)}${item.descTipo==='%'?` (${fmtPct(item.descItem)}%)`:''}`:''}`;
     return [
-      {linhas:quebrar(descricao,colTexto[0],8,false),tamanho:8,negrito:false},
-      celula(fmtQtd(item.qtd),colTexto[1]),
-      celula(unidade,colTexto[2]),
-      celula(brl(item.unit),colTexto[3]),
-      celula(brl(itemTotal(item)),colTexto[4],8,true)
+      {linhas:quebrar(descricao,colTexto[0],8.5,false),tamanho:8.5,negrito:false},
+      celula(fmtQtd(item.qtd),colTexto[1],8.5),
+      celula(unidade,colTexto[2],8.5),
+      celula(brl(item.unit),colTexto[3],8.5),
+      celula(brl(itemTotal(item)),colTexto[4],8.5)
     ];
   });
-  const alturaUtilPagina = limite - (margem+4+8+10);
-  const alturaLinhaItem = (celulas)=> Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5 + 1;
-  /* Título da seção + cabeçalho + primeira linha juntos (sem órfãos). */
-  if(linhasItens.length){
-    const primeira = alturaLinhaItem(linhasItens[0]);
-    garantir(8 + 10 + (primeira<=alturaUtilPagina ? primeira : 4.5));
-  }
-  secao('ITENS DO ORÇAMENTO');
-  if(!linhasItens.length) escrever('Nenhum item neste orçamento.',{tamanho:9,cor:CINZA});
-  else{
-  cabecalhoItens();
-  repetirCabecalho = cabecalhoItens;
-  linhasItens.forEach((celulas,indice)=>{
-    const n = Math.max.apply(null,celulas.map((c)=>c.linhas.length));
-    /* Linha inteira muda de página se couber numa página; linha maior
-       que a página quebra entre linhas, repetindo o cabeçalho. */
-    if(y + alturaLinhaItem(celulas) > limite && alturaLinhaItem(celulas) <= alturaUtilPagina) novaPagina();
-    for(let i=0;i<n;i++){
-      garantir(4.5);
-      /* Zebra por linha de texto: acompanha a quebra de pagina. */
-      if(indice%2===1){
-        fundo(ZEBRA,x0,y-3.8,larguraConteudo,i===n-1?5.5:4.5);
-      }
-      cor(PRETO);
-      celulas.forEach((cel,col)=>{
-        if(!cel.linhas[i]) return;
-        pdf.setFont('helvetica',cel.negrito?'bold':'normal');
-        pdf.setFontSize(cel.tamanho);
-        if(col===0) pdf.text(cel.linhas[i],x0+2,y);
-        else pdf.text(cel.linhas[i],colDir[col],y,{align:'right'});
-      });
-      y += 4.5;
-    }
-    y += 1;
-  });
-  repetirCabecalho = null;
-  }
-  linha();
-
-  const totais = [
-    ['Subtotal',brl(subtotalBrutoOrc(o))],
-    ...(descItensOrc(o)>0?[['Descontos nos itens',`- ${brl(descItensOrc(o))}`]]:[]),
-    ...(freteOrc(o)>0?[['Frete/instalação',`+ ${brl(freteOrc(o))}`]]:[]),
-    ...(descGeralV(o)>0?[[`Desconto geral${o.descGeralTipo==='%'?` (${fmtPct(o.desconto)}%)`:''}`,`- ${brl(descGeralV(o))}`]]:[])
-  ];
-  totais.forEach(([rotulo,valor])=>linhaTotal(rotulo,valor));
-  linhaTotal('TOTAL GERAL',brl(totalOrc(o)),{negrito:true,tamanho:12,alturaLinha:7,espacoDepois:2,destaque:true});
-
-  if(textoLimpo(o.obs)) {
-    secao('OBSERVAÇÕES');
-    escrever(o.obs,{tamanho:9});
-  }
+  tabelaItens(fracoes,['DESCRIÇÃO','QTDE','UN','VLR UNIT.','VLR TOTAL'],linhasItens);
+  y += 2.5;
+  totaisCaixa([
+    {rotulo:'SUBTOTAL',valor:brl(subtotalBrutoOrc(o))},
+    ...(descItensOrc(o)>0?[{rotulo:'DESCONTOS NOS ITENS',valor:`- ${brl(descItensOrc(o))}`}]:[]),
+    ...(freteOrc(o)>0?[{rotulo:'FRETE/INSTALAÇÃO',valor:`+ ${brl(freteOrc(o))}`}]:[]),
+    ...(descGeralV(o)>0?[{rotulo:`DESCONTO GERAL${o.descGeralTipo==='%'?` (${fmtPct(o.desconto)}%)`:''}`,valor:`- ${brl(descGeralV(o))}`}]:[]),
+    {rotulo:'TOTAL GERAL',valor:brl(totalOrc(o)),geral:true}
+  ]);
+  if(textoLimpo(o.obs)) caixa('OBSERVAÇÕES',o.obs);
   if(nfEmitida(o)){
-    secao('NOTA FISCAL');
-    escrever(`NF emitida${textoLimpo(nfDe(o).numero)?` nº ${textoLimpo(nfDe(o).numero)}`:''}${dataLimpa(nfDe(o).emitidaEm)?` em ${dataLimpa(nfDe(o).emitidaEm)}`:''}.`);
+    caixa('NOTA FISCAL',`NF emitida${textoLimpo(nfDe(o).numero)?` nº ${textoLimpo(nfDe(o).numero)}`:''}${dataLimpa(nfDe(o).emitidaEm)?` em ${dataLimpa(nfDe(o).emitidaEm)}`:''}.`);
   }
-  y += 2;
-  escrever('Forma de pagamento: a combinar',{tamanho:9});
-  if(o.assinatura) escrever(`Assinado por ${textoLimpo(o.assinatura.nome)||nomeClienteOrc(o)}${dataLimpa(o.assinatura.data)?` em ${dataLimpa(o.assinatura.data)}`:''}.`,{tamanho:9});
-  else assinaturas(['Assinatura do cliente','Data']);
+  caixa('FORMA DE PAGAMENTO','A combinar');
+  assinaturaCentral('ASSINATURA DO CLIENTE',
+    o.assinatura?o.assinatura.img:null,
+    o.assinatura?(textoLimpo(o.assinatura.nome)||nomeClienteOrc(o)):'',
+    o.assinatura?dataLimpa(o.assinatura.data):'');
   aplicarRodape();
   return pdf;
 }
@@ -5527,8 +5658,9 @@ function gerarPdfOS(os){
   const limite = altura - margem - 8;
   let y = margem;
   let repetirCabecalho = null;
-  const AZUL = [11,78,162], AZUL_CLARO = [239,246,255], CINZA = [71,85,105],
-        PRETO = [15,23,42], ZEBRA = [248,250,252], BRANCO = [255,255,255];
+  const AZUL = [11,78,162], AZUL_CLARO = [227,238,252], BORDA = [185,210,238],
+        BORDA_CLARA = [215,228,243], CINZA = [71,85,105], PRETO = [15,23,42],
+        ZEBRA = [242,247,253], BRANCO = [255,255,255];
   function cor(c){ if(typeof pdf.setTextColor==='function') pdf.setTextColor(c[0],c[1],c[2]); }
   function fundo(c,x,y,w,h){
     if(typeof pdf.setFillColor==='function'&&typeof pdf.rect==='function'){
@@ -5604,7 +5736,7 @@ function gerarPdfOS(os){
     pdf.setFontSize(titulo.tamanho);
     pdf.text(titulo.texto,x0,y);
     cor(PRETO);
-    pdf.setDrawColor(203,213,225);
+    borda(BORDA_CLARA);
     pdf.line(x0,y+2,x1,y+2);
     y += 8;
     if(repetirCabecalho) repetirCabecalho();
@@ -5612,47 +5744,260 @@ function gerarPdfOS(os){
   function garantir(espaco){
     if(y + espaco > limite) novaPagina();
   }
-  function escrever(texto,opcoes){
-    const c = opcoes || {};
-    if(!String(texto==null?'':texto).trim()) return;
-    const tamanho = c.tamanho || 9;
-    /* Altura da linha acompanha a fonte (titulo 16pt nao fica apertado). */
-    const alt = c.alturaLinha || Math.max(4.2,tamanho*0.5);
-    quebrar(texto,c.largura||larguraConteudo,tamanho,c.negrito).forEach((linhaTexto)=>{
-      garantir(alt);
-      cor(c.cor||PRETO);
-      pdf.setFont('helvetica',c.negrito?'bold':'normal');
-      pdf.setFontSize(tamanho);
-      const x = c.x!==undefined ? c.x : (c.alinhamento==='right' ? x1 : x0);
-      pdf.text(linhaTexto,x,y,c.alinhamento?{align:c.alinhamento}:undefined);
-      y += alt;
-    });
-    cor(PRETO);
-    if(c.espacoDepois) y += c.espacoDepois;
+  /* Mesmo desenho da impressão HTML (.orc-orcamento): cabeçalho lado a
+     lado, blocos com faixa azul clara, tabela th azul, totais em caixa à
+     direita e observações/pagamento em caixa com título. */
+  function borda(c){ if(typeof pdf.setDrawColor==='function') pdf.setDrawColor(c[0],c[1],c[2]); }
+  function retangulo(x,yy,w,h,corBorda,corFundo){
+    if(typeof pdf.rect!=='function') return;
+    if(corFundo&&typeof pdf.setFillColor==='function'){
+      pdf.setFillColor(corFundo[0],corFundo[1],corFundo[2]); pdf.rect(x,yy,w,h,'F');
+    }
+    if(corBorda){ borda(corBorda); espessura(0.25); pdf.rect(x,yy,w,h); espessura(0.2); }
   }
-  function secao(titulo){
-    const linhas = quebrar(titulo,larguraConteudo-5,10,true);
-    const altBloco = linhas.length*5 + 3;
-    garantir(altBloco + 5);
-    y += 3;
-    fundo(AZUL_CLARO,x0,y-4,larguraConteudo,altBloco);
-    fundo(AZUL,x0,y-4,1.2,altBloco);
-    cor(AZUL);
-    linhas.forEach((linhaTitulo)=>{
-      pdf.setFont('helvetica','bold');
-      pdf.setFontSize(10);
-      pdf.text(linhaTitulo,x0+3.5,y);
-      y += 5;
-    });
-    cor(PRETO);
-    y += 2.5;
+  function textoEm(texto,x,yy,tamanho,negrito,corTexto,alinhamento){
+    cor(corTexto||PRETO);
+    pdf.setFont('helvetica',negrito?'bold':'normal');
+    pdf.setFontSize(tamanho);
+    pdf.text(texto,x,yy,alinhamento?{align:alinhamento}:undefined);
   }
-  function linha(){
-    garantir(5);
-    pdf.setDrawColor(203,213,225);
-    espessura(0.2);
-    pdf.line(x0,y,x1,y);
-    y += 4.5;
+  /* Quebra o valor de um rótulo: 1ª linha mais curta (ao lado do rótulo
+     em negrito), seguintes na largura cheia do bloco. Palavra maior que
+     a coluna (e-mail, código) é cortada por caracteres. */
+  function quebrarValor(texto,largPrimeira,largResto,tamanho){
+    const linhas=[]; let atual='', larg=largPrimeira;
+    const fechar=()=>{ linhas.push(atual); atual=''; larg=largResto; };
+    String(texto==null?'':texto).split(/\s+/).filter(Boolean).forEach((palavra)=>{
+      let resto=palavra;
+      while(resto){
+        const candidata=atual?atual+' '+resto:resto;
+        if(medir(candidata,tamanho,false)<=Math.max(5,larg-0.3)){ atual=candidata; resto=''; break; }
+        if(atual){ fechar(); continue; }
+        let corte=1;
+        while(corte<resto.length&&medir(resto.slice(0,corte+1),tamanho,false)<=Math.max(5,larg-0.3)) corte++;
+        atual=resto.slice(0,corte); resto=resto.slice(corte);
+        if(resto) fechar();
+      }
+    });
+    if(atual||!linhas.length) linhas.push(atual);
+    return linhas;
+  }
+  /* Mistura de cor igual ao badge HTML (color-mix com branco/preto). */
+  function mistura(hex,alfa,base){
+    const n=parseInt(String(hex||'').replace('#',''),16);
+    if(!isFinite(n)) return AZUL;
+    return [(n>>16)&255,(n>>8)&255,n&255].map((v,i)=>Math.round(v*alfa+base[i]*(1-alfa)));
+  }
+  /* Cabeçalho lado a lado: logo+empresa à esquerda, título/número/datas
+     à direita, linha azul embaixo (igual ao .orc-head). */
+  function cabecalho(titulo,numero,datas,selo){
+    const yTopo=y, largDir=58, xDir=x1-largDir;
+    const largLogo=26, altLogo=largLogo*248/600;
+    let temLogo=true;
+    try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,yTopo,largLogo,altLogo); }
+    catch(e){ temLogo=false; console.warn('Logo nao desenhado no PDF.',e); }
+    const xEmp=temLogo?x0+largLogo+3.5:x0;
+    const largEmp=Math.max(30,xDir-3.5-xEmp);
+    let yEmp=yTopo+4;
+    quebrar((textoLimpo(em.nome)||MARCA_NOME).toUpperCase(),largEmp,10,true)
+      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp+=4.4; });
+    [textoLimpo(em.endereco),
+     textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
+     textoLimpo(em.email), textoLimpo(em.doc)
+    ].filter(Boolean).forEach((d)=>{
+      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
+    });
+    let yDir=yTopo+4.5;
+    const tit=ajustar(titulo,largDir,12.5,true);
+    textoEm(tit.texto,x1,yDir,tit.tamanho,true,AZUL,'right'); yDir+=5;
+    if(numero){
+      const num=ajustar(numero,largDir,10.5,true);
+      textoEm(num.texto,x1,yDir,num.tamanho,true,PRETO,'right'); yDir+=4.6;
+    }
+    (datas||[]).filter(Boolean).forEach((d)=>{
+      quebrar(d,largDir,8.5,false).forEach((l)=>{ textoEm(l,x1,yDir,8.5,false,CINZA,'right'); yDir+=3.8; });
+    });
+    if(selo&&selo.texto){
+      const largSelo=Math.min(largDir,medir(selo.texto,8,true)+8);
+      const xSelo=x1-largSelo;
+      if(typeof pdf.setFillColor==='function'&&(typeof pdf.roundedRect==='function'||typeof pdf.rect==='function')){
+        const fundoSelo=mistura(selo.cor,0.13,BRANCO), bordaSelo=mistura(selo.cor,0.38,BRANCO);
+        pdf.setFillColor(fundoSelo[0],fundoSelo[1],fundoSelo[2]);
+        borda(bordaSelo); espessura(0.25);
+        if(typeof pdf.roundedRect==='function') pdf.roundedRect(xSelo,yDir-3.4,largSelo,5.6,2.8,2.8,'FD');
+        else pdf.rect(xSelo,yDir-3.4,largSelo,5.6,'FD');
+        espessura(0.2);
+      }
+      textoEm(selo.texto,xSelo+largSelo/2,yDir+0.4,8,true,mistura(selo.cor,0.45,[11,18,32]),'center');
+      yDir+=6;
+    }
+    const yBase=Math.max(yTopo+(temLogo?altLogo:0),yEmp-1,yDir-1);
+    borda(AZUL); espessura(0.6); pdf.line(x0,yBase+2.5,x1,yBase+2.5); espessura(0.2);
+    y=yBase+6.5;
+    cor(PRETO);
+  }
+  /* Dois blocos lado a lado com faixa de título (Dados do Cliente |
+     Condições/Atendimento), mesma altura, como no HTML. */
+  function blocos(esq,dir){
+    const gap=3.5, larg=(larguraConteudo-gap)/2;
+    const preparar=(b)=>({titulo:b.titulo,linhas:b.linhas.map((l)=>({
+      rotulo:l.rotulo,
+      partes:quebrarValor(l.valor,larg-5-medir(l.rotulo+' ',8.5,true),larg-5,8.5)
+    }))});
+    const A=preparar(esq), B=preparar(dir);
+    const nLinhas=(b)=>b.linhas.reduce((soma,l)=>soma+Math.max(1,l.partes.length),0);
+    const alt=6+Math.max(nLinhas(A),nLinhas(B))*4.4+2.2;
+    garantir(alt+3.5);
+    [A,B].forEach((b,i)=>{
+      const x=x0+i*(larg+gap);
+      retangulo(x,y,larg,alt,BORDA,null);
+      retangulo(x,y,larg,6,BORDA,AZUL_CLARO);
+      const tit=ajustar(b.titulo.toUpperCase(),larg-5,8,true);
+      textoEm(tit.texto,x+2.5,y+4.2,tit.tamanho,true,AZUL);
+      let yy=y+10.2;
+      b.linhas.forEach((l)=>{
+        textoEm(l.rotulo,x+2.5,yy,8.5,true,PRETO);
+        const dx=medir(l.rotulo+' ',8.5,true);
+        l.partes.forEach((parte,j)=>{
+          if(parte) textoEm(parte,j===0?x+2.5+dx:x+2.5,yy,8.5,false,PRETO);
+          yy+=4.4;
+        });
+      });
+    });
+    y+=alt+3.5;
+    cor(PRETO);
+  }
+  /* Caixa com faixa de título (observações, pagamento, serviço...).
+     Caixa maior que o espaço da página continua na seguinte, com o
+     título repetido como "(continuação)". */
+  function caixaLinhas(titulo,linhas){
+    const altTotal=6+linhas.length*4.5+2.5;
+    if(altTotal<=limite-margem-12&&y+altTotal>limite) novaPagina();
+    let idx=0, primeira=true;
+    while(idx<linhas.length||primeira){
+      const cabem=Math.floor((limite-y-10.5)/4.5);
+      if(cabem<1){ novaPagina(); continue; }
+      const seg=linhas.slice(idx,idx+cabem);
+      const alt=6+seg.length*4.5+2.5;
+      retangulo(x0,y,larguraConteudo,alt,BORDA,null);
+      retangulo(x0,y,larguraConteudo,6,BORDA,AZUL_CLARO);
+      const tit=ajustar(primeira?titulo:`${titulo} (continuação)`,larguraConteudo-5,8,true);
+      textoEm(tit.texto,x0+2.5,y+4.2,tit.tamanho,true,AZUL);
+      let yy=y+10.2;
+      seg.forEach((l)=>{
+        if(l.caixa){
+          borda([100,116,139]); espessura(0.3);
+          if(typeof pdf.rect==='function') pdf.rect(x0+2.5,yy-3.2,3.6,3.6);
+          if(l.feito){
+            borda(AZUL);
+            pdf.line(x0+3.2,yy-1.4,x0+4,yy-0.4);
+            pdf.line(x0+4,yy-0.4,x0+5.5,yy-2.8);
+          }
+          espessura(0.2);
+        }
+        if(l.texto) textoEm(l.texto,x0+2.5+(l.recuo||0),yy,8.5,false,PRETO);
+        yy+=4.5;
+      });
+      y+=alt+3.5;
+      idx+=seg.length; primeira=false;
+      if(idx<linhas.length) novaPagina();
+    }
+    cor(PRETO);
+  }
+  function caixa(titulo,texto){
+    caixaLinhas(titulo,quebrar(texto,larguraConteudo-5,8.5,false).map((t)=>({texto:t})));
+  }
+  /* Totais em caixa à direita, TOTAL em faixa azul clara (igual ao
+     .orc-totais do HTML). */
+  function totaisCaixa(linhas){
+    const larg=82, x=x1-larg;
+    const rows=linhas.map((l)=>{
+      const tam=l.geral?10:8.5, altLinha=l.geral?5.5:4.5;
+      const rot=quebrar(l.rotulo,larg*0.52,tam,!!l.geral);
+      let tamVal=tam;
+      while(tamVal>6&&medir(l.valor,tamVal,!!l.geral)>larg*0.42) tamVal-=0.5;
+      const val=quebrar(l.valor,larg*0.42,tamVal,!!l.geral);
+      const n=Math.max(rot.length,val.length);
+      return {rot,val,tam,tamVal,altLinha,geral:!!l.geral,
+              alt:Math.max(l.geral?7:5.2,n*altLinha+1.2)};
+    });
+    const altTotal=rows.reduce((soma,r)=>soma+r.alt,0);
+    if(altTotal<=limite-margem-12&&y+altTotal>limite) novaPagina();
+    let idx=0;
+    while(idx<rows.length){
+      const seg=[]; let altSeg=0;
+      while(idx+seg.length<rows.length&&altSeg+rows[idx+seg.length].alt<=limite-y){
+        altSeg+=rows[idx+seg.length].alt; seg.push(rows[idx+seg.length]);
+      }
+      if(!seg.length){ novaPagina(); continue; }
+      retangulo(x,y,larg,altSeg,BORDA,null);
+      let yy=y;
+      seg.forEach((r,i)=>{
+        if(r.geral) fundo(AZUL_CLARO,x,yy,larg,r.alt);
+        if(i>0){ borda(BORDA_CLARA); espessura(0.2); pdf.line(x,yy,x+larg,yy); }
+        const base=yy+(r.geral?4.8:3.8);
+        r.rot.forEach((t,j)=>textoEm(t,x+2.5,base+j*r.altLinha,r.tam,r.geral,r.geral?AZUL:PRETO));
+        r.val.forEach((t,j)=>textoEm(t,x+larg-2.5,base+j*r.altLinha,r.tamVal,r.geral,r.geral?AZUL:PRETO,'right'));
+        yy+=r.alt;
+      });
+      retangulo(x,y,larg,altSeg,BORDA,null);
+      y+=altSeg+3.5; idx+=seg.length;
+      if(idx<rows.length) novaPagina();
+    }
+    cor(PRETO);
+  }
+  /* Tabela de itens: th azul, zebra, bordas azul-acinzentadas e
+     cabeçalho repetido a cada página (igual à tabela do HTML). */
+  function tabelaItens(fracoes,titulos,linhasItens){
+    const colunas=fracoes.map((f)=>f*larguraConteudo);
+    const colX=[];
+    colunas.reduce((acc,larg,i)=>{ colX[i]=acc; return acc+larg; },x0);
+    const colDir=colX.map((x,i)=>i===colunas.length-1?x1-2:x+colunas[i]-1.5);
+    function cabecalhoTabela(){
+      const repetir=repetirCabecalho;
+      repetirCabecalho=null;
+      garantir(10.6);
+      fundo(AZUL,x0,y,larguraConteudo,6.8);
+      retangulo(x0,y,larguraConteudo,6.8,AZUL,null);
+      titulos.forEach((titulo,i)=>{
+        const aj=ajustar(titulo,colunas[i]-(i===0?3.5:2.5),8,true);
+        if(i===0) textoEm(aj.texto,x0+2,y+4.6,aj.tamanho,true,BRANCO);
+        else textoEm(aj.texto,colDir[i],y+4.6,aj.tamanho,true,BRANCO,'right');
+      });
+      y+=10.6;
+      repetirCabecalho=repetir;
+    }
+    const alturaUtilPagina=limite-(margem+4+8+10.6);
+    const alturaLinha=(celulas)=>Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5+1;
+    if(linhasItens.length){
+      const primeira=alturaLinha(linhasItens[0]);
+      garantir(9.6+(primeira<=alturaUtilPagina?primeira:5.5));
+    }
+    cabecalhoTabela();
+    repetirCabecalho=cabecalhoTabela;
+    linhasItens.forEach((celulas,indice)=>{
+      const n=Math.max.apply(null,celulas.map((c)=>c.linhas.length));
+      /* Linha inteira muda de página se couber numa página; linha maior
+         que a página quebra entre linhas, repetindo o cabeçalho. */
+      if(y+alturaLinha(celulas)-1>limite&&alturaLinha(celulas)<=alturaUtilPagina) novaPagina();
+      for(let i=0;i<n;i++){
+        garantir(4.5);
+        const yTopo=y-3.8, altSeg=i===n-1?5.5:4.5;
+        if(indice%2===1) fundo(ZEBRA,x0,yTopo,larguraConteudo,altSeg);
+        borda(BORDA_CLARA); espessura(0.2);
+        [x0].concat(colX.slice(1),[x1]).forEach((xv)=>pdf.line(xv,yTopo,xv,yTopo+altSeg));
+        if(i===n-1) pdf.line(x0,yTopo+altSeg,x1,yTopo+altSeg);
+        celulas.forEach((cel,col)=>{
+          if(!cel.linhas[i]) return;
+          if(col===0) textoEm(cel.linhas[i],x0+2,y,cel.tamanho,cel.negrito,PRETO);
+          else textoEm(cel.linhas[i],colDir[col],y,cel.tamanho,cel.negrito,PRETO,'right');
+        });
+        y+=4.5;
+      }
+      y+=1;
+    });
+    repetirCabecalho=null;
+    cor(PRETO);
   }
   /* Célula numérica: reduz a fonte até 5,5pt e, se ainda não couber na
      coluna, quebra o valor em mais de uma linha. */
@@ -5661,84 +6006,69 @@ function gerarPdfOS(os){
     while(tam>5.5 && medir(texto,tam,negrito)>larguraCol-0.3) tam -= 0.5;
     return {linhas:quebrar(texto,larguraCol,tam,negrito),tamanho:tam,negrito:!!negrito};
   }
-  /* Rótulo à esquerda + valor à direita sem se encontrarem: o valor
-     reduz a fonte e depois quebra; o rótulo quebra na sua faixa. */
-  function linhaTotal(rotulo,valor,opcoes){
-    const c = opcoes || {};
-    const tamanho = c.tamanho || 9;
-    const alt = c.alturaLinha || 5;
-    const largRotulo = larguraConteudo*0.44;
-    const largValor = larguraConteudo*0.52;
-    const rot = quebrar(rotulo,largRotulo,tamanho,c.negrito);
-    let tamValor = tamanho;
-    while(tamValor>6 && medir(valor,tamValor,c.negrito)>largValor-0.3) tamValor -= 0.5;
-    const val = quebrar(valor,largValor,tamValor,c.negrito);
-    const n = Math.max(rot.length,val.length);
-    /* TOTAL em faixa azul clara, mantido inteiro numa pagina se couber,
-       com respiro p/ a borda nao cortar a linha anterior. */
-    if(c.destaque){
-      const pagAntes = typeof pdf.getNumberOfPages==='function' ? pdf.getNumberOfPages() : 0;
-      if(n*alt+7 <= limite-margem-12) garantir(n*alt+7); else garantir(alt);
-      if((typeof pdf.getNumberOfPages==='function'?pdf.getNumberOfPages():0)===pagAntes) y += 2.5;
-    }else garantir(alt);
-    const yTopo = y;
-    for(let i=0;i<n;i++){
-      garantir(alt);
-      if(c.destaque && i===0){
-        fundo(AZUL_CLARO,x0,y-5,larguraConteudo,n*alt+3);
-        pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
-        espessura(0.4);
-        pdf.line(x0,y-5,x1,y-5);
-        espessura(0.2);
+  /* Imagem da assinatura já capturada, na proporção original. */
+  function imagemAssinatura(img,largMax,altMax){
+    if(!img) return null;
+    try{
+      const props=pdf.getImageProperties(img);
+      const esc=Math.min(largMax/props.width,altMax/props.height);
+      return {larg:props.width*esc,alt:props.height*esc,
+              fmt:/^data:image\/png/i.test(img)?'PNG':'JPEG'};
+    }catch(e){ return null; }
+  }
+  function desenharAssinatura(img,med,xCentro,yy){
+    try{ pdf.addImage(img,med.fmt,xCentro-med.larg/2,yy,med.larg,med.alt); return true; }
+    catch(e){ return false; }
+  }
+  /* Assinaturas em 2 colunas (OS), rótulo centralizado sob a linha,
+     igual ao .assinaturas do HTML. */
+  function assinaturas(rotulos,imgEsq){
+    const med=imagemAssinatura(imgEsq,58,17);
+    garantir((med?med.alt:0)+16);
+    y+=med?2:6;
+    const larg=(larguraConteudo-10)/2;
+    if(med&&desenharAssinatura(imgEsq,med,x0+larg/2,y)) y+=med.alt+1.5;
+    else if(med) y+=6;
+    rotulos.forEach((rotulo,i)=>{
+      const x=x0+i*(larg+10);
+      borda(AZUL); espessura(0.3); pdf.line(x,y,x+larg,y); espessura(0.2);
+      const aj=ajustar(rotulo,larg,8.5,false);
+      textoEm(aj.texto,x+larg/2,y+4.5,aj.tamanho,false,CINZA,'center');
+    });
+    y+=7;
+    cor(PRETO);
+  }
+  /* Assinatura centralizada (orçamento), igual ao .orc-assin-linha. */
+  function assinaturaCentral(rotulo,img,nome,dataTxt){
+    const larg=62, x=x0+(larguraConteudo-larg)/2;
+    const med=imagemAssinatura(img,50,16);
+    garantir((med?med.alt:0)+17);
+    y+=med?2:6;
+    if(med&&desenharAssinatura(img,med,x+larg/2,y)) y+=med.alt+1.5;
+    else if(med) y+=6;
+    borda(AZUL); espessura(0.3); pdf.line(x,y,x+larg,y); espessura(0.2);
+    if(nome||dataTxt){
+      if(nome){
+        const aj=ajustar(nome,larg,8.5,true);
+        textoEm(aj.texto,x+larg/2,y+4.5,aj.tamanho,true,PRETO,'center');
       }
-      if(rot[i]){
-        cor(c.destaque?AZUL:CINZA);
-        pdf.setFont('helvetica',c.negrito?'bold':'normal');
-        pdf.setFontSize(tamanho);
-        pdf.text(rot[i],c.destaque?x0+3:x0,y);
-      }
-      if(val[i]){
-        cor(c.destaque?AZUL:PRETO);
-        pdf.setFont('helvetica',c.negrito?'bold':'normal');
-        pdf.setFontSize(tamValor);
-        pdf.text(val[i],c.destaque?x1-3:x1,y,{align:'right'});
-      }
-      y += alt;
+      if(dataTxt) textoEm(`Assinado em ${dataTxt}`,x+larg/2,y+(nome?8.5:4.5),8,false,CINZA,'center');
+      y+=nome&&dataTxt?11:7;
+    }else{
+      textoEm(rotulo,x+larg/2,y+4.5,8.5,false,PRETO,'center');
+      y+=7;
     }
     cor(PRETO);
-    if(c.destaque) y = Math.max(y,yTopo+n*alt+1);
-    if(c.espacoDepois) y += c.espacoDepois;
-  }
-  /* Assinaturas em colunas alinhadas: espaco p/ assinar, linha e rotulo
-     embaixo (sem underscores que possam estourar a largura). */
-  function assinaturas(rotulos){
-    garantir(19);
-    y += 8;
-    const larg = (larguraConteudo-10)/2;
-    rotulos.forEach((rotulo,i)=>{
-      const x = x0 + i*(larg+10);
-      pdf.setDrawColor(100,116,139);
-      espessura(0.3);
-      pdf.line(x,y,x+larg,y);
-      const aj = ajustar(rotulo,larg,8,false);
-      cor(CINZA);
-      pdf.setFont('helvetica','normal');
-      pdf.setFontSize(aj.tamanho);
-      pdf.text(aj.texto,x,y+4.5);
-    });
-    espessura(0.2);
-    cor(PRETO);
-    y += 7;
   }
   /* Rodape discreto em todas as paginas, dentro das margens laterais. */
   function aplicarRodape(){
     if(typeof pdf.getNumberOfPages!=='function'||typeof pdf.setPage!=='function') return;
     const totalPaginas = pdf.getNumberOfPages();
     const contato = [textoLimpo(em.nome)||MARCA_NOME,textoLimpo(em.telefone),
-      textoLimpo(em.email)||textoLimpo(em.site)].filter(Boolean).join(' · ');
+      textoLimpo(em.email),textoLimpo(em.site)].filter(Boolean).join(' · ');
     for(let p=1;p<=totalPaginas;p++){
       pdf.setPage(p);
-      pdf.setDrawColor(203,213,225);
+      borda(BORDA_CLARA);
       espessura(0.2);
       pdf.line(x0,altura-margem+1,x1,altura-margem+1);
       const pag = `Página ${p} de ${totalPaginas}`;
@@ -5757,145 +6087,75 @@ function gerarPdfOS(os){
   pdf.setProperties({title:`Ordem de serviço ${textoLimpo(os.numero)}`.trim(),
     author:textoLimpo(em.nome)||MARCA_NOME});
   const cli = buscarCli(os.clienteId) || {};
-  /* Logo na proporcao original (600x248). */
-  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,46,46*248/600); y += 46*248/600 + 3; }
-  catch(e){ console.warn('Logo nao desenhado no PDF.',e); y = margem + 4.5; }
-  escrever(textoLimpo(em.nome)||MARCA_NOME,{tamanho:11,negrito:true,cor:AZUL});
-  [textoLimpo(em.endereco),
-   [textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,textoLimpo(em.email)].filter(Boolean).join(' · '),
-   [textoLimpo(em.doc),textoLimpo(em.site)].filter(Boolean).join(' · ')
-  ].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8.5,cor:CINZA}));
-  y += 3;
-  escrever('ORDEM DE SERVIÇO',{tamanho:16,negrito:true,cor:AZUL});
-  /* Status desconhecido nao mostra o id cru. */
-  const st = (STATUS_OS.find((s)=>s.id===os.status)||{}).label || '';
-  escrever([textoLimpo(os.numero)&&`Nº ${textoLimpo(os.numero)}`,
-    dataLimpa(os.data)&&`Abertura: ${dataLimpa(os.data)}`,
-    dataLimpa(os.prazo)&&`Prazo: ${dataLimpa(os.prazo)}`,
-    st&&`Status: ${st}`
-  ].filter(Boolean).join(' · '),{tamanho:9,cor:CINZA});
-  linha();
-  secao('DADOS DO CLIENTE');
-  escrever(textoLimpo(cli.nome)||nomeClienteOrdem(os),{tamanho:10,negrito:true});
-  if(textoLimpo(cli.empresa)) escrever(`Empresa: ${textoLimpo(cli.empresa)}`);
+  /* Status desconhecido cai no primeiro, igual ao badge do HTML. */
+  const st = STATUS_OS.find((item)=>item.id===os.status) || STATUS_OS[0] || {label:'',cor:''};
+  cabecalho('ORDEM DE SERVIÇO',textoLimpo(os.numero)?`Nº ${textoLimpo(os.numero)}`:'',
+    [dataLimpa(os.data)&&`Abertura: ${dataLimpa(os.data)}`,
+     dataLimpa(os.prazo)&&`Prazo: ${dataLimpa(os.prazo)}`],
+    {texto:st.label,cor:st.cor});
   const documento = docCliente(cli);
-  if(documento&&textoLimpo(documento.valor)) escrever(`${documento.rotulo}: ${textoLimpo(documento.valor)}`);
-  if(textoLimpo(cli.endereco)) escrever(`Endereço: ${textoLimpo(cli.endereco)}${textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''}`);
-  if(textoLimpo(cli.telefone)) escrever(`Telefone: ${textoLimpo(cli.telefone)}`);
-  if(textoLimpo(cli.email)) escrever(`E-mail: ${textoLimpo(cli.email)}`);
-  if(textoLimpo(os.responsavel)) escrever(`Responsável: ${textoLimpo(os.responsavel)}`);
-
+  const forn = os.fornecedorId ? buscarForn(os.fornecedorId) : null;
+  blocos(
+    {titulo:'Dados do Cliente',linhas:[
+      {rotulo:'Nome:',valor:textoLimpo(cli.nome)||nomeClienteOrdem(os)},
+      {rotulo:'Empresa:',valor:textoLimpo(cli.empresa)},
+      documento?{rotulo:`${documento.rotulo}:`,valor:textoLimpo(documento.valor)}:null,
+      {rotulo:'Telefone:',valor:textoLimpo(cli.telefone)},
+      {rotulo:'E-mail:',valor:textoLimpo(cli.email)},
+      {rotulo:'Endereço:',valor:textoLimpo(cli.endereco)&&(textoLimpo(cli.endereco)+(textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''))}
+    ].filter((l)=>l&&textoLimpo(l.valor))},
+    {titulo:'Atendimento',linhas:[
+      {rotulo:'Abertura:',valor:dataLimpa(os.data)},
+      {rotulo:'Prazo:',valor:dataLimpa(os.prazo)},
+      {rotulo:'Responsável:',valor:textoLimpo(os.responsavel)},
+      {rotulo:'Status:',valor:st.label},
+      forn?{rotulo:'Fornecedor:',valor:[textoLimpo(forn.nome),textoLimpo(forn.telefone),textoLimpo(forn.contato)].filter(Boolean).join(' · ')}:null
+    ].filter((l)=>l&&textoLimpo(l.valor))}
+  );
   const itens = itensOS(os);
   if(itens.length){
-    /* Colunas proporcionais somando a largura útil:
-       descrição 56% · qtde 11% · vlr unit. 16,5% · vlr total 16,5% */
-    const colunas = [0.56,0.11,0.165,0.165].map((f)=>f*larguraConteudo);
-    const colX = [];
-    colunas.reduce((acc,larg,i)=>{ colX[i] = acc; return acc + larg; },x0);
-    const colDir = colX.map((x,i)=> i===colunas.length-1 ? x1-2 : x+colunas[i]-1.5);
-    const colTexto = colunas.map((larg,i)=> larg-(i===0?3.5:2.5));
-    function cabecalhoItens(){
-      const repetir = repetirCabecalho;
-      repetirCabecalho = null;
-      garantir(11);
-      y += 2;
-      fundo(AZUL,x0,y-4.5,larguraConteudo,7);
-      cor(BRANCO);
-      ['DESCRIÇÃO','QTDE','VLR UNIT.','VLR TOTAL'].forEach((titulo,i)=>{
-        const aj = ajustar(titulo,colTexto[i],8,true);
-        pdf.setFont('helvetica','bold');
-        pdf.setFontSize(aj.tamanho);
-        if(i===0) pdf.text(aj.texto,x0+2,y);
-        else pdf.text(aj.texto,colDir[i],y,{align:'right'});
-      });
-      cor(PRETO);
-      y += 6.5;
-      repetirCabecalho = repetir;
-    }
+    /* Colunas iguais às do HTML: descrição 55% · qtde 10% ·
+       vlr unit. 17% · vlr total 18% */
+    const fracoes = [0.55,0.10,0.17,0.18];
+    const colTexto = fracoes.map((f,i)=>f*larguraConteudo-(i===0?3.5:2.5));
     const linhasItens = itens.map((item)=>{
-      const dv = itemDescV(item);
-      const desc = `${textoLimpo(item.desc)||'Item sem descrição'}${dv>0?` (desconto de ${brl(dv)})`:''}`;
+      const desconto = itemDescV(item);
+      const descricao = `${textoLimpo(item.desc)||'Item sem descrição'}${desconto>0?`\nDesconto item: - ${brl(desconto)}${item.descTipo==='%'?` (${fmtPct(item.descItem)}%)`:''}`:''}`;
       return [
-        {linhas:quebrar(desc,colTexto[0],8,false),tamanho:8,negrito:false},
-        celula(fmtQtd(item.qtd),colTexto[1]),
-        celula(brl(item.unit),colTexto[2]),
-        celula(brl(itemTotal(item)),colTexto[3],8,true)
+        {linhas:quebrar(descricao,colTexto[0],8.5,false),tamanho:8.5,negrito:false},
+        celula(fmtQtd(item.qtd),colTexto[1],8.5),
+        celula(brl(item.unit),colTexto[2],8.5),
+        celula(brl(itemTotal(item)),colTexto[3],8.5)
       ];
     });
-    const alturaUtilPagina = limite - (margem+4+8+10);
-    const alturaLinhaItem = (celulas)=> Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5 + 1;
-    /* Título da seção + cabeçalho + primeira linha juntos (sem órfãos). */
-    const primeira = alturaLinhaItem(linhasItens[0]);
-    garantir(8 + 10 + (primeira<=alturaUtilPagina ? primeira : 4.5));
-    secao('ITENS / SERVIÇOS');
-    cabecalhoItens();
-    repetirCabecalho = cabecalhoItens;
-    linhasItens.forEach((celulas,indice)=>{
-      const n = Math.max.apply(null,celulas.map((c)=>c.linhas.length));
-      /* Linha inteira muda de página se couber numa página; linha maior
-         que a página quebra entre linhas, repetindo o cabeçalho. */
-      if(y + alturaLinhaItem(celulas) > limite && alturaLinhaItem(celulas) <= alturaUtilPagina) novaPagina();
-      for(let i=0;i<n;i++){
-        garantir(4.5);
-        /* Zebra por linha de texto: acompanha a quebra de pagina. */
-        if(indice%2===1){
-          fundo(ZEBRA,x0,y-3.8,larguraConteudo,i===n-1?5.5:4.5);
-        }
-        cor(PRETO);
-        celulas.forEach((cel,col)=>{
-          if(!cel.linhas[i]) return;
-          pdf.setFont('helvetica',cel.negrito?'bold':'normal');
-          pdf.setFontSize(cel.tamanho);
-          if(col===0) pdf.text(cel.linhas[i],x0+2,y);
-          else pdf.text(cel.linhas[i],colDir[col],y,{align:'right'});
-        });
-        y += 4.5;
-      }
-      y += 1;
-    });
-    repetirCabecalho = null;
-    linha();
+    tabelaItens(fracoes,['DESCRIÇÃO','QTDE','VLR UNIT.','VLR TOTAL'],linhasItens);
+    y += 2.5;
   }
-  if(textoLimpo(os.descricao)){ secao('SERVIÇO'); escrever(os.descricao,{tamanho:9}); }
+  totaisCaixa([
+    ...(itens.length?[{rotulo:'SUBTOTAL DOS ITENS',valor:brl(subtotalOS(os))}]:[]),
+    ...(valorServicoOS(os)>0?[{rotulo:itens.length?'SERVIÇO AVULSO':'VALOR DO SERVIÇO',valor:brl(valorServicoOS(os))}]:[]),
+    {rotulo:'TOTAL DA OS',valor:brl(totalOS(os)),geral:true}
+  ]);
+  if(textoLimpo(os.descricao)) caixa('SERVIÇO',os.descricao);
   const pr = osProgresso(os);
   const tarefas = (os.checklist||[]).filter((i)=>textoLimpo(i&&i.tarefa));
   if(tarefas.length){
-    secao(`CHECKLIST (${pr.feito}/${pr.total})`);
-    tarefas.forEach((i)=>{
-      /* Caixinha desenhada + texto recuado (quebra alinhada). */
-      quebrar(textoLimpo(i.tarefa),larguraConteudo-6,9,false).forEach((linhaTarefa,idx)=>{
-        garantir(4.5);
-        if(idx===0){
-          pdf.setDrawColor(100,116,139);
-          espessura(0.3);
-          if(typeof pdf.rect==='function') pdf.rect(x0,y-3.2,3.6,3.6);
-          if(i.feito){
-            pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
-            pdf.line(x0+0.7,y-1.4,x0+1.5,y-0.4);
-            pdf.line(x0+1.5,y-0.4,x0+3,y-2.8);
-          }
-          espessura(0.2);
-        }
-        cor(PRETO);
-        pdf.setFont('helvetica','normal');
-        pdf.setFontSize(9);
-        pdf.text(linhaTarefa,x0+6,y);
-        y += 4.5;
-      });
+    const linhasCheck = [];
+    tarefas.forEach((tarefa)=>{
+      quebrar(textoLimpo(tarefa.tarefa),larguraConteudo-11,8.5,false)
+        .forEach((l,i)=>linhasCheck.push({texto:l,caixa:i===0,feito:!!tarefa.feito,recuo:6}));
     });
+    caixaLinhas(`CHECKLIST (${pr.feito}/${pr.total} — ${pr.pct}%)`,linhasCheck);
   }
-  if(textoLimpo(os.obs)){ secao('OBSERVAÇÕES'); escrever(os.obs,{tamanho:9}); }
-  y += 2;
-  if(textoLimpo(os.descricao)||tarefas.length||textoLimpo(os.obs)) linha();
-  if(itens.length) linhaTotal('Subtotal dos itens',brl(subtotalOS(os)));
-  if(valorServicoOS(os)>0) linhaTotal(itens.length?'Serviço avulso':'Valor do serviço',brl(valorServicoOS(os)));
-  linhaTotal('TOTAL DA OS',brl(totalOS(os)),{negrito:true,tamanho:12,alturaLinha:7,espacoDepois:2,destaque:true});
-  if(vendaDaOS(os)) escrever(['Vendida'+(dataLimpa(os.venda.data)?` em ${dataLimpa(os.venda.data)}`:''),
-    textoLimpo(os.venda.forma)&&`pagamento: ${textoLimpo(os.venda.forma)}`,
-    textoLimpo(os.venda.numero)&&`pedido nº ${textoLimpo(os.venda.numero)}`
-  ].filter(Boolean).join(' · '),{tamanho:9});
-  if(os.assinaturaCliente) escrever(`Assinado pelo cliente${dataLimpa(os.assinaturaData)?` em ${dataLimpa(os.assinaturaData)}`:''}.`,{tamanho:9});
-  assinaturas(os.assinaturaCliente?['Responsável técnico','Data']:['Assinatura do cliente','Responsável técnico']);
+  if(textoLimpo(os.obs)) caixa('OBSERVAÇÕES',os.obs);
+  if(vendaDaOS(os)){
+    caixa('VENDA',['Vendida'+(dataLimpa(os.venda.data)?` em ${dataLimpa(os.venda.data)}`:''),
+      textoLimpo(os.venda.forma)&&`pagamento: ${textoLimpo(os.venda.forma)}`,
+      textoLimpo(os.venda.numero)&&`pedido nº ${textoLimpo(os.venda.numero)}`
+    ].filter(Boolean).join(' · ')+'.');
+  }
+  assinaturas([`Assinatura do cliente${dataLimpa(os.assinaturaData)?` · ${dataLimpa(os.assinaturaData)}`:''}`,
+               'Responsável técnico'],os.assinaturaCliente);
   aplicarRodape();
   return pdf;
 }
@@ -6963,56 +7223,94 @@ function osDocHTML(os,fotos){
   const em = db.emissor || emissorVazio();
   const c = buscarCli(os.clienteId);
   const pr = osProgresso(os);
-  return `
-    <div class="topo">
-      <div class="marca-doc">
-        <img class="doc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
-        <div class="marca-txt">
-          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
-          ${em.telefone?`<div>${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div>${esc(em.email)}</div>`:''}
-          ${em.doc?`<div>${esc(em.doc)}</div>`:''}
+  const forn = os.fornecedorId?buscarForn(os.fornecedorId):null;
+  const temEm = em.nome || em.telefone || em.email || em.endereco;
+  return `<div class="orc-orcamento orc-os">
+    <div class="orc-head">
+      <div class="orc-head-left">
+        <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
+        <div class="orc-emp">
+          <div class="orc-emp-nome">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
+          ${em.endereco?`<div class="orc-emp-info">${esc(em.endereco)}</div>`:''}
+          ${em.telefone?`<div class="orc-emp-info">Tel.: ${esc(em.telefone)}</div>`:''}
+          ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
+          ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:''}
+          ${!temEm?`<div class="orc-emp-info" style="color:#64748b">Preencha seus dados na aba Dados</div>`:''}
         </div>
       </div>
-      <div class="doc-titulo">
-        <div class="t">ORDEM DE SERVIÇO</div>
-        <div class="n">${esc(os.numero||'—')}</div>
+      <div class="orc-head-right">
+        <div class="orc-titulo">ORDEM DE SERVIÇO</div>
+        <div class="orc-num">Nº ${esc(os.numero||'—')}</div>
+        <div class="orc-datas">
+          <div>Abertura: ${fmtData(os.data)}</div>
+          ${os.prazo?`<div>Prazo: ${fmtData(os.prazo)}</div>`:''}
+        </div>
         <div style="margin-top:5px">${badgeOS(os.status)}</div>
       </div>
     </div>
-    <div class="doc-info">
-      <div><b>Cliente:</b> ${esc(c?c.nome:nomeClienteOrdem(os))}${c&&c.empresa?` — ${esc(c.empresa)}`:''}</div>
-      ${c&&docCliente(c)?`<div><b>${docCliente(c).rotulo}:</b> ${esc(docCliente(c).valor)}</div>`:''}
-      ${c&&c.telefone?`<div><b>Telefone:</b> ${esc(c.telefone)}</div>`:''}
-      <div><b>Abertura:</b> ${fmtData(os.data)}${os.prazo?` · <b>Prazo:</b> ${fmtData(os.prazo)}`:''}</div>
-      ${os.responsavel?`<div><b>Responsável:</b> ${esc(os.responsavel)}</div>`:''}
-      ${(()=>{ const f=os.fornecedorId?buscarForn(os.fornecedorId):null; if(!f) return ''; return `<div><b>Fornecedor:</b> ${esc(f.nome)}${f.telefone?` · ${esc(f.telefone)}`:''}${f.contato?` · ${esc(f.contato)}`:''}</div>`; })()}
+
+    <div class="orc-blocos">
+      <div class="orc-bloco">
+        <div class="orc-bloco-titulo">Dados do Cliente</div>
+        <div class="orc-bloco-corpo">
+          <div><b>Nome:</b> ${esc(c?c.nome:nomeClienteOrdem(os))}</div>
+          ${c&&c.empresa?`<div><b>Empresa:</b> ${esc(c.empresa)}</div>`:''}
+          ${c&&docCliente(c)?`<div><b>${docCliente(c).rotulo}:</b> ${esc(docCliente(c).valor)}</div>`:''}
+          ${c&&c.telefone?`<div><b>Telefone:</b> ${esc(c.telefone)}</div>`:''}
+          ${c&&c.email?`<div><b>E-mail:</b> ${esc(c.email)}</div>`:''}
+          ${c&&c.endereco?`<div><b>Endereço:</b> ${esc(c.endereco)}${c.cep?` · CEP ${esc(c.cep)}`:''}</div>`:''}
+        </div>
+      </div>
+      <div class="orc-bloco">
+        <div class="orc-bloco-titulo">Atendimento</div>
+        <div class="orc-bloco-corpo">
+          <div><b>Abertura:</b> ${fmtData(os.data)}</div>
+          ${os.prazo?`<div><b>Prazo:</b> ${fmtData(os.prazo)}</div>`:''}
+          ${os.responsavel?`<div><b>Responsável:</b> ${esc(os.responsavel)}</div>`:''}
+          <div><b>Status:</b> ${esc(statusOS(os.status).label)}</div>
+          ${forn?`<div><b>Fornecedor:</b> ${esc(forn.nome)}${forn.telefone?` · ${esc(forn.telefone)}`:''}${forn.contato?` · ${esc(forn.contato)}`:''}</div>`:''}
+        </div>
+      </div>
     </div>
+
     ${itensOS(os).length?`<table>
-      <thead><tr><th>Descrição</th><th class="num-c">Qtd</th><th class="num-c">Valor unit.</th><th class="num-c">Total</th></tr></thead>
+      <thead><tr><th>DESCRIÇÃO</th><th class="num-c">QTDE</th><th class="num-c">VLR UNIT.</th><th class="num-c">VLR TOTAL</th></tr></thead>
       <tbody>${itensOS(os).map(i=>`<tr>
-        <td>${esc(i.desc||'—')}${itemDescV(i)>0?`<div style="color:#ef4444;font-size:11.5px">desconto: − ${brl(itemDescV(i))}${i.descTipo==='%'?` (${Number(i.descItem)||0}%)`:''}</div>`:''}</td>
+        <td>${esc(i.desc||'—')}${itemDescV(i)>0?`<div style="font-size:10px">Desconto item: - ${brl(itemDescV(i))}${i.descTipo==='%'?` (${Number(i.descItem)||0}%)`:''}</div>`:''}</td>
         <td class="num-c">${Number(i.qtd)||0}</td>
         <td class="num-c">${brl(i.unit)}</td>
         <td class="num-c">${brl(itemTotal(i))}</td>
       </tr>`).join('')}</tbody>
     </table>`:''}
-    ${os.descricao?`<div class="obs"><b>Serviço:</b><br>${esc(os.descricao).replace(/\n/g,'<br>')}</div>`:''}
-    ${pr.total?`<div class="obs"><b>Checklist (${pr.feito}/${pr.total} — ${pr.pct}%):</b><br>
-      ${(os.checklist||[]).map(i=>`${i.feito?'☑':'☐'} ${esc(i.tarefa)}`).join('<br>')}</div>`:''}
-    ${os.obs?`<div class="obs"><b>Observações:</b><br>${esc(os.obs)}</div>`:''}
-    ${fotos&&fotos.length?`<div class="os-doc-fotos"><b>Fotos do serviço</b><div>${fotos.map(f=>`<figure><img src="${esc(f.url)}" alt="Foto do ${f.etapa==='depois'?'depois':'antes'}"><figcaption>${f.etapa==='depois'?'Depois':'Antes'}</figcaption></figure>`).join('')}</div></div>`:''}
-    <div style="margin-top:9px">
-      ${itensOS(os).length?`<div class="tot-line"><span>SUBTOTAL DOS ITENS</span><b>${brl(subtotalOS(os))}</b></div>`:''}
-      ${valorServicoOS(os)>0?`<div class="tot-line"><span>${itensOS(os).length?'SERVIÇO AVULSO':'VALOR DO SERVIÇO'}</span><b>${brl(valorServicoOS(os))}</b></div>`:''}
-      <div class="tot-line geral"><span>TOTAL DA OS</span><b>${brl(totalOS(os))}</b></div>
+
+    <div class="orc-totais-wrap">
+      <div class="orc-totais">
+        ${itensOS(os).length?`<div class="orc-tot-linha"><span>SUBTOTAL DOS ITENS</span><span>${brl(subtotalOS(os))}</span></div>`:''}
+        ${valorServicoOS(os)>0?`<div class="orc-tot-linha"><span>${itensOS(os).length?'SERVIÇO AVULSO':'VALOR DO SERVIÇO'}</span><span>${brl(valorServicoOS(os))}</span></div>`:''}
+        <div class="orc-tot-linha geral"><span>TOTAL DA OS</span><span>${brl(totalOS(os))}</span></div>
+      </div>
     </div>
-    ${vendaDaOS(os)?`<div class="obs" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534"><b>Vendida:</b> ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${esc(os.venda.forma)}`:''}${os.venda.numero?` · pedido nº ${esc(os.venda.numero)}`:''}</div>`:''}
+
+    ${os.descricao?`<div class="orc-obs"><div class="orc-obs-titulo">SERVIÇO</div><div class="orc-obs-corpo">${esc(os.descricao)}</div></div>`:''}
+    ${pr.total?`<div class="orc-obs"><div class="orc-obs-titulo">CHECKLIST (${pr.feito}/${pr.total} — ${pr.pct}%)</div><div class="orc-obs-corpo">${(os.checklist||[]).map(i=>`${i.feito?'☑':'☐'} ${esc(i.tarefa)}`).join('<br>')}</div></div>`:''}
+    ${os.obs?`<div class="orc-obs"><div class="orc-obs-titulo">OBSERVAÇÕES</div><div class="orc-obs-corpo">${esc(os.obs)}</div></div>`:''}
+    ${vendaDaOS(os)?`<div class="orc-obs"><div class="orc-obs-titulo">VENDA</div><div class="orc-obs-corpo">Vendida em ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${esc(os.venda.forma)}`:''}${os.venda.numero?` · pedido nº ${esc(os.venda.numero)}`:''}.</div></div>`:''}
+    ${fotos&&fotos.length?`<div class="os-doc-fotos"><b>Fotos do serviço</b><div>${fotos.map(f=>`<figure><img src="${esc(f.url)}" alt="Foto do ${f.etapa==='depois'?'depois':'antes'}"><figcaption>${f.etapa==='depois'?'Depois':'Antes'}</figcaption></figure>`).join('')}</div></div>`:''}
+
     <div class="assinaturas">
-      <div>${os.assinaturaCliente?`<img class="os-assinatura-impressa" src="${esc(os.assinaturaCliente)}" alt="Assinatura do cliente"><div>Assinatura do cliente${os.assinaturaData?' · '+fmtData(os.assinaturaData):''}</div>`:'Assinatura do cliente'}</div>
+      <div>${os.assinaturaCliente?`<img class="os-assinatura-impressa" src="${esc(os.assinaturaCliente)}" alt="Assinatura do cliente">Assinatura do cliente${os.assinaturaData?' · '+fmtData(os.assinaturaData):''}`:'Assinatura do cliente'}</div>
       <div>Responsável técnico</div>
     </div>
-    <div class="rodape-doc"><div>Emitido em ${fmtData(hojeISO())} · Ordem de serviço ${esc(os.numero||'')}</div></div>`;
+
+    <div class="orc-rodape">
+      <div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;align-items:center">
+        ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#0b4ea2;text-decoration:none">${esc(em.telefone)}</a>`:''}
+        ${em.email?`<a href="mailto:${esc(String(em.email).trim())}" style="color:#0b4ea2;text-decoration:none">${esc(em.email)}</a>`:''}
+        ${em.site?`<a href="${esc(urlComHttp(em.site))}" target="_blank" rel="noopener" style="color:#0b4ea2;text-decoration:underline">${esc(em.site)}</a>`:''}
+      </div>
+      <div style="margin-top:4px">Emitido em ${fmtData(hojeISO())} · Ordem de serviço ${esc(os.numero||'')}</div>
+    </div>
+  </div>`;
 }
 async function verOrdem(id){
   const os = buscarOrdem(id); if(!os) return;
@@ -7155,7 +7453,7 @@ function comprovanteVendaHTML(os){
     ${itens.length?`<table>
       <thead><tr><th>Descrição</th><th class="num-c">Qtd</th><th class="num-c">Valor unit.</th><th class="num-c">Total</th></tr></thead>
       <tbody>${itens.map(i=>`<tr>
-        <td>${esc(i.desc||'—')}${itemDescV(i)>0?`<div style="color:#ef4444;font-size:11.5px">desconto: − ${brl(itemDescV(i))}${i.descTipo==='%'?` (${Number(i.descItem)||0}%)`:''}</div>`:''}</td>
+        <td>${esc(i.desc||'—')}${itemDescV(i)>0?`<div style="font-size:10px">Desconto item: - ${brl(itemDescV(i))}${i.descTipo==='%'?` (${Number(i.descItem)||0}%)`:''}</div>`:''}</td>
         <td class="num-c">${Number(i.qtd)||0}</td>
         <td class="num-c">${brl(i.unit)}</td>
         <td class="num-c">${brl(itemTotal(i))}</td>
@@ -7168,7 +7466,7 @@ function comprovanteVendaHTML(os){
     </div>
     ${itens.length?`<div class="obs"><b>Valor por extenso:</b> ${esc(valorEmTexto(totalOS(os)))}</div>`:''}
     ${v.obs?`<div class="obs"><b>Observações:</b><br>${esc(v.obs)}</div>`:''}
-    <div class="obs" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">Pedido registrado em ${fmtData(v.emitidoEm?String(v.emitidoEm).slice(0,10):hojeISO())}. Guarde este comprovante: ele representa os produtos e serviços contratados.</div>
+    <div class="obs">Pedido registrado em ${fmtData(v.emitidoEm?String(v.emitidoEm).slice(0,10):hojeISO())}. Guarde este comprovante: ele representa os produtos e serviços contratados.</div>
     <div class="assinaturas">
       <div>Assinatura do cliente</div>
       <div>Responsável pela emissão</div>
