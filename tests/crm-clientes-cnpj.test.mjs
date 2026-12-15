@@ -40,6 +40,7 @@ function montar(dbExtra = {}) {
     'function auditar(t,m){ __auditoria.push(m); }',
     trecho('/* CLIENTES-CORE-INICIO', '/* CLIENTES-CORE-FIM */'),
     `globalThis.__api={cnpjValidoCli,faltasNfeCliente,clienteProntoNfe,dadosClienteDeCnpjApi,
+      dadosClienteDeCnpjWsApi,escolherIeCliente,normalizarInscricoesEstaduais,
       planoAtualizacaoCnpjCliente,aplicarAtualizacaoCnpjCliente,selecionarClientesCnpj,
       consultarCnpjsClientes};`
   ].join('\n');
@@ -66,6 +67,25 @@ const respostaApi = (extra = {}) => ({
   ...extra
 });
 
+const respostaCnpjWs = (extra = {}) => ({
+  razao_social: 'PADARIA CENTRAL COMERCIO DE ALIMENTOS LTDA',
+  estabelecimento: {
+    nome_fantasia: 'Padaria Central',
+    situacao_cadastral: 'Ativa',
+    tipo_logradouro: 'RUA', logradouro: 'DAS FLORES', numero: '123',
+    complemento: 'LOJA 2', bairro: 'CENTRO', cep: '42738875',
+    ddd1: '71', telefone1: '33334444', email: 'contato@padaria.exemplo.com',
+    estado: { sigla: 'BA', nome: 'Bahia' },
+    cidade: { nome: 'Lauro de Freitas', ibge_id: 2919207 },
+    atividade_principal: { subclasse: '4721-1/02', descricao: 'Padaria e confeitaria' },
+    inscricoes_estaduais: [
+      { inscricao_estadual: '123456789', ativo: true, estado: { sigla: 'BA' } },
+      { inscricao_estadual: '987654321', ativo: false, estado: { sigla: 'BA' } }
+    ],
+    ...extra
+  }
+});
+
 const clienteBase = (extra = {}) => ({
   id: 'c1', nome: 'Padaria do Zé', empresa: '', telefone: '(71) 99999-0001',
   email: '', cnpj: '11.222.333/0001-81', ie: '', cep: '', endereco: '', numero: '',
@@ -86,7 +106,8 @@ test('mapeamento BrasilAPI: razão social, endereço, situação, CNAE, sem IE i
   assert.equal(d.telefone, '(71) 3333-4444');
   assert.equal(d.email, 'contato@padaria.exemplo.com');
   assert.equal(d.codMun, ''); // sem IBGE de 7 dígitos na resposta: não inventa
-  assert.ok(!('ie' in d));
+  assert.equal(d.ie, '');
+  assert.equal(d.ieStatus, 'pendente'); // BrasilAPI não traz IE
   const comIbge = __api.dadosClienteDeCnpjApi(respostaApi({ codigo_municipio_ibge: 2919207 }));
   assert.equal(comIbge.codMun, '2919207');
   const tom = __api.dadosClienteDeCnpjApi(respostaApi({ codigo_municipio: 3849 }));
@@ -134,10 +155,11 @@ test('aplicar: grava campos, data da atualização e nunca IE', () => {
   const plano = __api.planoAtualizacaoCnpjCliente(c, dados, { modo: 'preencher' });
   const n = __api.aplicarAtualizacaoCnpjCliente(c, [...plano,
     { campo: 'ie', rotulo: 'IE', antes: '', depois: '999999' }], '2026-12-15T18:30');
+  // alteração de IE sem ieConfirmada é ignorada (proteção contra IE inventada)
   assert.ok(n >= 10);
   assert.equal(c.razaoSocial, 'PADARIA CENTRAL COMERCIO DE ALIMENTOS LTDA');
   assert.equal(c.codMun, '2919207');
-  assert.equal(c.ie, ''); // IE não inventada
+  assert.equal(c.ie, ''); // IE sem confirmação não entra
   assert.equal(c.cnpjAtualizadoEm, '2026-12-15T18:30');
   // continua faltando só a IE para NF-e
   assert.deepEqual([...__api.faltasNfeCliente(c)], ['IE (ou ISENTO)']);
@@ -164,7 +186,7 @@ test('seleção: PF, sem CNPJ e inválido fora; atualizado recente pulado', () =
   assert.equal(semPular.pulados.length, 0);
 });
 
-test('consulta em lote mockada: sequencial, IBGE via CEP, erro por cliente sem travar', async () => {
+test('consulta em lote mockada: CNPJ.ws com IE, fallback BrasilAPI, limite sem travar', async () => {
   const { __api } = montar();
   const clientes = [
     clienteBase({ id: 'ok' }),
@@ -174,31 +196,38 @@ test('consulta em lote mockada: sequencial, IBGE via CEP, erro por cliente sem t
   const chamadas = [];
   const fetchFn = async (url) => {
     chamadas.push(url);
-    if (url.includes('brasilapi') && url.includes('11222333000181'))
+    if (url.includes('publica.cnpj.ws') && url.includes('11222333000181'))
+      return { ok: true, status: 200, json: async () => respostaCnpjWs() };
+    if (url.includes('publica.cnpj.ws') && url.includes('64103177000104'))
+      return { ok: false, status: 404, json: async () => ({}) };
+    if (url.includes('publica.cnpj.ws') && url.includes('00000000000191'))
+      return { ok: false, status: 429, json: async () => ({}) };
+    if (url.includes('brasilapi') && url.includes('00000000000191'))
       return { ok: true, status: 200, json: async () => respostaApi() };
     if (url.includes('viacep'))
-      return { ok: true, status: 200, json: async () => ({ ibge: '2919207', localidade: 'Lauro de Freitas', uf: 'BA' }) };
-    if (url.includes('64103177000104'))
-      return { ok: false, status: 404, json: async () => ({}) };
-    if (url.includes('00000000000191'))
-      return { ok: false, status: 429, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ ibge: '2919207' }) };
     throw new Error('url inesperada ' + url);
   };
   let progresso = 0;
-  const { resultados, cancelado } = await __api.consultarCnpjsClientes(clientes, {
-    fetchFn, pausaMs: 0, sleepFn: async () => {}, onProgress: () => progresso++
+  const { resultados, cancelado, limiteWs } = await __api.consultarCnpjsClientes(clientes, {
+    fetchFn, pausaMs: 0, pausaWsMs: 0, sleepFn: async () => {}, onProgress: () => progresso++
   });
   assert.equal(cancelado, false);
+  assert.equal(limiteWs, true);
   assert.equal(resultados.length, 3);
   assert.equal(resultados[0].erro, '');
-  assert.equal(resultados[0].dados.codMun, '2919207'); // derivado do CEP
+  assert.equal(resultados[0].dados.ie, '123456789');
+  assert.equal(resultados[0].dados.ieStatus, 'ativa');
+  assert.equal(resultados[0].dados.codMun, '2919207');
   assert.ok(resultados[1].erro.includes('não encontrado'));
-  assert.ok(resultados[2].erro.includes('limite'));
+  // limite na CNPJ.ws: resto vem da BrasilAPI e a IE fica pendente, sem travar
+  assert.equal(resultados[2].erro, '');
+  assert.equal(resultados[2].dados.ieStatus, 'pendente');
+  assert.ok(resultados[2].dados.iePendenteMotivo.includes('limite'));
+  assert.equal(resultados[2].dados.codMun, '2919207'); // IBGE derivado do CEP
   assert.ok(progresso >= 3);
-  // privacidade: só CNPJ e CEP nas URLs, nenhum CPF
-  assert.ok(chamadas.every(u => !u.includes('52998224725')));
-  assert.ok(chamadas.some(u => u === 'https://brasilapi.com.br/api/cnpj/v1/11222333000181'));
-  assert.ok(chamadas.some(u => u === 'https://viacep.com.br/ws/42738875/json/'));
+  assert.ok(chamadas.every(u => !u.includes('52998224725'))); // nenhum CPF
+  assert.ok(chamadas.some(u => u === 'https://publica.cnpj.ws/cnpj/11222333000181'));
 });
 
 test('consulta cancelada no meio devolve o parcial', async () => {
@@ -208,9 +237,9 @@ test('consulta cancelada no meio devolve o parcial', async () => {
     clienteBase({ id: 'c', cnpj: '00.000.000/0001-91' })];
   let feitas = 0;
   const fetchFn = async () => { feitas++;
-    return { ok: true, status: 200, json: async () => respostaApi({ codigo_municipio_ibge: '2919207' }) }; };
+    return { ok: true, status: 200, json: async () => respostaCnpjWs() }; };
   const { resultados, cancelado } = await __api.consultarCnpjsClientes(clientes, {
-    fetchFn, pausaMs: 0, sleepFn: async () => {}, cancelado: () => feitas >= 1
+    fetchFn, pausaMs: 0, pausaWsMs: 0, sleepFn: async () => {}, cancelado: () => feitas >= 1
   });
   assert.equal(cancelado, true);
   assert.equal(resultados.length, 1);
@@ -221,7 +250,7 @@ test('API fora do ar: erro claro por cliente, nenhum dado alterado', async () =>
   const c = clienteBase({ endereco: 'Rua Antiga' });
   const fetchFn = async () => { throw new Error('Failed to fetch'); };
   const { resultados } = await __api.consultarCnpjsClientes([c], {
-    fetchFn, pausaMs: 0, sleepFn: async () => {}
+    fetchFn, pausaMs: 0, pausaWsMs: 0, sleepFn: async () => {}
   });
   assert.equal(resultados[0].dados, null);
   assert.ok(resultados[0].erro.length > 0);
@@ -229,7 +258,64 @@ test('API fora do ar: erro claro por cliente, nenhum dado alterado', async () =>
   assert.equal(c.cnpjAtualizadoEm, undefined);
 });
 
-test('UI: botão admin, modal com opções/progresso/prévia/relatório, backup e cache v95', () => {
+test('IE: ativa na UF escolhida; múltiplas UFs, inativa e nenhuma sinalizadas', () => {
+  const { __api } = montar();
+  const d = __api.dadosClienteDeCnpjWsApi(respostaCnpjWs());
+  assert.equal(d.ie, '123456789');
+  assert.equal(d.ieStatus, 'ativa');
+  assert.equal(d.codMun, '2919207');
+  assert.equal(d.municipio, 'Lauro de Freitas');
+  assert.equal(d.uf, 'BA');
+
+  const multi = __api.dadosClienteDeCnpjWsApi(respostaCnpjWs({
+    inscricoes_estaduais: [
+      { inscricao_estadual: '111111111', ativo: true, estado: { sigla: 'SP' } },
+      { inscricao_estadual: '222222222', ativo: true, estado: { sigla: 'RJ' } }
+    ] }));
+  assert.equal(multi.ieStatus, 'multiplas'); // nenhuma ativa na BA: ele escolhe
+  assert.equal(multi.ie, '');
+  assert.equal(multi.ieOpcoes.length, 2);
+
+  const multiUf = __api.escolherIeCliente([
+    { inscricao_estadual: '111', ativo: true, estado: { sigla: 'BA' } },
+    { inscricao_estadual: '222', ativo: true, estado: { sigla: 'BA' } }], 'BA');
+  assert.equal(multiUf.status, 'multiplas');
+  assert.equal(multiUf.opcoes.length, 2);
+
+  const inativa = __api.dadosClienteDeCnpjWsApi(respostaCnpjWs({
+    inscricoes_estaduais: [
+      { inscricao_estadual: '555555555', ativo: false, estado: { sigla: 'BA' } }] }));
+  assert.equal(inativa.ieStatus, 'inativa');
+  assert.equal(inativa.ie, ''); // inativa nunca aplicada como ativa
+
+  const nenhuma = __api.dadosClienteDeCnpjWsApi(respostaCnpjWs({ inscricoes_estaduais: [] }));
+  assert.equal(nenhuma.ieStatus, 'nenhuma');
+  assert.equal(nenhuma.ie, '');
+});
+
+test('IE no plano: preenche vazia, troca ISENTO desatualizado, preserva IE diferente no modo preencher', () => {
+  const { __api } = montar();
+  const dados = __api.dadosClienteDeCnpjWsApi(respostaCnpjWs());
+  const vazia = __api.planoAtualizacaoCnpjCliente(clienteBase(), dados, { modo: 'preencher' });
+  const altIe = vazia.find(a => a.campo === 'ie');
+  assert.ok(altIe && altIe.depois === '123456789' && altIe.ieConfirmada === true);
+
+  const isento = __api.planoAtualizacaoCnpjCliente(clienteBase({ ie: 'ISENTO' }), dados, { modo: 'preencher' });
+  assert.ok(isento.some(a => a.campo === 'ie' && a.depois === '123456789'));
+
+  const diferente = __api.planoAtualizacaoCnpjCliente(clienteBase({ ie: '999888777' }), dados, { modo: 'preencher' });
+  assert.ok(!diferente.some(a => a.campo === 'ie'));
+  const tudo = __api.planoAtualizacaoCnpjCliente(clienteBase({ ie: '999888777' }), dados, { modo: 'tudo' });
+  assert.ok(tudo.some(a => a.campo === 'ie' && a.depois === '123456789'));
+
+  // aplicar com IE confirmada completa o cadastro p/ NF-e (contribuinte)
+  const c = clienteBase();
+  __api.aplicarAtualizacaoCnpjCliente(c, vazia, '2026-12-15T18:30');
+  assert.equal(c.ie, '123456789');
+  assert.equal(__api.clienteProntoNfe(c), true);
+});
+
+test('UI: botão admin, modal com opções/progresso/prévia/relatório, backup e cache v96', () => {
   for (const trechoUI of ['Atualizar cadastros pelo CNPJ', 'btnCnpjCli',
     'function atualizarCadastrosCnpjModal', 'function executarConsultaCnpjClientes',
     'function previaAtualizacaoCnpjClientes', 'function aplicarAtualizacaoCnpjClientes',
@@ -237,7 +323,9 @@ test('UI: botão admin, modal com opções/progresso/prévia/relatório, backup 
     'Atualizar tudo pelos dados da Receita', 'nome principal',
     "salvarBackupInterno('Antes de atualizar clientes pelo CNPJ')",
     'inscrição estadual (IE)', 'cnpjAtualizadoEm', 'name="razaoSocial"', 'name="complemento"',
-    'brasilapi.com.br/api/cnpj/v1/', 'viacep.com.br/ws/'])
+    'publica.cnpj.ws/cnpj/', 'brasilapi.com.br/api/cnpj/v1/', 'viacep.com.br/ws/',
+    '3 consultas por minuto', 'cnpj-ie-escolha', 'cnpj-ie-isento', 'Sem IE localizada',
+    'IE inativa', 'IE pendente', 'IE preenchida', 'contribuinte'])
     assert.ok(app.includes(trechoUI), trechoUI);
-  assert.ok(sw.includes('suportmax-crm-v95'));
+  assert.ok(sw.includes('suportmax-crm-v96'));
 });
