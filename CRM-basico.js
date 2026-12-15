@@ -2317,6 +2317,7 @@ function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal
 function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); }
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
 function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
+function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
 function fecharModal2(){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(overlay.classList.contains('open')) focarPrimeiro(modal); }
 overlay.addEventListener('mousedown', e=>{ if(e.target===overlay) fecharModal(); });
 overlay2.addEventListener('mousedown', e=>{ if(e.target===overlay2) fecharModal2(); });
@@ -2422,7 +2423,9 @@ try{
 }catch(e){}
 
 function render(){
+  if(view==='funil') view='painel';
   if(!souAdmin() && VIEWS_ADMIN.includes(view)) view='painel';
+  document.body.dataset.view=view;
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.view===view));
   document.querySelectorAll('.mobile-bottom-nav-item[data-view]').forEach(b=>{
     const ativo=b.dataset.view===view;
@@ -2509,7 +2512,6 @@ function render(){
   }
 
   const el = document.getElementById('view');
-  if(view==='funil'){ estado.view='painel'; view='painel'; salvarPrefs(); }
   if(view==='painel') el.innerHTML = htmlPainel();
   else if(view==='clientes'){ el.innerHTML = htmlClientes(); ligarClientes(); }
   else if(view==='orcamentos'){ el.innerHTML = htmlOrcamentos(); ligarOrcamentos(); }
@@ -2548,6 +2550,83 @@ function pendenciasPainel(){
     tarefasPendentes:listaTarefas().filter(t=>!t.arquivada&&statusTarefa(t)!=='concluida'&&t.data&&t.data<=hoje)
   };
 }
+
+
+/* Atalho do painel: abre a tela certa já filtrada na pendência. */
+function irPainel(acao){
+  const admin=souAdmin();
+  if(acao==='contratos'){ filtroContrato.status='ativo'; filtroContrato.venc='todos'; view='contratos'; }
+  else if(acao==='aguardando-pagamento'){ filtroOrc.aba='ativos'; filtroOrc.status='aguardando_pagamento'; view='orcamentos'; }
+  else if(acao==='orcamentos'){ filtroOrc.aba='ativos'; filtroOrc.status='todos'; view='orcamentos'; }
+  else if(acao==='boletos-vencidos'&&admin){ filtroBol.status='vencido'; view='faturamentos'; }
+  else if(acao==='boletos-vencendo'&&admin){ filtroBol.status='aberto'; view='faturamentos'; }
+  else if(acao==='contas-vencidas'&&admin){ filtroFin.status='vencido'; view='financeiro'; }
+  else if(acao==='financeiro'&&admin){ view='financeiro'; }
+  else if(acao==='os-atrasadas'){ filtroOS.rapido='vencidas'; view='ordens'; }
+  else if(acao==='ordens'){ filtroOS.rapido='abertas'; view='ordens'; }
+  else if(acao==='clientes'){ view='clientes'; }
+  else if(acao==='clientes-incompletos'){ filtro.cadastro='incompleto'; filtro.situacao='todos'; view='clientes'; }
+  else if(acao==='clientes-inadimplentes'&&admin){ filtro.situacao='inadimplente'; filtro.cadastro='todos'; view='clientes'; }
+  else if(acao==='estoque-incompleto'&&admin){ filtroEstoque.filtro='incompletos'; view='estoque'; }
+  else if(acao==='estoque-baixo'&&admin){ filtroEstoque.filtro='baixo'; view='estoque'; }
+  else if(acao==='agenda'){ filtroAgenda.periodo='hoje'; view='agenda'; }
+  else view='painel';
+  render();
+}
+/* Indicadores do painel principal: contagens conferindo com as telas de
+   origem. Valores de Faturamentos/financeiro/estoque só para admin. */
+function painelIndicadores(admin){
+  const adm = admin==null ? souAdmin() : !!admin;
+  const orcs = listaOrcamentos();
+  const aguardandoPgto = orcs.filter(o=>o.status==='aguardando_pagamento');
+  const aguardandoAprov = orcs.filter(o=>o.status==='aguardando_aprovacao'||o.status==='enviado');
+  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
+  const pend = pendenciasPainel();
+  const bol = adm ? boletosAlertas() : {vencidos:[], vencendo:[]};
+  const contratos = resumoContratosMes(null, adm);
+  const clientes = resumoClientes(adm);
+  const estoque = adm ? resumoConferenciaFiscal() : null;
+  const mes = hojeISO().slice(0,7);
+  const receitaMes = adm ? orcs.filter(o=>orcVendaFechada(o)&&String(o.data||'').slice(0,7)===mes)
+    .reduce((soma,o)=>soma+totalOrc(o),0) : null;
+  return {
+    admin:adm,
+    clientesTotal:(db.clientes||[]).length,
+    negociando:(db.clientes||[]).filter(c=>['negociando','orcamento','visita'].includes(stageNormal(c.status))).length,
+    followupVencido:clientes.followupVencido,
+    clientesIncompletosNfe:clientes.incompletosNfe,
+    inadimplentes:adm?clientes.inadimplentes:null,
+    valorInadimplente:adm?clientes.valorInadimplente:null,
+    aguardandoPagamento:{qtd:aguardandoPgto.length, valor:aguardandoPgto.reduce((soma,o)=>soma+abertoOrc(o),0)},
+    aguardandoAprovacao:{qtd:aguardandoAprov.length, valor:aguardandoAprov.reduce((soma,o)=>soma+totalOrc(o),0)},
+    orcVencendo:orcamentosVencendo(5).length,
+    acompanhamentos:pend.acompanhamentos.length,
+    nfPendentes:orcs.filter(nfPendente).length,
+    osAbertas:osAbertas.length,
+    osAtrasadas:pend.ordensAtrasadas.length,
+    garantias:garantiasAlertas().length,
+    contratos:{ativos:contratos.ativos, mrr:contratos.mrr, vencidos:contratos.vencidos,
+      hoje:contratos.hoje, em7:contratos.em7, em30:contratos.em30,
+      aReceberMes:contratos.aReceberMes, cobradoMes:contratos.cobradoMes,
+      recebidoMes:contratos.recebidoMes, inadimplente:contratos.inadimplente},
+    boletosVencidos:adm?{qtd:bol.vencidos.length, valor:bol.vencidos.reduce((soma,b)=>soma+(Number(b.valor)||0),0)}:null,
+    boletosVencendo:adm?{qtd:bol.vencendo.length, valor:bol.vencendo.reduce((soma,b)=>soma+(Number(b.valor)||0),0)}:null,
+    contasVencidas:adm?(()=>{ const outras=pend.cobrancasAtrasadas.filter(c=>!(c.o&&c.o.status==='aguardando_pagamento'));
+      return {qtd:outras.length, valor:outras.reduce((soma,c)=>soma+c.aberto,0)}; })():null,
+    estoque:estoque?{incompletos:estoque.incompletos, baixos:estoque.baixos, zerados:estoque.zerados,
+      naoDefinido:estoque.estoqueNaoDefinido, valorEstoque:estoque.valorEstoque}:null,
+    receitaMes,
+    tarefasHoje:pend.tarefasPendentes.length
+  };
+}
+function statPainel(lbl,val,ico,acao,aviso,sub){
+  return `<button type="button" class="stat stat-link ${aviso?'aviso':''}" data-painel="${acao}" aria-label="${esc(lbl)}: ${esc(val)}. Abrir tela relacionada">
+    <span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div>${sub?`<div class="stat-sub">${sub}</div>`:''}</button>`;
+}
+function alertaPainel(acao,classe,texto,detalhe){
+  return `<button type="button" class="painel-alerta" data-painel="${acao}">
+    <span class="selo ${classe}">${texto}</span>${detalhe?`<span class="mini">${detalhe}</span>`:''}<span class="link-btn">Ver →</span></button>`;
+}
 function htmlPainel(){
   const t = db.clientes.length;
   const negoc = db.clientes.filter(c=>['negociando','orcamento','visita'].includes(stageNormal(c.status))).length;
@@ -2568,41 +2647,75 @@ function htmlPainel(){
   const orcs = listaOrcamentos();
   const orcAbertos = orcs.filter(o=>o.status==='rascunho'||o.status==='enviado');
   const ultOrc = orcs.slice().sort((a,b)=>(b.criadoEm||b.data||'').localeCompare(a.criadoEm||a.data||'')).slice(0,5);
+  const ind = painelIndicadores();
   const atencao = (()=>{
-    const venc = orcamentosVencendo(5);
-    const nfp = listaOrcamentos().filter(nfPendente);
-    const osab = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
-    const pendencias=pendenciasPainel();
-    const bolAlertas = souAdmin() ? boletosAlertas() : {vencidos:[], vencendo:[]};
-    const estBaixo = produtosEstoqueBaixo();
-    const garAlertas = garantiasAlertas();
-    if(!venc.length&&!nfp.length&&!osab.length&&!pendencias.acompanhamentos.length
-      &&!pendencias.ordensAtrasadas.length&&!pendencias.cobrancasAtrasadas.length
-      &&!pendencias.contratosProximos.length&&!pendencias.tarefasPendentes.length
-      &&!bolAlertas.vencidos.length&&!bolAlertas.vencendo.length&&!estBaixo.length&&!garAlertas.length) return '';
     if(!cartaoLigado('atencao')) return '';
+    const linhas=[];
+    /* Ordem de urgência, sem duplicar o que o card "Hoje" já mostra
+       (visitas, tarefas e follow-ups) nem repetir a mesma pendência. */
+    if(ind.contratos.vencidos) linhas.push(alertaPainel('contratos','vence',
+      `🔁 ${ind.contratos.vencidos} contrato(s) mensal(is) vencido(s) para renovar`,
+      ind.admin?`MRR ${brl(ind.contratos.mrr)} · a receber no mês ${brl(ind.contratos.aReceberMes)}`:'renove para não perder a mensalidade'));
+    if(ind.boletosVencidos && ind.boletosVencidos.qtd) linhas.push(alertaPainel('boletos-vencidos','vence',
+      `🧾 ${ind.boletosVencidos.qtd} boleto(s) vencido(s) — ${brl(ind.boletosVencidos.valor)}`));
+    if(ind.osAtrasadas) linhas.push(alertaPainel('os-atrasadas','vence',
+      `🚨 ${ind.osAtrasadas} ordem(ns) de serviço com prazo vencido`));
+    if(ind.aguardandoPagamento.qtd) linhas.push(alertaPainel('aguardando-pagamento','vence',
+      `💸 ${ind.aguardandoPagamento.qtd} orçamento(s) aguardando pagamento${ind.admin?` — ${brl(ind.aguardandoPagamento.valor)} em aberto`:''}`));
+    if(ind.contasVencidas && ind.contasVencidas.qtd) linhas.push(alertaPainel('contas-vencidas','vence',
+      `💰 ${ind.contasVencidas.qtd} conta(s) a receber vencida(s) — ${brl(ind.contasVencidas.valor)}`));
+    if(ind.contratos.hoje || ind.contratos.em7) linhas.push(alertaPainel('contratos','info',
+      `🔁 ${ind.contratos.em7} contrato(s) vencendo em até 7 dias${ind.contratos.hoje?` (${ind.contratos.hoje} hoje)`:''}`,
+      ind.admin&&ind.contratos.cobradoMes!=null?`cobrado no mês ${brl(ind.contratos.cobradoMes)} · recebido ${brl(ind.contratos.recebidoMes||0)}`:''));
+    if(ind.boletosVencendo && ind.boletosVencendo.qtd) linhas.push(alertaPainel('boletos-vencendo','info',
+      `🧾 ${ind.boletosVencendo.qtd} boleto(s) vencendo em até 3 dias — ${brl(ind.boletosVencendo.valor)}`));
+    if(ind.acompanhamentos) linhas.push(alertaPainel('orcamentos','vence',
+      `⏰ ${ind.acompanhamentos} retorno(s) de orçamento para hoje ou atrasado(s)`));
+    else if(ind.orcVencendo) linhas.push(alertaPainel('orcamentos','vence',
+      `⏳ ${ind.orcVencendo} orçamento(s) vencendo ou vencido(s)`));
+    if(ind.nfPendentes) linhas.push(alertaPainel('orcamentos','vence',
+      `📄 ${ind.nfPendentes} nota(s) fiscal(is) pendente(s) de emissão`));
+    if(ind.clientesIncompletosNfe) linhas.push(alertaPainel('clientes-incompletos','info',
+      `👥 ${ind.clientesIncompletosNfe} cliente(s) com cadastro incompleto para NF-e`));
+    if(ind.admin && ind.inadimplentes) linhas.push(alertaPainel('clientes-inadimplentes','vence',
+      `🚨 ${ind.inadimplentes} cliente(s) inadimplente(s) — ${brl(ind.valorInadimplente||0)}`));
+    if(ind.estoque && ind.estoque.incompletos) linhas.push(alertaPainel('estoque-incompleto','info',
+      `📦 ${ind.estoque.incompletos} produto(s) incompleto(s) para NF-e (NCM/CEST/CFOP)`));
+    if(ind.estoque && (ind.estoque.baixos||ind.estoque.zerados)) linhas.push(alertaPainel('estoque-baixo','vence',
+      `📉 Estoque: ${ind.estoque.baixos} baixo(s) · ${ind.estoque.zerados} zerado(s)${ind.estoque.naoDefinido?` · ${ind.estoque.naoDefinido} sem quantidade definida`:''}`));
+    if(ind.garantias) linhas.push(alertaPainel('ordens','info',
+      `🛡️ ${ind.garantias} garantia(s)/revisão(ões) vencendo em 30 dias`));
+    if(!linhas.length) return '';
     return `<div class="card painel-atencao">
-      <div class="card-h"><h2>Precisa da sua atenção</h2></div>
-      <div class="card-b painel-alertas">
-        ${venc.length?`<div><span class="selo vence">⏳ ${venc.length} orçamento(s) vencendo/vencido(s)</span><span class="mini">${venc.slice(0,3).map(o=>esc(o.numero)).join(' · ')}</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
-        ${nfp.length?`<div><span class="selo vence">📄 ${nfp.length} NF pendente(s) de emissão</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
-        ${osab.length?`<div><span class="selo info">🛠️ ${osab.length} ordem(ns) de serviço em aberto</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
-        ${pendencias.acompanhamentos.length?`<div><span class="selo vence">⏰ ${pendencias.acompanhamentos.length} retorno(s) de orçamento para hoje/atrasado(s)</span><button class="link-btn" data-go="orcamentos">Ver →</button></div>`:''}
-        ${pendencias.ordensAtrasadas.length?`<div><span class="selo vence">🚨 ${pendencias.ordensAtrasadas.length} ordem(ns) com prazo vencido</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
-        ${pendencias.cobrancasAtrasadas.length?`<div><span class="selo vence">💰 ${pendencias.cobrancasAtrasadas.length} conta(s) a receber vencida(s)</span><button class="link-btn" data-go="financeiro">Ver →</button></div>`:''}
-        ${pendencias.contratosProximos.length?`<div><span class="selo vence">📄 ${pendencias.contratosProximos.length} contrato(s) vencido(s) ou vencendo em até 7 dias</span><button class="link-btn" data-go="contratos">Ver →</button></div>`:''}
-        ${bolAlertas.vencidos.length?`<div><span class="selo vence">🧾 ${bolAlertas.vencidos.length} boleto(s) vencido(s) — ${brl(bolAlertas.vencidos.reduce((s,b)=>s+(Number(b.valor)||0),0))}</span><button class="link-btn" data-go="faturamentos">Ver →</button></div>`:''}
-        ${bolAlertas.vencendo.length?`<div><span class="selo info">🧾 ${bolAlertas.vencendo.length} boleto(s) vencendo em até 3 dias</span><button class="link-btn" data-go="faturamentos">Ver →</button></div>`:''}
-        ${estBaixo.length?`<div><span class="selo vence">📦 ${estBaixo.length} produto(s) com estoque baixo: ${estBaixo.slice(0,3).map(x=>esc(x.nome)).join(' · ')}</span><button class="link-btn" data-go="catalogo">Ver →</button></div>`:''}
-        ${garAlertas.length?`<div><span class="selo info">🛡️ ${garAlertas.length} garantia(s)/revisão(ões) vencendo em 30 dias</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
-        ${pendencias.tarefasPendentes.length?`<div><span class="selo info">📋 ${pendencias.tarefasPendentes.length} tarefa(s) pendente(s) para hoje ou atrasada(s)</span><button class="link-btn" data-go="tarefas">Ver →</button></div>`:''}
-      </div>
+      <div class="card-h"><h2>Precisa da sua atenção</h2><span class="mini">${linhas.length} pendência(s), da mais urgente para a menos</span></div>
+      <div class="card-b painel-alertas">${linhas.join('')}</div>
     </div>`;
   })();
   const atalhosPainel = `<div class="painel-acoes"><span><b>Atalhos rápidos</b><small>Acesse as ações mais usadas</small></span><div><button class="btn primary" type="button" data-act="dash-orc">＋ Novo orçamento</button><button class="btn ghost" type="button" data-act="dash-os">＋ Nova ordem de serviço</button></div></div>`;
 
   if(t===0){
-    return `${atalhosPainel}<div class="grid-stats dashboard-kpis">${stat('Total de clientes','0','👥')}${stat('Em negociação','0','🤝')}${stat('Orçamentos em aberto',orcAbertos.length,'🧾')}${stat('Follow-ups vencidos','0','⏰')}</div>
+    return `${atalhosPainel}<div class="grid-stats dashboard-kpis">
+    ${statPainel(ind.admin?'Contratos mensais (MRR)':'Contratos mensais', ind.admin?brl(ind.contratos.mrr):ind.contratos.ativos+' ativo(s)', '🔁', 'contratos', ind.contratos.vencidos>0,
+      `${ind.contratos.ativos} ativo(s) · ${ind.contratos.vencidos} vencido(s) · ${ind.contratos.em30} vencem em 30 dias`)}
+    ${statPainel('Aguardando pagamento', ind.admin?brl(ind.aguardandoPagamento.valor):ind.aguardandoPagamento.qtd+' orçamento(s)', '💸', 'aguardando-pagamento', ind.aguardandoPagamento.qtd>0,
+      `${ind.aguardandoPagamento.qtd} orçamento(s) · ${ind.aguardandoAprovacao.qtd} aguardando aprovação`)}
+    ${ind.admin
+      ? statPainel('Boletos vencidos', brl(ind.boletosVencidos.valor), '🧾', 'boletos-vencidos', ind.boletosVencidos.qtd>0,
+          `${ind.boletosVencidos.qtd} vencido(s) · ${ind.boletosVencendo.qtd} vencendo em 3 dias`)
+      : statPainel('Ordens de serviço abertas', ind.osAbertas, '🛠️', 'ordens', ind.osAtrasadas>0,
+          `${ind.osAtrasadas} com prazo vencido`)}
+    ${ind.admin
+      ? statPainel('Estoque p/ NF-e', ind.estoque.incompletos+' incompleto(s)', '📦', 'estoque-incompleto', ind.estoque.incompletos>0,
+          `${ind.estoque.baixos} baixo(s) · ${ind.estoque.zerados} zerado(s) · ${brl(ind.estoque.valorEstoque)} em estoque`)
+      : statPainel('Clientes', ind.clientesTotal, '👥', 'clientes', ind.followupVencido>0,
+          `${ind.negociando} em negociação · ${ind.followupVencido} follow-up(s) vencido(s)`)}
+  </div>
+  <div class="painel-resumo-linha">
+    <button type="button" class="link-btn" data-painel="clientes">👥 ${ind.clientesTotal} cliente(s) · ${ind.negociando} em negociação</button>
+    <button type="button" class="link-btn" data-painel="ordens">🛠️ ${ind.osAbertas} OS aberta(s)${ind.osAtrasadas?` · ${ind.osAtrasadas} atrasada(s)`:''}</button>
+    <button type="button" class="link-btn" data-painel="agenda">⏰ ${ind.followupVencido} follow-up(s) vencido(s)</button>
+    ${ind.admin?`<button type="button" class="link-btn" data-painel="financeiro">📈 Receita aprovada no mês: ${brl(ind.receitaMes||0)}</button>`:''}
+  </div>
       ${atencao}
       <div class="card"><div class="vazio" style="padding:50px 20px">
         <span class="big">🚀</span><b>Bem-vindo ao seu CRM!</b><br><br>
@@ -2612,16 +2725,32 @@ function htmlPainel(){
 
   return `${atalhosPainel}
   <div class="grid-stats dashboard-kpis">
-    ${stat('Total de clientes', t, '👥')}
-    ${stat('Em negociação', negoc, '🤝')}
-    ${stat('Orçamentos em aberto', orcAbertos.length, '🧾')}
-    ${stat('Follow-ups vencidos', vencidos, '⏰', vencidos>0)}
+    ${statPainel('Contratos mensais (MRR)', brl(ind.contratos.mrr), '🔁', 'contratos', ind.contratos.vencidos>0,
+      `${ind.contratos.ativos} ativo(s) · ${ind.contratos.vencidos} vencido(s) · ${ind.contratos.em30} vencem em 30 dias`)}
+    ${statPainel('Aguardando pagamento', brl(ind.aguardandoPagamento.valor), '💸', 'aguardando-pagamento', ind.aguardandoPagamento.qtd>0,
+      `${ind.aguardandoPagamento.qtd} orçamento(s) · ${ind.aguardandoAprovacao.qtd} aguardando aprovação`)}
+    ${ind.admin
+      ? statPainel('Boletos vencidos', brl(ind.boletosVencidos.valor), '🧾', 'boletos-vencidos', ind.boletosVencidos.qtd>0,
+          `${ind.boletosVencidos.qtd} vencido(s) · ${ind.boletosVencendo.qtd} vencendo em 3 dias`)
+      : statPainel('Ordens de serviço abertas', ind.osAbertas, '🛠️', 'ordens', ind.osAtrasadas>0,
+          `${ind.osAtrasadas} com prazo vencido`)}
+    ${ind.admin
+      ? statPainel('Estoque p/ NF-e', ind.estoque.incompletos+' incompleto(s)', '📦', 'estoque-incompleto', ind.estoque.incompletos>0,
+          `${ind.estoque.baixos} baixo(s) · ${ind.estoque.zerados} zerado(s) · ${brl(ind.estoque.valorEstoque)} em estoque`)
+      : statPainel('Clientes', ind.clientesTotal, '👥', 'clientes', ind.followupVencido>0,
+          `${ind.negociando} em negociação · ${ind.followupVencido} follow-up(s) vencido(s)`)}
+  </div>
+  <div class="painel-resumo-linha">
+    <button type="button" class="link-btn" data-painel="clientes">👥 ${ind.clientesTotal} cliente(s) · ${ind.negociando} em negociação</button>
+    <button type="button" class="link-btn" data-painel="ordens">🛠️ ${ind.osAbertas} OS aberta(s)${ind.osAtrasadas?` · ${ind.osAtrasadas} atrasada(s)`:''}</button>
+    <button type="button" class="link-btn" data-painel="agenda">⏰ ${ind.followupVencido} follow-up(s) vencido(s)</button>
+    ${ind.admin?`<button type="button" class="link-btn" data-painel="financeiro">📈 Receita aprovada no mês: ${brl(ind.receitaMes||0)}</button>`:''}
   </div>
 
   ${htmlPlanoHoje({compacto:true, linkAgenda:true})}
   ${atencao}
-  ${cartaoLigado('resumo')?resumoMensalCard():''}
-  ${cartaoLigado('caixa')?caixaCard():''}
+  ${ind.admin&&cartaoLigado('resumo')?resumoMensalCard():''}
+  ${ind.admin&&cartaoLigado('caixa')?caixaCard():''}
 
   <div class="cols">
     ${cartaoLigado('followups')?`<div class="card">
@@ -2636,7 +2765,7 @@ function htmlPainel(){
           </div>`;
           return resumo + (fups.length ? fups.map(c=>{
             const d = diasAte(c.followup.data);
-            return `<div class="linha-lista" data-abrir="${c.id}">
+            return `<div class="linha-lista" data-act="cli-ficha" data-id="${c.id}">
               <div class="avatar">${iniciais(c.nome)}</div>
               <div><div class="nm">${esc(c.nome)}</div><div class="mt">${esc(c.followup.nota||c.empresa||'—')}</div></div>
               <div class="end">
@@ -2652,7 +2781,7 @@ function htmlPainel(){
     ${cartaoLigado('recentes')?`<div class="card">
       <div class="card-h"><h2>🕓 Últimos clientes cadastrados</h2><button class="link" data-go="clientes">Ver todos →</button></div>
       <div class="card-b">
-        ${recentes.map(c=>`<div class="linha-lista" data-abrir="${c.id}">
+        ${recentes.map(c=>`<div class="linha-lista" data-act="cli-ficha" data-id="${c.id}">
           <div class="avatar">${iniciais(c.nome)}</div>
           <div><div class="nm">${esc(c.nome)}</div><div class="mt">${esc(c.empresa||c.telefone||'—')}</div></div>
           <div class="end">${badgeStatus(c.status)}</div>
@@ -2679,7 +2808,7 @@ function htmlPainel(){
   ${cartaoLigado('atividade')?`<div class="card" style="margin-top:18px">
     <div class="card-h"><h2>🗒️ Atividade recente</h2></div>
     <div class="card-b">
-      ${atividade.length ? atividade.map(t=>`<div class="linha-lista" data-abrir="${t.cliente.id}">
+      ${atividade.length ? atividade.map(t=>`<div class="linha-lista" data-act="cli-ficha" data-id="${t.cliente.id}">
         <div class="hist-ico">${ICONES_TIPO[t.tipo]||'📝'}</div>
         <div><div class="nm">${esc(t.cliente.nome)}</div><div class="mt">${esc(t.tipo)} — ${esc(t.resumo||'Sem observação')}</div></div>
         <div class="end"><span class="mt">${fmtDT(t.data)}</span></div>
@@ -3491,6 +3620,8 @@ function atualizarTabela(){
 
 /* Clique global na área de conteúdo */
 document.getElementById('view').addEventListener('click', e=>{
+  const painelBtn = e.target.closest('[data-painel]');
+  if(painelBtn){ irPainel(painelBtn.dataset.painel); return; }
   const go = e.target.closest('[data-go]');
   if(go){ view = go.dataset.go; render(); return; }
 
@@ -9521,12 +9652,13 @@ function htmlRequisicoesCompra(){
     <div style="flex:1;min-width:200px"><b>Requisições para loja</b><div class="mini">Solicite produtos/itens para compra</div></div>
     <button class="btn primary" id="btnNovaReqCompra">＋ Nova requisição</button>
   </div>
-  <div class="tabela-wrap">
+  <div class="tabela-wrap tabela-desktop">
     <table>
       <thead><tr><th>#</th><th>Data</th><th>Solicitante</th><th>Itens</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
       <tbody id="tabelaReqCompra"></tbody>
     </table>
-  </div>`;
+  </div>
+  <div class="cards-mobile" id="cardsReqCompra"></div>`;
 }
 function ligarRequisicoesCompra(){
   document.getElementById('btnNovaReqCompra')?.addEventListener('click', ()=>formRequisicaoCompra(null));
@@ -9548,8 +9680,24 @@ function renderTabelaReqCompra(){
       <td style="text-align:right"><div class="acoes"><button class="icon-btn" type="button" data-req-ver="${r.id}" title="Ver/Editar">👁️</button><button class="icon-btn del" type="button" data-req-rm="${r.id}" title="Excluir">🗑️</button></div></td>
     </tr>`;
   }).join('') : `<tr><td colspan="6"><div class="vazio"><span class="big">🛒</span>Nenhuma requisição criada.</div></td></tr>`;
-  tb.querySelectorAll('[data-req-ver]').forEach(b=>b.onclick=()=>formRequisicaoCompra(b.dataset.reqVer));
-  tb.querySelectorAll('[data-req-rm]').forEach(b=>{ b.onclick=()=>{ const rr=listaRequisicoesCompra().find(x=>x.id===b.dataset.reqRm); if(!rr)return; if(!confirm('Excluir esta requisição?'))return; db.requisicoesCompra=listaRequisicoesCompra().filter(x=>x.id!==rr.id); salvar(); render(); toast('Requisição excluída.'); };});
+  const cards=document.getElementById('cardsReqCompra');
+  if(cards) cards.innerHTML = list.length? list.map((r,i)=>{
+    const itens=Array.isArray(r.itens)?r.itens:[];
+    const dt=r.criadoEm? new Date(r.criadoEm).toLocaleString('pt-BR'):'-';
+    return `<article class="registro-card">
+      <div class="registro-card-topo"><div><div class="nm">#${esc(r.numero||String(list.length-i).padStart(4,'0'))} · ${esc(r.solicitante||'-')}</div>
+      <div class="mt">${esc(dt)} · ${itens.length} item(ns)${itens[0]?' · '+esc(itens[0].nome||''):''}</div></div>
+      <span class="pill">${esc(r.status||'pendente')}</span></div>
+      <div class="registro-card-acoes">
+        <button class="btn ghost sm" type="button" data-req-ver="${r.id}">👁️ Ver/editar</button>
+        <button class="btn ghost sm" type="button" data-req-rm="${r.id}">🗑️ Excluir</button>
+      </div></article>`;
+  }).join('') : `<div class="vazio"><span class="big">🛒</span>Nenhuma requisição criada.</div>`;
+  [tb,cards].forEach(raiz=>{
+    if(!raiz) return;
+    raiz.querySelectorAll('[data-req-ver]').forEach(b=>b.onclick=()=>formRequisicaoCompra(b.dataset.reqVer));
+    raiz.querySelectorAll('[data-req-rm]').forEach(b=>{ b.onclick=()=>{ const rr=listaRequisicoesCompra().find(x=>x.id===b.dataset.reqRm); if(!rr)return; if(!confirm('Excluir esta requisição?'))return; db.requisicoesCompra=listaRequisicoesCompra().filter(x=>x.id!==rr.id); salvar(); render(); toast('Requisição excluída.'); };});
+  });
 }
 function formRequisicaoCompra(id){
   const r = id ? listaRequisicoesCompra().find(x=>x.id===id) : null;
@@ -13451,8 +13599,12 @@ function criarFabMobile(){
   b.onclick = ()=>{
     if(view === 'ordens') formOrdem(null);
     else if(view === 'orcamentos') formOrcamento(null);
-    else if(view === 'financeiro') abrirLanc(null);
-    else if(view === 'catalogo') formProduto(null);
+    else if(view === 'financeiro') formLancamento(null, 'receita');
+    else if((view === 'catalogo' || view === 'estoque') && souAdmin()) formProduto(null);
+    else if(view === 'compras') formRequisicaoCompra(null);
+    else if(view === 'contratos') formContrato(null);
+    else if(view === 'tarefas') formTarefa(null);
+    else if(view === 'faturamentos' && souAdmin()) formBoleto(null);
     else formCliente(null);
   };
   document.body.appendChild(b);
@@ -13477,17 +13629,25 @@ function iniciarBuscaGlobal(){
   function fechar(){ box.hidden = true; box.innerHTML = ''; }
 
   function resultados(q){
-    const t = q.trim().toLowerCase();
+    const t = semAcento(q.trim());
     if(t.length < 2) return null;
+    const digitos = t.replace(/\D/g,'');
+    const bate = valores => valores.some(v=>{
+      const texto=semAcento(v||'');
+      if(texto.includes(t)) return true;
+      return digitos.length>=4 && texto.replace(/\D/g,'').includes(digitos);
+    });
     const gr = [];
-    const clis = db.clientes.filter(c=>[c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj].some(v=>String(v||'').toLowerCase().includes(t))).slice(0,5);
+    const clis = db.clientes.filter(c=>bate([c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj,c.municipio])).slice(0,5);
     if(clis.length) gr.push({grupo:'Clientes', itens:clis.map(c=>({ico:'👤', titulo:c.nome, sub:c.empresa||c.telefone||'', tipo:'cli', id:c.id}))});
-    const orcs = listaOrcamentos().filter(o=>[o.numero,nomeClienteOrc(o),o.obs].some(v=>String(v||'').toLowerCase().includes(t))).slice(0,5);
+    const orcs = listaOrcamentos().filter(o=>bate([o.numero,nomeClienteOrc(o),o.obs])).slice(0,5);
     if(orcs.length) gr.push({grupo:'Orçamentos', itens:orcs.map(o=>({ico:'🧾', titulo:o.numero, sub:`${nomeClienteOrc(o)} · ${brl(totalOrc(o))}`, tipo:'orc', id:o.id}))});
-    const ordens = listaOrdens().filter(o=>[o.numero,nomeClienteOrdem(o),o.descricao].some(v=>String(v||'').toLowerCase().includes(t))).slice(0,5);
+    const ordens = listaOrdens().filter(o=>bate([o.numero,nomeClienteOrdem(o),o.descricao])).slice(0,5);
     if(ordens.length) gr.push({grupo:'Ordens de serviço', itens:ordens.map(o=>({ico:'🛠️', titulo:o.numero, sub:`${nomeClienteOrdem(o)} · ${brl(o.valor)}`, tipo:'os', id:o.id}))});
-    const prods = listaProdutos().filter(p=>[p.nome,p.desc].some(v=>String(v||'').toLowerCase().includes(t))).slice(0,5);
-    if(prods.length) gr.push({grupo:'Catálogo', itens:prods.map(p=>({ico:'📦', titulo:p.nome, sub:brl(p.preco), tipo:'prod', id:p.id}))});
+    if(souAdmin()){
+      const prods = listaProdutos().filter(p=>bate([p.nome,p.desc,p.codigo,p.ncm])).slice(0,5);
+      if(prods.length) gr.push({grupo:'Catálogo', itens:prods.map(p=>({ico:'📦', titulo:p.nome, sub:brl(p.preco), tipo:'prod', id:p.id}))});
+    }
     return gr;
   }
 
@@ -13510,10 +13670,10 @@ function iniciarBuscaGlobal(){
     const it = e.target.closest('.br-item'); if(!it) return;
     const id = it.dataset.id;
     fechar(); inp.value = '';
-    if(it.dataset.tipo==='cli') formCliente(id);
+    if(it.dataset.tipo==='cli') fichaCliente(id);
     else if(it.dataset.tipo==='orc') verOrc(id);
     else if(it.dataset.tipo==='os') verOrdem(id);
-    else if(it.dataset.tipo==='prod') formProduto(id);
+    else if(it.dataset.tipo==='prod' && souAdmin()) formProduto(id);
   });
   document.addEventListener('click', e=>{ if(!e.target.closest('.busca-global')) fechar(); });
   inp.addEventListener('keydown', e=>{ if(e.key==='Escape'){ fechar(); inp.blur(); } });
@@ -13527,7 +13687,7 @@ const ATALHOS = [
   {tecla:'N',      desc:'Novo orçamento', fn:()=>{ view='orcamentos'; render(); formOrcamento(null); }},
   {tecla:'C',      desc:'Novo cliente', fn:()=>{ view='clientes'; render(); formCliente(null); }},
   {tecla:'O',      desc:'Nova ordem de serviço', fn:()=>{ view='ordens'; render(); formOrdem(null); }},
-  {tecla:'P',      desc:'Novo item no catálogo', fn:()=>{ view='catalogo'; render(); formProduto(null); }},
+  {tecla:'P',      desc:'Novo item no catálogo (admin)', fn:()=>{ if(!souAdmin()){ toast('Acesso somente do administrador.','erro'); return; } view='catalogo'; render(); formProduto(null); }},
   {tecla:'G',      desc:'Ir para o painel', fn:()=>{ view='painel'; render(); }},
   {tecla:'A',      desc:'Ir para a agenda', fn:()=>{ view='agenda'; filtroAgenda.periodo='hoje'; render(); }},
   {tecla:'H',      desc:'Abrir o painel do dia (o que fazer hoje)', fn:()=>abrirPlanoHoje()},
@@ -14559,10 +14719,11 @@ function htmlContratosServico(){
   </div>
 
   <div class="contagem" id="contCT"></div>
-  <div class="tabela-wrap"><table>
+  <div class="tabela-wrap tabela-desktop"><table>
     <thead><tr><th>Contrato</th><th>Cliente</th><th>Total</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
     <tbody id="tabelaCT"></tbody>
   </table></div>
+  <div class="cards-mobile" id="cardsCT"></div>
 
   <div class="nota-rodape" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
     <b>Como usar:</b> abra um <b>🧾 Orçamento</b> e toque em <b>📜</b> — o contrato já nasce preenchido com os itens, o total e as condições. Depois é só enviar por <b>💬 WhatsApp</b>, <b>✉️ e-mail</b> ou <b>🔗 link</b> para o cliente assinar no celular.
@@ -14574,12 +14735,15 @@ function atualizarTabelaCT(){
   const l=contratosCTFiltrados();
   const cont=document.getElementById('contCT');
   if(cont) cont.textContent = todos.length ? `${l.length} de ${todos.length} contrato(s)` : 'Nenhum contrato ainda';
+  const cardsVazio=document.getElementById('cardsCT');
   if(!todos.length){
     tbody.innerHTML=`<tr><td colspan="5"><div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento e toque em <b>📜</b> para gerar o contrato.</div></td></tr>`;
+    if(cardsVazio) cardsVazio.innerHTML=`<div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento e toque em <b>📜</b> para gerar o contrato.</div>`;
     return;
   }
   if(!l.length){
     tbody.innerHTML=`<tr><td colspan="5"><div class="vazio"><span class="big">🔍</span>Nenhum contrato encontrado para essa busca/filtro.</div></td></tr>`;
+    if(cardsVazio) cardsVazio.innerHTML=`<div class="vazio"><span class="big">🔍</span>Nenhum contrato encontrado para essa busca/filtro.</div>`;
     return;
   }
   tbody.innerHTML=l.map(c=>{
@@ -14613,6 +14777,26 @@ function atualizarTabelaCT(){
       </div>
     </td>
   </tr>`;
+  }).join('');
+  const cards=document.getElementById('cardsCT');
+  if(cards) cards.innerHTML=l.map(c=>{
+    const cli=buscarCli(c.clienteId);
+    return `<article class="registro-card">
+      <div class="registro-card-topo"><div style="min-width:0"><div class="nm">${esc(c.numero||'—')} · ${esc(nomeClienteCT(c))}</div>
+      <div class="mt">${esc((cli&&cli.empresa)||c.clienteNome||'')} · ${fmtData(c.data)} · ${(c.itens||[]).length} item(ns)</div>
+      <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">${seloCT(c)}${c.assinatura?'<span class="selo ok">✍️ assinado</span>':''}</div></div>
+      <div class="vl-total">${brl(totalCT(c))}</div></div>
+      <label class="registro-card-status"><span>Status</span>
+        <select class="filtro" data-act="ct-status" data-id="${c.id}" title="Mudar status">
+          ${STATUS_CT.map(s=>`<option value="${s.id}" ${c.status===s.id?'selected':''}>${s.label}</option>`).join('')}
+        </select></label>
+      <div class="registro-card-acoes">
+        <button class="btn ghost sm" type="button" data-act="ct-ver" data-id="${c.id}">👁️ Ver</button>
+        <button class="btn ghost sm" type="button" data-act="ct-zap" data-id="${c.id}">💬 WhatsApp</button>
+        <button class="btn ghost sm" type="button" data-act="ct-link" data-id="${c.id}">🔗 Assinar</button>
+        <button class="btn ghost sm" type="button" data-act="ct-editar" data-id="${c.id}">✏️ Editar</button>
+        <button class="btn ghost sm" type="button" data-act="ct-excluir" data-id="${c.id}">🗑️ Excluir</button>
+      </div></article>`;
   }).join('');
 }
 function ligarContratosServico(){
@@ -16495,7 +16679,7 @@ function htmlEstoque(){
   const r = resumoConferenciaFiscal();
   const forns = listaFornecedores().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
   return `
-  <div class="grid-stats">
+  <div class="grid-stats estoque-stats">
     ${stat('Produtos (sem serviços)', r.total, '📦')}
     ${stat('Completos p/ NF-e', r.completos+' de '+r.total, '🧾', r.incompletos>0)}
     ${stat('Incompletos p/ NF-e', r.incompletos, '⚠️', r.incompletos>0)}
@@ -16505,7 +16689,7 @@ function htmlEstoque(){
     ${stat('Valor potencial de venda', brl(r.valorVenda), '💰')}
     ${stat('Serviços (fora do estoque)', r.servicos, '🛠️')}
   </div>
-  <div class="toolbar">
+  <div class="toolbar estoque-toolbar">
     <div class="busca"><input id="buscaEst" type="search" placeholder="Buscar produto, código, GTIN, NCM ou fornecedor..." value="${esc(filtroEstoque.busca)}" aria-label="Buscar no estoque"></div>
     <select class="filtro" id="fEstFiltro" aria-label="Filtrar produtos">
       <option value="todos" ${filtroEstoque.filtro==='todos'?'selected':''}>Todos os produtos</option>
@@ -16532,7 +16716,7 @@ function htmlEstoque(){
     <button class="btn ghost" id="btnEstImportarExcel" type="button">📊 Importar Excel/CSV</button>
     <button class="btn ghost" type="button" data-act="sebrae-produtos" title="Planilha de produtos com NCM/CEST para importar no Emissor Sebrae">🧾 Sebrae: produtos</button>
   </div>
-  <div class="toolbar" style="align-items:center">
+  <div class="toolbar estoque-toolbar estoque-massa" style="align-items:center">
     <div style="flex:1;min-width:220px"><b>Completar dados fiscais em massa</b>
       <div class="mini">Marque os produtos e aplique as sugestões de NCM/CEST/CFOP/CSOSN/origem/unidade. CEST só onde há correspondência na tabela oficial (senão fica vazio, “sem CEST/não ST”). Itens “confirmar com contador” vêm desmarcados. Um backup interno é criado antes de aplicar.</div></div>
     <button class="btn ghost" id="btnEstConfiaveis" type="button">Marcar confiáveis</button>
@@ -16549,8 +16733,9 @@ function htmlEstoque(){
     </tr></thead>
     <tbody id="tabelaEst"></tbody>
   </table></div>
+  <div class="estoque-cards" id="cardsEst" aria-label="Produtos em cards (celular)"></div>
   <div class="nota-rodape" style="margin-top:16px">
-    Edite qualquer campo direto na tabela: a alteração é validada e salva na hora (sincroniza com o outro aparelho).
+    Edite qualquer campo direto na tabela (no celular, nos cards): a alteração é validada e salva na hora (sincroniza com o outro aparelho).
     Estoque em branco = <b>não definido</b> (não é zero). Use <b>⇄</b> para entrada/saída/ajuste com motivo e <b>🕘</b> para ver o histórico.
     Serviços não entram no estoque nem na NF-e de produto.
   </div>`;
@@ -16594,16 +16779,65 @@ function linhaEstoqueHTML(a){
     </div></td>
   </tr>`;
 }
+
+/* Card do produto para o celular: mesmos campos editáveis da tabela,
+   sem rolagem lateral. Reaproveita data-est-campo/data-est-check e a
+   mesma validação (atualizarProdutoEstoque). */
+function cardEstoqueHTML(a){
+  const p=a.produto, s=a.sugestao;
+  const fornOpts = `<option value="">— Nenhum —</option>`+listaFornecedores().slice()
+    .sort((x,y)=>String(x.nome).localeCompare(String(y.nome),'pt-BR'))
+    .map(f=>`<option value="${f.id}" ${p.fornecedorId===f.id?'selected':''}>${esc(f.nome)}</option>`).join('');
+  const campo=(rotulo,campo,valor,ph,extra)=>`<label class="estoque-card-campo"><span>${rotulo}</span>
+    <input class="estoque-input" data-est-campo="${campo}" data-est-id="${p.id}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${rotulo} de ${esc(p.nome)}"></label>`;
+  const marcado = !a.completoFiscal && !a.duvidoso && !!s.ncm;
+  const seloFiscal = a.completoFiscal
+    ? '<span class="selo ok">completo p/ NF-e</span>'
+    : `<span class="selo vence">falta: ${esc(a.faltas.join(', '))}</span>`;
+  const seloEstoque = a.estoqueStatus==='nao-definido' ? '<span class="selo vence">estoque não definido</span>'
+    : a.estoqueStatus==='zerado' ? '<span class="selo vence">zerado</span>'
+    : a.estoqueStatus==='baixo' ? '<span class="selo vence">estoque baixo</span>'
+    : '<span class="selo ok">estoque ok</span>';
+  return `<article class="estoque-card" data-est-linha="${p.id}">
+    <div class="estoque-card-topo">
+      <label class="estoque-card-check"><input type="checkbox" data-est-check="${p.id}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"><span>Completar</span></label>
+      <div class="estoque-card-nome"><div class="nm">${esc(p.nome)}</div>
+        <div class="mt">${esc(p.codigo||'sem código')} · ${esc(p.un||'un')}${a.estoque!=null?` · ${a.estoque} em estoque`:''} · ${brl(p.preco||0)}</div></div>
+    </div>
+    <div class="estoque-card-selos">${seloFiscal} ${a.duvidoso?'<span class="selo vence">confirmar com contador</span>':''} ${seloEstoque}</div>
+    ${!a.completoFiscal && s.ncm?`<div class="mt">Sugestão: NCM ${esc(s.ncm)}${s.cest?' · CEST '+esc(s.cest):' · sem CEST/não ST'} · CFOP ${esc(s.cfop)} · CSOSN ${esc(s.csosn)}</div>`:''}
+    <div class="estoque-card-grid">
+      ${campo('Estoque','estoque',a.estoque==null?'':a.estoque,'não def.','inputmode="decimal"')}
+      ${campo('Mínimo','estoqueMinimo',a.minimo==null?'':a.minimo,'mín.','inputmode="decimal"')}
+      ${campo('Custo R$','custo',Number(p.custo)>0?p.custo:'','0,00','inputmode="decimal"')}
+      ${campo('Preço R$','preco',Number(p.preco)>0?p.preco:'','0,00','inputmode="decimal"')}
+      ${campo('NCM','ncm',p.ncm||'',s.ncm||'8 dígitos','inputmode="numeric" maxlength="8"')}
+      ${campo('CEST','cest',p.cest||'',s.cest||'sem CEST','inputmode="numeric" maxlength="7"')}
+      ${campo('CFOP','cfop',p.cfop||'','5102','inputmode="numeric" maxlength="4"')}
+      ${campo('CSOSN','csosn',p.csosn||'','102','inputmode="numeric" maxlength="3"')}
+      ${campo('Origem','origem',p.origem==null?'':p.origem,'0','inputmode="numeric" maxlength="1"')}
+      ${campo('Unidade','un',p.un||'','un','maxlength="6"')}
+      ${campo('Código','codigo',p.codigo||'','SKU')}
+      ${campo('GTIN/EAN','gtin',p.gtin||'','cód. barras','inputmode="numeric" maxlength="14"')}
+      <label class="estoque-card-campo estoque-card-forn"><span>Fornecedor</span>
+        <select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${p.id}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></label>
+    </div>
+    <div class="estoque-card-acoes">
+      <button class="btn ghost sm" type="button" data-est-ajuste="${p.id}">⇄ Entrada/saída</button>
+      <button class="btn ghost sm" type="button" data-est-hist="${p.id}">🕘 Histórico</button>
+      <button class="btn ghost sm" type="button" data-est-edit="${p.id}">✏️ Editar completo</button>
+    </div>
+  </article>`;
+}
 function renderTabelaEstoque(){
   const tb=document.getElementById('tabelaEst'); if(!tb) return;
   const l=listaEstoqueFiltrada();
   tb.innerHTML = l.length ? l.map(linhaEstoqueHTML).join('')
     : `<tr><td colspan="16"><div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum produto corresponde aos filtros.':'Nenhum produto cadastrado ainda. Use “＋ Novo produto” ou importe um XML.'}</div></td></tr>`;
-  const c=document.getElementById('contEst');
-  if(c){
-    const marcados=tb.querySelectorAll('[data-est-check]:checked').length;
-    c.textContent=`${l.length} produto(s) exibido(s) · ${marcados} marcado(s) para completar em massa`;
-  }
+  const cards=document.getElementById('cardsEst');
+  if(cards) cards.innerHTML = l.length ? l.map(cardEstoqueHTML).join('')
+    : `<div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum produto corresponde aos filtros.':'Nenhum produto cadastrado ainda. Use “＋ Novo produto” ou importe um XML.'}</div>`;
+  renderTabelaEstoqueContagem();
 }
 function formAjusteEstoque(id){
   const p=buscarProd(id); if(!p) return;
@@ -16659,24 +16893,29 @@ function ligarEstoque(){
   const bNovo=document.getElementById('btnEstNovo'); if(bNovo) bNovo.onclick=()=>formProduto(null);
   const bXml=document.getElementById('btnEstImportarXml'); if(bXml) bXml.onclick=abrirImportacaoNFeProdutos;
   const bExcel=document.getElementById('btnEstImportarExcel'); if(bExcel) bExcel.onclick=abrirImportacaoExcelProdutos;
-  const tb=document.getElementById('tabelaEst');
-  if(tb){
-    tb.addEventListener('change',e=>{
+  ['tabelaEst','cardsEst'].forEach(idCont=>{
+    const cont=document.getElementById(idCont);
+    if(!cont) return;
+    cont.addEventListener('change',e=>{
       const chk=e.target.closest('[data-est-check]');
-      if(chk){ renderTabelaEstoqueContagem(); return; }
+      if(chk){
+        document.querySelectorAll(`[data-est-check="${chk.dataset.estCheck}"]`).forEach(c=>{ c.checked=chk.checked; });
+        renderTabelaEstoqueContagem(); return;
+      }
       const inp=e.target.closest('[data-est-campo]');
       if(!inp) return;
       const res=atualizarProdutoEstoque(inp.dataset.estId, inp.dataset.estCampo, inp.value);
-      if(!res.ok){ toast(res.erro,'erro'); render(); return; }
+      const y=window.scrollY;
+      if(!res.ok){ toast(res.erro,'erro'); render(); window.scrollTo(0,y); return; }
       toast('Produto atualizado. ✅','ok');
-      render();
+      render(); window.scrollTo(0,y);
     });
-    tb.addEventListener('click',e=>{
+    cont.addEventListener('click',e=>{
       const ed=e.target.closest('[data-est-edit]'); if(ed){ formProduto(ed.dataset.estEdit); return; }
       const aj=e.target.closest('[data-est-ajuste]'); if(aj){ formAjusteEstoque(aj.dataset.estAjuste); return; }
       const hi=e.target.closest('[data-est-hist]'); if(hi){ historicoEstoqueProduto(hi.dataset.estHist); return; }
     });
-  }
+  });
   const bConf=document.getElementById('btnEstConfiaveis');
   if(bConf) bConf.onclick=()=>{
     const analises=new Map(resumoConferenciaFiscal().analises.map(a=>[a.produto.id,a]));
@@ -16688,7 +16927,8 @@ function ligarEstoque(){
   const bApl=document.getElementById('btnEstAplicar');
   if(bApl) bApl.onclick=()=>{
     const analises=new Map(resumoConferenciaFiscal().analises.map(a=>[a.produto.id,a]));
-    const selecoes=[...document.querySelectorAll('[data-est-check]:checked')].map(c=>{
+    const idsMarcados=[...new Set([...document.querySelectorAll('[data-est-check]:checked')].map(c=>c.dataset.estCheck))];
+    const selecoes=idsMarcados.map(idMarcado=>{ const c={dataset:{estCheck:idMarcado}};
       const a=analises.get(c.dataset.estCheck); if(!a) return null;
       const s=a.sugestao;
       return {id:a.produto.id, ncm:s.ncm, cest:s.cest, cfop:s.cfop, csosn:s.csosn, origem:s.origem, un:s.un, codigo:s.codigo};
@@ -16790,10 +17030,14 @@ function abrirAjusteFinoEstoque(){
   };
 }
 function renderTabelaEstoqueContagem(){
-  const tb=document.getElementById('tabelaEst'), c=document.getElementById('contEst');
-  if(!tb || !c) return;
-  const exibidos=tb.querySelectorAll('[data-est-linha]').length;
-  const marcados=tb.querySelectorAll('[data-est-check]:checked').length;
+  const c=document.getElementById('contEst');
+  if(!c) return;
+  const cards=document.getElementById('cardsEst');
+  const usarCards = cards && window.matchMedia('(max-width:760px)').matches;
+  const raiz = usarCards ? cards : document.getElementById('tabelaEst');
+  if(!raiz) return;
+  const exibidos=raiz.querySelectorAll('[data-est-linha]').length;
+  const marcados=raiz.querySelectorAll('[data-est-check]:checked').length;
   c.textContent=`${exibidos} produto(s) exibido(s) · ${marcados} marcado(s) para completar em massa`;
 }
 

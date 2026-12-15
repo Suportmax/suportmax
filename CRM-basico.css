@@ -1811,3 +1811,77 @@ body.tema-escuro .ficha-sec{background:#0d1728}
   .tabela-clientes{display:none}
   .ficha-grid{grid-template-columns:1fr}
 }
+
+/* ---------- v97: auditoria, painel acionável e estoque em cards ---------- */
+/* Alertas do painel: linha inteira clicável, sem estourar a tela */
+.painel-alertas{display:grid;gap:8px;min-width:0}
+.painel-alerta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;min-width:0;
+  text-align:left;background:transparent;border:1px solid var(--borda);border-radius:10px;padding:9px 11px;cursor:pointer}
+.painel-alerta:hover{border-color:var(--prim)}
+.painel-alerta .selo{white-space:normal;overflow-wrap:anywhere;line-height:1.45;text-align:left;min-width:0}
+.painel-alerta .mini{min-width:0;overflow-wrap:anywhere}
+.painel-alerta .link-btn{margin-left:auto;flex:0 0 auto}
+.stat-link{cursor:pointer;text-align:left;font:inherit;color:inherit;width:100%}
+.stat-link:hover{border-color:var(--prim)}
+.stat-link:focus-visible,.painel-alerta:focus-visible{outline:3px solid rgba(29,111,224,.45);outline-offset:2px}
+.stat .stat-sub{font-size:12px;color:var(--muted,#64748b);margin-top:3px;line-height:1.4;overflow-wrap:anywhere}
+.painel-resumo-linha{display:flex;flex-wrap:wrap;gap:8px 18px;margin:-6px 2px 16px}
+.painel-resumo-linha .link-btn{padding:6px 2px}
+/* Menu: rótulo longo quebra sem cortar, pill nunca espreme o texto */
+.nav-item>span:not(.ico):not(.pill){flex:1 1 auto;min-width:0;overflow-wrap:anywhere;line-height:1.3}
+.nav-item .pill{flex:0 0 auto}
+/* Botões com nome longo (ex.: mesclar duplicados) quebram em vez de cortar */
+.cc-acoes .btn{white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.35;height:auto;min-height:38px}
+/* Cards genéricos mobile (compras, contratos de serviço) */
+.cards-mobile{display:none;flex-direction:column;gap:12px;margin-bottom:16px}
+.registro-card{background:var(--painel);border:1px solid var(--borda);border-radius:14px;padding:14px;min-width:0}
+.registro-card-topo{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;min-width:0}
+.registro-card-topo .nm{font-weight:700;overflow-wrap:anywhere}
+.registro-card-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.registro-card-acoes .btn{flex:1 1 30%;min-height:44px;justify-content:center;white-space:normal}
+.registro-card-status{display:block;margin-top:12px}
+.registro-card-status span{display:block;font-size:12px;font-weight:700;margin-bottom:5px;color:var(--muted,#64748b)}
+.registro-card-status select{width:100%;min-height:44px}
+body.tema-escuro .registro-card{background:#0d1728}
+/* Estoque completo: cards no celular, tabela no computador */
+.estoque-cards{display:none;flex-direction:column;gap:12px;margin-bottom:16px}
+.estoque-card{background:var(--painel);border:1px solid var(--borda);border-radius:14px;padding:14px;min-width:0}
+body.tema-escuro .estoque-card{background:#0d1728}
+.estoque-card-topo{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.estoque-card-check{display:flex;flex-direction:column;align-items:center;gap:3px;flex:0 0 auto;
+  font-size:11px;font-weight:700;color:var(--muted,#64748b);padding:4px 2px;cursor:pointer}
+.estoque-card-check input{width:24px;height:24px;accent-color:var(--prim)}
+.estoque-card-nome{flex:1;min-width:0}
+.estoque-card-nome .nm{font-weight:800;font-size:15.5px;overflow-wrap:anywhere;line-height:1.35}
+.estoque-card-selos{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.estoque-card-selos .selo{white-space:normal;overflow-wrap:anywhere;line-height:1.45;text-align:left}
+.estoque-card-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.estoque-card-campo{display:block;min-width:0}
+.estoque-card-campo>span{display:block;font-size:11.5px;font-weight:800;letter-spacing:.02em;
+  color:var(--muted,#64748b);margin-bottom:4px;text-transform:uppercase}
+.estoque-card-campo .estoque-input{width:100%;min-height:46px;font-size:16px;padding:9px 10px;box-sizing:border-box}
+.estoque-card-forn{grid-column:1/-1}
+.estoque-card-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.estoque-card-acoes .btn{flex:1 1 30%;min-height:46px;justify-content:center;white-space:normal;text-align:center}
+@media(max-width:760px){
+  .estoque-wrap{display:none}
+  .estoque-cards{display:flex}
+  .cards-mobile{display:flex}
+  .tabela-desktop{display:none}
+  /* Resumo e ferramentas do estoque compactos no celular */
+  .estoque-stats{grid-template-columns:1fr 1fr;gap:9px}
+  .estoque-stats .stat{padding:11px 12px}
+  .estoque-stats .stat .val{font-size:19px;overflow-wrap:anywhere}
+  .estoque-toolbar{flex-wrap:wrap}
+  .estoque-toolbar .busca{flex:1 1 100%}
+  .estoque-toolbar select.filtro{flex:1 1 46%;min-width:0;max-width:100%}
+  .estoque-toolbar .btn{flex:1 1 46%;justify-content:center;white-space:normal;text-align:center;min-height:44px}
+  .estoque-massa>div{flex:1 1 100%!important;min-width:0!important}
+  /* FAB não cobre o fim das listas nem duplica o "Novo produto" do estoque */
+  body[data-view="estoque"] .fab-novo{display:none!important}
+  .main{padding-bottom:130px}
+}
+@media(max-width:420px){
+  .estoque-card-grid{grid-template-columns:1fr 1fr;gap:8px}
+  .painel-alerta .link-btn{margin-left:0}
+}
