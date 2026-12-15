@@ -304,8 +304,46 @@ function mensagemPadrao(){
     {id:uidM(), nome:'Retorno de contato', tag:'followup', texto:'Oi {cliente}, retomando nosso contato sobre {assunto}. Ainda tem interesse em seguir? — {empresa}'},
     {id:uidM(), nome:'Contato sem resposta', tag:'followup', texto:'Olá {cliente}!\n\nTentei entrar em contato anteriormente, mas não tive retorno.\n\nAinda tem interesse em fechar esse orçamento/serviço?\n\nCaso não tenha mais interesse, posso entender e encerrar por aqui.\n\n{empresa}'},
     {id:uidM(), nome:'Promoção / retorno', tag:'followup', texto:'Olá {cliente}!\n\nPassando pra te lembrar que ainda podemos fechar seu projeto com condições especiais!\n\nQuer que eu refaça o orçamento sem compromisso?\n\n{empresa} | {telefone}'},
-    {id:uidM(), nome:'Agradecimento', tag:'geral', texto:'Muito obrigado pela confiança, {cliente}!\n\nFoi um prazer atendê-lo(a).\n\nSempre à disposição!\n\n{empresa}'}
+    {id:uidM(), nome:'Agradecimento', tag:'geral', texto:'Muito obrigado pela confiança, {cliente}!\n\nFoi um prazer atendê-lo(a).\n\nSempre à disposição!\n\n{empresa}'},
+    ...modelosSugeridosMensagem()
   ];
+}
+/* Modelos sugeridos (2026-12-15): entram no seed de contas novas e, em contas
+   existentes, pelo botão "Adicionar modelos sugeridos" na aba Mensagens —
+   só os que faltam, sem duplicar e sem mexer nos textos já editados. */
+function modelosSugeridosMensagem(){
+  return [
+    {id:uidM(), nome:'Primeiro contato', tag:'geral', texto:'Olá {cliente}, tudo bem? Aqui é da {empresa}. Trabalhamos com segurança eletrônica (câmeras/CFTV e alarme), monitoramento, redes e infraestrutura, automação de portas e portões e suporte especializado.\n\nPosso te ajudar com algum projeto ou manutenção? Me conta o que você precisa que preparo um orçamento sem compromisso.\n\n{empresa} | {telefone}'},
+    {id:uidM(), nome:'Orçamento aprovado — aguardando pagamento', tag:'cobranca', texto:'Olá {cliente}! Seu orçamento {numero} foi aprovado, no valor de {total}. Para darmos andamento, falta só o pagamento.\n\nChave Pix: {pix}\n\nAssim que pagar, me manda o comprovante por aqui que já agendamos a execução. Obrigado pela confiança!\n\n{empresa}'},
+    {id:uidM(), nome:'Cobrança Pix', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Passando para lembrar do valor de {total} referente a {numero}, em aberto.\n\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere e me manda o comprovante, por favor. Qualquer dúvida, estou à disposição.\n\n{empresa}'},
+    {id:uidM(), nome:'Boleto vencendo', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Seu boleto referente a {numero}, no valor de {total}, vence em {vencimento}.\n\nLinha digitável: {linha}\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere. Obrigado!\n\n{empresa}'},
+    {id:uidM(), nome:'Boleto vencido', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Consta aqui em aberto o boleto referente a {numero}, no valor de {total}, que venceu em {vencimento}.\n\nLinha digitável: {linha}\nChave Pix: {pix}\n\nSe já tiver pago, me manda o comprovante que dou baixa. Se precisar de uma nova data, é só falar comigo.\n\n{empresa}'},
+    {id:uidM(), nome:'Nota fiscal enviada', tag:'posvenda', texto:'Olá {cliente}! A nota fiscal referente a {numero} já foi emitida e segue para você.\n\nQualquer dúvida sobre a nota, é só chamar. Obrigado pela confiança!\n\n{empresa}'},
+    {id:uidM(), nome:'Instalação agendada', tag:'visita', texto:'Olá {cliente}! Sua instalação está agendada para {data}.\n\nSe puder, deixe o local de acesso liberado. Qualquer imprevisto, me avisa por aqui.\n\n{empresa} | {telefone}'},
+    {id:uidM(), nome:'Técnico a caminho', tag:'visita', texto:'Olá {cliente}! Nosso técnico já está a caminho para o atendimento {numero}.\n\nEm instantes ele chega aí. Qualquer coisa, me chama por aqui.\n\n{empresa}'},
+    {id:uidM(), nome:'Serviço concluído + avaliação', tag:'posvenda', texto:'Olá {cliente}! O serviço {numero} foi concluído. Espero que tenha ficado tudo do seu agrado.\n\nSe puder avaliar nosso atendimento no Google, ajuda muito a {empresa} a continuar crescendo. E se precisar de qualquer ajuste, é só chamar.\n\nMuito obrigado pela confiança!'},
+    {id:uidM(), nome:'Manutenção preventiva', tag:'posvenda', texto:'Olá {cliente}, tudo bem? Passando para lembrar da manutenção preventiva do seu sistema (câmeras, alarme e portão). A revisão periódica evita falhas e mantém tudo funcionando quando você mais precisa.\n\nQuer que eu agende uma visita de revisão?\n\n{empresa} | {telefone}'},
+    {id:uidM(), nome:'Garantia vencendo', tag:'posvenda', texto:'Olá {cliente}, tudo bem? A garantia do serviço {numero} está chegando ao fim.\n\nAntes que vença, posso fazer uma revisão completa e, se quiser, já deixar a manutenção em dia. Quer que eu agende?\n\n{empresa}'},
+    {id:uidM(), nome:'Contrato mensal', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Passando para lembrar do seu contrato mensal com a {empresa}, no valor de {total}, com vencimento em {vencimento}.\n\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere. Obrigado pela parceria!\n\n{empresa}'},
+    {id:uidM(), nome:'Cliente antigo / reativação', tag:'followup', texto:'Olá {cliente}, tudo bem? Faz um tempo que fizemos seu serviço e passei para saber se está tudo funcionando bem por aí.\n\nSe quiser, faço uma revisão do seu sistema de câmeras/alarme/portão e deixo tudo em dia. É só me chamar.\n\n{empresa} | {telefone}'},
+    {id:uidM(), nome:'Pedido de indicação', tag:'posvenda', texto:'Olá {cliente}! Fico muito feliz que tenha gostado do nosso trabalho.\n\nSe conhecer alguém que precise de câmeras, alarme, rede ou automação de portão, pode indicar a {empresa} sem medo — cuidamos bem de quem você indicar.\n\nMuito obrigado! {telefone}'}
+  ];
+}
+function nomeNormalizadoMensagem(nome){
+  return String(nome||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/\s+/g,' ');
+}
+function modelosSugeridosFaltantes(){
+  const existentes = new Set((db.mensagens||[]).map(m=>nomeNormalizadoMensagem(m.nome)));
+  return modelosSugeridosMensagem().filter(m=>!existentes.has(nomeNormalizadoMensagem(m.nome)));
+}
+function adicionarModelosSugeridos(){
+  if(!Array.isArray(db.mensagens)) db.mensagens = [];
+  const faltantes = modelosSugeridosFaltantes();
+  if(!faltantes.length){ toast('Os modelos sugeridos já estão na sua lista.','ok'); return 0; }
+  faltantes.forEach(m=>db.mensagens.push(m));
+  salvar(); render();
+  toast(faltantes.length+' modelo(s) sugerido(s) adicionado(s), sem duplicar os existentes.','ok');
+  return faltantes.length;
 }
 function normalizar(d){
   if(!d || typeof d!=='object' || !Array.isArray(d.clientes)) return null;
@@ -2760,6 +2798,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='bol-excluir') excluirBoleto(id);
   else if(btn.dataset.act==='bol-copiar') copiarLinhaBoleto(id);
   else if(btn.dataset.act==='bol-zap') cobrarBoletoZap(id);
+  else if(btn.dataset.act==='bol-modelo') modelosBoleto(id);
   else if(btn.dataset.act==='bol-csv') exportarBoletosCSV();
   else if(btn.dataset.act==='bol-importar') importarBoletosInter();
   else if(btn.dataset.act==='bol-conciliar') conciliarExtrato();
@@ -2834,8 +2873,8 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='msg-editar') formMensagem(id);
   else if(btn.dataset.act==='msg-excluir') excluirMensagem(id);
   else if(btn.dataset.act==='msg-copiar'){ const m=(db.mensagens||[]).find(x=>x.id===id); if(m) copiarTexto(aplicarVariaveis(m.texto,{})); }
-  else if(btn.dataset.act==='orc-modelo') menuMensagens({numero:buscarOrc(id)&&buscarOrc(id).numero, total:brl(totalOrc(buscarOrc(id)||{})), validade:(buscarOrc(id)||{}).validade, cliente:nomeClienteOrc(buscarOrc(id)||{}), whats:()=>telZap((buscarCli((buscarOrc(id)||{}).clienteId)||{}).telefone)});
-  else if(btn.dataset.act==='cli-modelo'){ const c=buscarCli(id)||{}; menuMensagens({cliente:c.nome, whats:()=>telZap(c.telefone)}); }
+  else if(btn.dataset.act==='orc-modelo'){ const o=buscarOrc(id)||{}; menuMensagens({numero:o.numero, total:brl(totalOrc(o)), validade:o.validade?fmtData(o.validade):'', vencimento:o.validade?fmtData(o.validade):'', data:o.data?fmtData(o.data):fmtData(hojeISO()), assunto:'Orçamento '+(o.numero||''), link:(()=>{ try{ return gerarLinkOrc(id); }catch(e){ return ''; } })(), cliente:nomeClienteOrc(o), whats:()=>telZap((buscarCli(o.clienteId)||{}).telefone)}); }
+  else if(btn.dataset.act==='cli-modelo'){ const c=buscarCli(id)||{}; menuMensagens({cliente:c.nome, data:fmtData(hojeISO()), whats:()=>telZap(c.telefone)}); }
   /* Dados: backup interno, etiquetas, auditoria */
   else if(btn.dataset.act==='backup-restaurar') restaurarBackup(id);
   else if(btn.dataset.act==='backup-nuvem-atualizar') carregarBackupsNuvem();
@@ -9600,7 +9639,7 @@ function tabelaBoletosHTML(){
       <td>${seloBoleto(b)}</td>
       <td><div class="acoes">
         ${b.linhaDigitavel?`<button class="icon-btn" title="Copiar linha digitável" data-act="bol-copiar" data-id="${b.id}">📋</button>`:''}
-        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button><button class="icon-btn" title="Régua de cobrança (antes/no dia/depois)" data-act="bol-regua" data-id="${b.id}">📨</button><button class="icon-btn" title="Pix copia-e-cola + QR" data-act="bol-pix" data-id="${b.id}">⚡</button>`:''}
+        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button><button class="icon-btn" title="Enviar modelo de mensagem" data-act="bol-modelo" data-id="${b.id}">📝</button><button class="icon-btn" title="Régua de cobrança (antes/no dia/depois)" data-act="bol-regua" data-id="${b.id}">📨</button><button class="icon-btn" title="Pix copia-e-cola + QR" data-act="bol-pix" data-id="${b.id}">⚡</button>`:''}
         ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Marcar como pago" data-act="bol-pagar" data-id="${b.id}">💵</button>`:''}
         <button class="icon-btn" title="Editar" data-act="bol-editar" data-id="${b.id}">✏️</button>
         ${st!=='cancelado'&&st!=='pago'?`<button class="icon-btn" title="Cancelar boleto" data-act="bol-cancelar" data-id="${b.id}">🚫</button>`:''}
@@ -9745,6 +9784,21 @@ function copiarLinhaBoleto(id){
   const b = listaBoletos().find(x=>x.id===id);
   if(!b || !b.linhaDigitavel) return toast('Este boleto não tem linha digitável cadastrada.','erro');
   copiarTexto(b.linhaDigitavel);
+}
+function modelosBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  const cli = b.clienteId ? buscarCli(b.clienteId) : null;
+  menuMensagens({
+    cliente: b.cliente||(cli&&cli.nome)||'',
+    numero: b.descricao||(b.nossoNumero?'boleto '+b.nossoNumero:'boleto'),
+    total: brl(b.valor),
+    vencimento: b.vencimento?fmtData(b.vencimento):'',
+    validade: b.vencimento?fmtData(b.vencimento):'',
+    linha: b.linhaDigitavel||'',
+    assunto: 'Boleto '+(b.descricao||''),
+    whats: ()=> telZap(cli&&cli.telefone)
+  });
 }
 function cobrarBoletoZap(id){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
@@ -10010,6 +10064,8 @@ function lembreteContrato(id){
     numero: c.descricao||'',
     total: brl(valorMensalContrato(c)),
     validade: c.proximoVenc?fmtData(c.proximoVenc):'',
+    vencimento: c.proximoVenc?fmtData(c.proximoVenc):'',
+    data: c.proximoVenc?fmtData(c.proximoVenc):'',
     assunto: 'Renovação de contrato',
     whats: ()=> cl&&cl.telefone ? telZap(cl.telefone) : ''
   });
@@ -10185,13 +10241,16 @@ function excluirContrato(id){
    MENSAGENS — modelos prontos para WhatsApp / e-mail
    ========================================================= */
 let filtroMsg = {busca:'', tag:'todas'};
-const TAGS_MSG = [['orcamento','🧾 Orçamento'],['cobranca','💰 Cobrança'],['posvenda','🎉 Pós-venda'],['followup','⏰ Follow-up'],['geral','💬 Geral']];
+const TAGS_MSG = [['orcamento','🧾 Orçamento'],['cobranca','💰 Cobrança'],['os','🛠️ Ordem de serviço'],['visita','📍 Visita'],['posvenda','🎉 Pós-venda'],['followup','⏰ Follow-up'],['geral','💬 Geral']];
 function htmlMensagens(){
   return `
   <div class="card">
-    <div class="card-h"><h2>💬 Modelos de mensagem</h2><span class="mini" style="margin-left:auto">Use as variáveis: {cliente} {numero} {total} {validade} {empresa} {assunto}</span></div>
+    <div class="card-h"><h2>💬 Modelos de mensagem</h2><span class="mini" style="margin-left:auto">Use as variáveis: {cliente} {numero} {total} {validade} {vencimento} {data} {pix} {linha} {link} {empresa} {telefone} {assunto}</span></div>
     <div class="card-b">
-      <p class="mini" style="margin-bottom:12px">Salve textos prontos e insira no WhatsApp com um clique, direto do cliente ou do orçamento.</p>
+      <p class="mini" style="margin-bottom:12px">Salve textos prontos e insira no WhatsApp com um clique, direto do cliente, do orçamento, do contrato ou do boleto.</p>
+      ${(()=>{ const n=modelosSugeridosFaltantes().length; return n
+        ? `<div style="margin-bottom:12px"><button type="button" class="btn primary sm" id="btnMsgSugeridos">✨ Adicionar modelos sugeridos (${n} novo${n>1?'s':''})</button> <span class="mini">Primeiro contato, aguardando pagamento, cobrança Pix/boleto, nota fiscal, instalação, manutenção, garantia, contrato, reativação e indicação — só entram os que faltam, sem duplicar nem apagar os seus.</span></div>`
+        : `<p class="mini" style="margin-bottom:12px">✅ Modelos sugeridos já adicionados.</p>`; })()}
       <div class="toolbar">
         <div class="busca"><input id="buscaMsg" placeholder="Buscar modelo..." value="${esc(filtroMsg.busca)}"></div>
         <select class="filtro" id="fTagMsg">
@@ -10204,6 +10263,8 @@ function htmlMensagens(){
   <div id="listaMsg" style="margin-top:16px"></div>`;
 }
 function ligarMensagens(){
+  const bs = document.getElementById('btnMsgSugeridos');
+  if(bs) bs.addEventListener('click', adicionarModelosSugeridos);
   const b = document.getElementById('buscaMsg');
   if(b) b.addEventListener('input', ()=>{ filtroMsg.busca=b.value; atualizarListaMsg(); });
   const f = document.getElementById('fTagMsg');
@@ -10246,7 +10307,7 @@ function formMensagem(id){
         <div class="campo"><label>Categoria</label><select name="tag">${TAGS_MSG.map(([val,l])=>`<option value="${val}" ${v.tag===val?'selected':''}>${l}</option>`).join('')}</select></div>
       </div>
       <div class="campo"><label>Texto</label><textarea name="texto" rows="5" required placeholder="Olá {cliente}! Segue o orçamento {numero}...">${esc(v.texto)}</textarea></div>
-      <p class="mini">Variáveis: <code>{cliente}</code> <code>{numero}</code> <code>{total}</code> <code>{validade}</code> <code>{empresa}</code> <code>{assunto}</code></p>
+      <p class="mini">Variáveis: <code>{cliente}</code> <code>{numero}</code> <code>{total}</code> <code>{validade}</code> <code>{vencimento}</code> <code>{data}</code> <code>{pix}</code> <code>{linha}</code> <code>{link}</code> <code>{empresa}</code> <code>{telefone}</code> <code>{assunto}</code></p>
       <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
         <button type="button" class="btn ghost" data-fechar>Cancelar</button>
         <button type="submit" class="btn primary">Salvar</button>
@@ -10270,14 +10331,28 @@ function excluirMensagem(id){
   salvar(); atualizarListaMsg(); toast('Modelo excluído.');
 }
 function aplicarVariaveis(texto, ctx){
-  const emp = (db.emissor&&db.emissor.nome)||MARCA_NOME;
-  return String(texto||'')
-    .replace(/\{cliente\}/g, ctx.cliente||'')
-    .replace(/\{numero\}/g, ctx.numero||'')
-    .replace(/\{total\}/g, ctx.total||'')
-    .replace(/\{validade\}/g, ctx.validade||'')
-    .replace(/\{empresa\}/g, emp)
-    .replace(/\{assunto\}/g, ctx.assunto||'');
+  ctx = ctx||{};
+  const em = db.emissor||{};
+  const emp = em.nome||MARCA_NOME;
+  const valores = {
+    cliente: ctx.cliente||'',
+    numero: ctx.numero||'',
+    total: ctx.total||'',
+    validade: ctx.validade||'',
+    vencimento: ctx.vencimento||ctx.validade||'',
+    data: ctx.data||'',
+    pix: ctx.pix||em.chavePix||'',
+    linha: ctx.linha||ctx.linhaDigitavel||'',
+    link: ctx.link||'',
+    empresa: emp,
+    telefone: ctx.telefone||em.telefone||'',
+    assunto: ctx.assunto||''
+  };
+  let txt = String(texto||'');
+  Object.keys(valores).forEach(k=>{ txt = txt.split('{'+k+'}').join(valores[k]); });
+  /* remove linhas rotuladas que ficaram sem valor (ex.: "Chave Pix: " sem Pix) */
+  txt = txt.split('\n').filter(l=>!/^\s*(chave pix|pix|linha digitável|linha|link|vencimento|telefone)\s*:\s*$/i.test(l)).join('\n');
+  return txt.replace(/\n{3,}/g,'\n\n').trim();
 }
 function menuMensagens(ctx){
   /* Abre um menu para escolher o modelo e enviar via WhatsApp (ctx.whats) ou só copiar */
