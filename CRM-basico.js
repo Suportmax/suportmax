@@ -10008,6 +10008,9 @@ function aplicarPermissoes(){
   /* Contas "comum" não veem dados da empresa, fornecedores/custos nem apagar tudo */
   document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
   document.querySelectorAll('[data-needs-admin]').forEach(b=>{
+    /* Views admin-only (dados/catalogo/faturamentos) ficam ocultas para comum;
+       só botões de ação (produto-novo/produto-importar) aparecem travados. */
+    if(comum && ['dados','catalogo','faturamentos'].includes(b.dataset.view)){ b.style.display='none'; return; }
     b.style.display='';
     b.classList.toggle('nav-item-locked',comum);
     b.setAttribute('aria-disabled',String(comum));
