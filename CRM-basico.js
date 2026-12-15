@@ -5084,144 +5084,373 @@ function gerarPdfOrc(o){
   if(!JsPDF) throw new Error('O gerador de PDF não foi carregado. Verifique sua conexão e tente novamente.');
 
   const pdf = new JsPDF({unit:'mm',format:'a4'});
-  const margem = 14;
+  /* Margem segura de 15mm. O texto fica recuado mais 1mm de cada lado
+     (x0..x1) para a caixa dos glifos nunca encostar no limite da margem. */
+  const margem = 15;
   const largura = pdf.internal.pageSize.getWidth();
   const altura = pdf.internal.pageSize.getHeight();
-  const larguraConteudo = largura - margem * 2;
-  const limite = altura - margem;
+  const x0 = margem + 1;
+  const x1 = largura - margem - 1;
+  const larguraConteudo = x1 - x0;
+  /* Conteudo para 8mm antes da margem inferior: faixa reservada ao
+     rodape (empresa/contato + numero da pagina) em todas as paginas. */
+  const limite = altura - margem - 8;
   let y = margem;
+  let repetirCabecalho = null;
+  const AZUL = [11,78,162], AZUL_CLARO = [239,246,255], CINZA = [71,85,105],
+        PRETO = [15,23,42], ZEBRA = [248,250,252], BRANCO = [255,255,255];
+  function cor(c){ if(typeof pdf.setTextColor==='function') pdf.setTextColor(c[0],c[1],c[2]); }
+  function fundo(c,x,y,w,h){
+    if(typeof pdf.setFillColor==='function'&&typeof pdf.rect==='function'){
+      pdf.setFillColor(c[0],c[1],c[2]); pdf.rect(x,y,w,h,'F');
+    }
+  }
+  function espessura(v){ if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(v); }
+  /* Campo vazio/sujo nao vira "undefined"/"null"/"NaN" no documento. */
+  function textoLimpo(v){
+    const t = String(v==null?'':v).trim();
+    return /^(undefined|null|nan)$/i.test(t) ? '' : t;
+  }
+  /* Data invalida/ausente some da frase em vez de aparecer como "—". */
+  function dataLimpa(v){
+    const d = v ? fmtData(v) : '';
+    return d && d!=='—' ? d : '';
+  }
+  function fmtQtd(v){
+    const n = Number(v);
+    return (isFinite(n)?n:0).toLocaleString('pt-BR',{maximumFractionDigits:4});
+  }
+  function fmtPct(v){
+    const n = Number(v);
+    return (isFinite(n)?n:0).toLocaleString('pt-BR',{maximumFractionDigits:2});
+  }
 
+  function medir(texto,tamanho,negrito){
+    pdf.setFont('helvetica',negrito?'bold':'normal');
+    pdf.setFontSize(tamanho);
+    const t = String(texto==null?'':texto);
+    if(typeof pdf.getTextWidth==='function') return pdf.getTextWidth(t);
+    return t.length * tamanho * 0.22;
+  }
+  /* Quebra em linhas que cabem em larguraMax; palavra maior que a coluna
+     (e-mail, código, URL sem espaços) é cortada por caracteres. */
+  function quebrar(texto,larguraMax,tamanho,negrito){
+    const max = Math.max(5,larguraMax-0.3);
+    const linhas = [];
+    String(texto==null?'':texto).split('\n').forEach((paragrafo)=>{
+      let atual = '';
+      const fechar = ()=>{ linhas.push(atual); atual = ''; };
+      paragrafo.split(/\s+/).filter(Boolean).forEach((palavra)=>{
+        let resto = palavra;
+        while(resto){
+          const candidata = atual ? atual+' '+resto : resto;
+          if(medir(candidata,tamanho,negrito)<=max){ atual = candidata; resto = ''; break; }
+          if(atual){ fechar(); continue; }
+          let corte = 1;
+          while(corte<resto.length && medir(resto.slice(0,corte+1),tamanho,negrito)<=max) corte++;
+          atual = resto.slice(0,corte);
+          resto = resto.slice(corte);
+          if(resto) fechar();
+        }
+      });
+      fechar();
+    });
+    return linhas.length ? linhas : [''];
+  }
+  /* Uma linha só: reduz a fonte e, em último caso, corta com reticências. */
+  function ajustar(texto,larguraMax,tamanho,negrito){
+    let t = String(texto==null?'':texto), tam = tamanho;
+    while(tam>6.5 && medir(t,tam,negrito)>larguraMax-0.3) tam -= 0.5;
+    while(t.length>4 && medir(t,tam,negrito)>larguraMax-0.3) t = t.slice(0,-2).trimEnd()+'…';
+    return {texto:t,tamanho:tam};
+  }
   function novaPagina(){
     pdf.addPage();
-    y = margem;
+    y = margem + 4;
+    const numCont = textoLimpo(o.numero);
+    const titulo = ajustar(`Orçamento${numCont?` ${numCont}`:''} — continuação`,larguraConteudo,10,true);
+    cor(AZUL);
     pdf.setFont('helvetica','bold');
-    pdf.setFontSize(10);
-    pdf.text(`Orçamento ${o.numero||''} — continuação`,margem,y);
+    pdf.setFontSize(titulo.tamanho);
+    pdf.text(titulo.texto,x0,y);
+    cor(PRETO);
+    pdf.setDrawColor(203,213,225);
+    pdf.line(x0,y+2,x1,y+2);
     y += 8;
+    if(repetirCabecalho) repetirCabecalho();
   }
-  function garantirEspaco(espaco){
+  function garantir(espaco){
     if(y + espaco > limite) novaPagina();
   }
-  function escrever(texto, opcoes){
-    const config = opcoes || {};
-    const tamanho = config.tamanho || 9;
-    const alturaLinha = config.alturaLinha || 4.5;
-    pdf.setFont('helvetica',config.negrito?'bold':'normal');
-    pdf.setFontSize(tamanho);
-    const linhas = pdf.splitTextToSize(String(texto||''),config.largura||larguraConteudo);
-    linhas.forEach((linha)=>{
-      garantirEspaco(alturaLinha);
-      pdf.text(linha,config.x===undefined?margem:config.x,y,config.alinhamento?{align:config.alinhamento}:undefined);
-      y += alturaLinha;
+  function escrever(texto,opcoes){
+    const c = opcoes || {};
+    if(!String(texto==null?'':texto).trim()) return;
+    const tamanho = c.tamanho || 9;
+    /* Altura da linha acompanha a fonte (titulo 16pt nao fica apertado). */
+    const alt = c.alturaLinha || Math.max(4.2,tamanho*0.5);
+    quebrar(texto,c.largura||larguraConteudo,tamanho,c.negrito).forEach((linhaTexto)=>{
+      garantir(alt);
+      cor(c.cor||PRETO);
+      pdf.setFont('helvetica',c.negrito?'bold':'normal');
+      pdf.setFontSize(tamanho);
+      const x = c.x!==undefined ? c.x : (c.alinhamento==='right' ? x1 : x0);
+      pdf.text(linhaTexto,x,y,c.alinhamento?{align:c.alinhamento}:undefined);
+      y += alt;
     });
-    if(config.espacoDepois) y += config.espacoDepois;
+    cor(PRETO);
+    if(c.espacoDepois) y += c.espacoDepois;
   }
   function secao(titulo){
-    garantirEspaco(11);
-    y += 2;
-    pdf.setFont('helvetica','bold');
-    pdf.setFontSize(10);
-    pdf.text(titulo,margem,y);
-    y += 6;
+    const linhas = quebrar(titulo,larguraConteudo-5,10,true);
+    const altBloco = linhas.length*5 + 3;
+    garantir(altBloco + 5);
+    y += 3;
+    fundo(AZUL_CLARO,x0,y-4,larguraConteudo,altBloco);
+    fundo(AZUL,x0,y-4,1.2,altBloco);
+    cor(AZUL);
+    linhas.forEach((linhaTitulo)=>{
+      pdf.setFont('helvetica','bold');
+      pdf.setFontSize(10);
+      pdf.text(linhaTitulo,x0+3.5,y);
+      y += 5;
+    });
+    cor(PRETO);
+    y += 2.5;
   }
   function linha(){
-    garantirEspaco(5);
+    garantir(5);
     pdf.setDrawColor(203,213,225);
-    pdf.line(margem,y,largura-margem,y);
-    y += 5;
+    espessura(0.2);
+    pdf.line(x0,y,x1,y);
+    y += 4.5;
+  }
+  /* Célula numérica/unidade: reduz a fonte até 5,5pt e, se ainda não
+     couber na coluna, quebra o valor em mais de uma linha. */
+  function celula(texto,larguraCol,tamanho,negrito){
+    let tam = tamanho || 8;
+    while(tam>5.5 && medir(texto,tam,negrito)>larguraCol-0.3) tam -= 0.5;
+    return {linhas:quebrar(texto,larguraCol,tam,negrito),tamanho:tam,negrito:!!negrito};
+  }
+  /* Rótulo à esquerda + valor à direita sem se encontrarem: o valor
+     reduz a fonte e depois quebra; o rótulo quebra na sua faixa. */
+  function linhaTotal(rotulo,valor,opcoes){
+    const c = opcoes || {};
+    const tamanho = c.tamanho || 9;
+    const alt = c.alturaLinha || 5;
+    const largRotulo = larguraConteudo*0.44;
+    const largValor = larguraConteudo*0.52;
+    const rot = quebrar(rotulo,largRotulo,tamanho,c.negrito);
+    let tamValor = tamanho;
+    while(tamValor>6 && medir(valor,tamValor,c.negrito)>largValor-0.3) tamValor -= 0.5;
+    const val = quebrar(valor,largValor,tamValor,c.negrito);
+    const n = Math.max(rot.length,val.length);
+    /* TOTAL em faixa azul clara, mantido inteiro numa pagina se couber,
+       com respiro p/ a borda nao cortar a linha anterior. */
+    if(c.destaque){
+      const pagAntes = typeof pdf.getNumberOfPages==='function' ? pdf.getNumberOfPages() : 0;
+      if(n*alt+7 <= limite-margem-12) garantir(n*alt+7); else garantir(alt);
+      if((typeof pdf.getNumberOfPages==='function'?pdf.getNumberOfPages():0)===pagAntes) y += 2.5;
+    }else garantir(alt);
+    const yTopo = y;
+    for(let i=0;i<n;i++){
+      garantir(alt);
+      if(c.destaque && i===0){
+        fundo(AZUL_CLARO,x0,y-5,larguraConteudo,n*alt+3);
+        pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
+        espessura(0.4);
+        pdf.line(x0,y-5,x1,y-5);
+        espessura(0.2);
+      }
+      if(rot[i]){
+        cor(c.destaque?AZUL:CINZA);
+        pdf.setFont('helvetica',c.negrito?'bold':'normal');
+        pdf.setFontSize(tamanho);
+        pdf.text(rot[i],c.destaque?x0+3:x0,y);
+      }
+      if(val[i]){
+        cor(c.destaque?AZUL:PRETO);
+        pdf.setFont('helvetica',c.negrito?'bold':'normal');
+        pdf.setFontSize(tamValor);
+        pdf.text(val[i],c.destaque?x1-3:x1,y,{align:'right'});
+      }
+      y += alt;
+    }
+    cor(PRETO);
+    if(c.destaque) y = Math.max(y,yTopo+n*alt+1);
+    if(c.espacoDepois) y += c.espacoDepois;
+  }
+  /* Assinaturas em colunas alinhadas: espaco p/ assinar, linha e rotulo
+     embaixo (sem underscores que possam estourar a largura). */
+  function assinaturas(rotulos){
+    garantir(19);
+    y += 8;
+    const larg = (larguraConteudo-10)/2;
+    rotulos.forEach((rotulo,i)=>{
+      const x = x0 + i*(larg+10);
+      pdf.setDrawColor(100,116,139);
+      espessura(0.3);
+      pdf.line(x,y,x+larg,y);
+      const aj = ajustar(rotulo,larg,8,false);
+      cor(CINZA);
+      pdf.setFont('helvetica','normal');
+      pdf.setFontSize(aj.tamanho);
+      pdf.text(aj.texto,x,y+4.5);
+    });
+    espessura(0.2);
+    cor(PRETO);
+    y += 7;
+  }
+  /* Rodape discreto em todas as paginas, dentro das margens laterais. */
+  function aplicarRodape(){
+    if(typeof pdf.getNumberOfPages!=='function'||typeof pdf.setPage!=='function') return;
+    const totalPaginas = pdf.getNumberOfPages();
+    const contato = [textoLimpo(em.nome)||MARCA_NOME,textoLimpo(em.telefone),
+      textoLimpo(em.email)||textoLimpo(em.site)].filter(Boolean).join(' · ');
+    for(let p=1;p<=totalPaginas;p++){
+      pdf.setPage(p);
+      pdf.setDrawColor(203,213,225);
+      espessura(0.2);
+      pdf.line(x0,altura-margem+1,x1,altura-margem+1);
+      const pag = `Página ${p} de ${totalPaginas}`;
+      const aj = ajustar(contato,larguraConteudo-medir(pag,7.5,false)-6,7.5,false);
+      cor(CINZA);
+      pdf.setFont('helvetica','normal');
+      pdf.setFontSize(aj.tamanho);
+      pdf.text(aj.texto,x0,altura-margem+6);
+      pdf.setFontSize(7.5);
+      pdf.text(pag,x1,altura-margem+6,{align:'right'});
+    }
+    cor(PRETO);
   }
 
-  pdf.setProperties({title:`Orçamento ${o.numero||''}`});
   const em = db.emissor || emissorVazio();
-  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',margem,y,46,46*248/600); y += 46*248/600 + 3; }catch(e){ console.warn('Logo nao desenhado no PDF.',e); }
+  pdf.setProperties({title:`Orçamento ${textoLimpo(o.numero)}`.trim(),
+    author:textoLimpo(em.nome)||MARCA_NOME});
+  /* Logo na proporcao original (600x248). */
+  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,46,46*248/600); y += 46*248/600 + 3; }
+  catch(e){ console.warn('Logo nao desenhado no PDF.',e); y = margem + 4.5; }
   const cli = buscarCli(o.clienteId) || {};
-  escrever(em.nome||MARCA_NOME,{tamanho:13,negrito:true});
-  [em.endereco,em.telefone&&`Tel.: ${em.telefone}`,em.email,em.doc].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8}));
-  y += 2;
-  escrever('ORÇAMENTO',{tamanho:17,negrito:true});
-  escrever(`Nº ${o.numero||'—'}   Data: ${fmtData(o.data)}   Validade: ${o.validade?fmtData(o.validade):'10 dias'}`,{tamanho:9});
+  escrever(textoLimpo(em.nome)||MARCA_NOME,{tamanho:11,negrito:true,cor:AZUL});
+  [textoLimpo(em.endereco),
+   [textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,textoLimpo(em.email)].filter(Boolean).join(' · '),
+   [textoLimpo(em.doc),textoLimpo(em.site)].filter(Boolean).join(' · ')
+  ].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8.5,cor:CINZA}));
+  y += 3;
+  escrever('ORÇAMENTO',{tamanho:16,negrito:true,cor:AZUL});
+  escrever([textoLimpo(o.numero)&&`Nº ${textoLimpo(o.numero)}`,
+    dataLimpa(o.data)&&`Data: ${dataLimpa(o.data)}`,
+    `Validade: ${dataLimpa(o.validade)||(o.validade?'':'10 dias')}`
+  ].filter((t)=>t&&!t.endsWith(': ')).join(' · '),{tamanho:9,cor:CINZA});
   linha();
 
   secao('DADOS DO CLIENTE');
-  escrever(cli.nome||nomeClienteOrc(o),{negrito:true});
-  if(cli.empresa) escrever(`Empresa: ${cli.empresa}`);
+  escrever(textoLimpo(cli.nome)||nomeClienteOrc(o),{tamanho:10,negrito:true});
+  if(textoLimpo(cli.empresa)) escrever(`Empresa: ${textoLimpo(cli.empresa)}`);
   const documento = docCliente(cli);
-  if(documento) escrever(`${documento.rotulo}: ${documento.valor}`);
-  if(cli.telefone) escrever(`Telefone: ${cli.telefone}`);
-  if(cli.email) escrever(`E-mail: ${cli.email}`);
-  y += 3;
+  if(documento&&textoLimpo(documento.valor)) escrever(`${documento.rotulo}: ${textoLimpo(documento.valor)}`);
+  if(textoLimpo(cli.endereco)) escrever(`Endereço: ${textoLimpo(cli.endereco)}${textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''}`);
+  if(textoLimpo(cli.telefone)) escrever(`Telefone: ${textoLimpo(cli.telefone)}`);
+  if(textoLimpo(cli.email)) escrever(`E-mail: ${textoLimpo(cli.email)}`);
 
-  secao('ITENS DO ORÇAMENTO');
-  const colQtd = margem + 108;
-  const colUn = margem + 125;
-  const colUnit = margem + 154;
-  const colTotal = largura - margem;
-  const colDesc = 94;
-  pdf.setFont('helvetica','bold');
-  pdf.setFontSize(8);
-  pdf.text('DESCRIÇÃO',margem,y);
-  pdf.text('QTDE',colQtd,y,{align:'right'});
-  pdf.text('UN',colUn,y,{align:'right'});
-  pdf.text('VLR UNIT.',colUnit,y,{align:'right'});
-  pdf.text('VLR TOTAL',colTotal,y,{align:'right'});
-  y += 5;
-  linha();
-  (o.itens||[]).forEach((item)=>{
-    const produto = item.produtoId ? buscarProd(item.produtoId) : null;
-    const unidade = produto&&produto.un ? produto.un : (item.un||'UN');
-    const desconto = itemDescV(item);
-    const descricao = `${item.desc||'—'}${desconto>0?` (desconto: - ${brl(desconto)})`:''}`;
-    pdf.setFont('helvetica','normal');
-    pdf.setFontSize(8);
-    const linhas = pdf.splitTextToSize(descricao,colDesc);
-    garantirEspaco(5);
-    pdf.text(linhas[0],margem,y);
-    pdf.text(String(Number(item.qtd)||0),colQtd,y,{align:'right'});
-    pdf.text(String(unidade),colUn,y,{align:'right'});
-    pdf.text(brl(item.unit),colUnit,y,{align:'right'});
-    pdf.text(brl(itemTotal(item)),colTotal,y,{align:'right'});
-    y += 4.5;
-    linhas.slice(1).forEach((linhaDesc)=>{
-      garantirEspaco(4.5);
-      pdf.text(linhaDesc,margem,y);
-      y += 4.5;
+  /* Colunas proporcionais somando a largura útil:
+     descrição 50% · qtde 10% · un 9% · vlr unit. 15,5% · vlr total 15,5% */
+  const colunas = [0.50,0.10,0.09,0.155,0.155].map((f)=>f*larguraConteudo);
+  const colX = [];
+  colunas.reduce((acc,larg,i)=>{ colX[i] = acc; return acc + larg; },x0);
+  const colDir = colX.map((x,i)=> i===colunas.length-1 ? x1-2 : x+colunas[i]-1.5);
+  const colTexto = colunas.map((larg,i)=> larg-(i===0?3.5:2.5));
+  function cabecalhoItens(){
+    const repetir = repetirCabecalho;
+    repetirCabecalho = null;
+    garantir(11);
+    y += 2;
+    fundo(AZUL,x0,y-4.5,larguraConteudo,7);
+    cor(BRANCO);
+    ['DESCRIÇÃO','QTDE','UN','VLR UNIT.','VLR TOTAL'].forEach((titulo,i)=>{
+      const aj = ajustar(titulo,colTexto[i],8,true);
+      pdf.setFont('helvetica','bold');
+      pdf.setFontSize(aj.tamanho);
+      if(i===0) pdf.text(aj.texto,x0+2,y);
+      else pdf.text(aj.texto,colDir[i],y,{align:'right'});
     });
+    cor(PRETO);
+    y += 6.5;
+    repetirCabecalho = repetir;
+  }
+  const linhasItens = (o.itens||[]).map((item)=>{
+    const produto = item.produtoId ? buscarProd(item.produtoId) : null;
+    const unidade = textoLimpo(produto&&produto.un) || textoLimpo(item.un) || 'UN';
+    const desconto = itemDescV(item);
+    const descricao = `${textoLimpo(item.desc)||'Item sem descrição'}${desconto>0?` (desconto de ${brl(desconto)})`:''}`;
+    return [
+      {linhas:quebrar(descricao,colTexto[0],8,false),tamanho:8,negrito:false},
+      celula(fmtQtd(item.qtd),colTexto[1]),
+      celula(unidade,colTexto[2]),
+      celula(brl(item.unit),colTexto[3]),
+      celula(brl(itemTotal(item)),colTexto[4],8,true)
+    ];
+  });
+  const alturaUtilPagina = limite - (margem+4+8+10);
+  const alturaLinhaItem = (celulas)=> Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5 + 1;
+  /* Título da seção + cabeçalho + primeira linha juntos (sem órfãos). */
+  if(linhasItens.length){
+    const primeira = alturaLinhaItem(linhasItens[0]);
+    garantir(8 + 10 + (primeira<=alturaUtilPagina ? primeira : 4.5));
+  }
+  secao('ITENS DO ORÇAMENTO');
+  if(!linhasItens.length) escrever('Nenhum item neste orçamento.',{tamanho:9,cor:CINZA});
+  else{
+  cabecalhoItens();
+  repetirCabecalho = cabecalhoItens;
+  linhasItens.forEach((celulas,indice)=>{
+    const n = Math.max.apply(null,celulas.map((c)=>c.linhas.length));
+    /* Linha inteira muda de página se couber numa página; linha maior
+       que a página quebra entre linhas, repetindo o cabeçalho. */
+    if(y + alturaLinhaItem(celulas) > limite && alturaLinhaItem(celulas) <= alturaUtilPagina) novaPagina();
+    for(let i=0;i<n;i++){
+      garantir(4.5);
+      /* Zebra por linha de texto: acompanha a quebra de pagina. */
+      if(indice%2===1){
+        fundo(ZEBRA,x0,y-3.8,larguraConteudo,i===n-1?5.5:4.5);
+      }
+      cor(PRETO);
+      celulas.forEach((cel,col)=>{
+        if(!cel.linhas[i]) return;
+        pdf.setFont('helvetica',cel.negrito?'bold':'normal');
+        pdf.setFontSize(cel.tamanho);
+        if(col===0) pdf.text(cel.linhas[i],x0+2,y);
+        else pdf.text(cel.linhas[i],colDir[col],y,{align:'right'});
+      });
+      y += 4.5;
+    }
     y += 1;
   });
+  repetirCabecalho = null;
+  }
   linha();
 
   const totais = [
     ['Subtotal',brl(subtotalBrutoOrc(o))],
     ...(descItensOrc(o)>0?[['Descontos nos itens',`- ${brl(descItensOrc(o))}`]]:[]),
     ...(freteOrc(o)>0?[['Frete/instalação',`+ ${brl(freteOrc(o))}`]]:[]),
-    ...(descGeralV(o)>0?[[`Desconto geral${o.descGeralTipo==='%'?` (${Number(o.desconto)||0}%)`:''}`,`- ${brl(descGeralV(o))}`]]:[])
+    ...(descGeralV(o)>0?[[`Desconto geral${o.descGeralTipo==='%'?` (${fmtPct(o.desconto)}%)`:''}`,`- ${brl(descGeralV(o))}`]]:[])
   ];
-  totais.forEach(([rotulo,valor])=>{
-    garantirEspaco(5);
-    pdf.setFont('helvetica','normal');
-    pdf.setFontSize(9);
-    pdf.text(rotulo,margem,y);
-    pdf.text(valor,colTotal,y,{align:'right'});
-    y += 5;
-  });
-  garantirEspaco(8);
-  pdf.setFont('helvetica','bold');
-  pdf.setFontSize(12);
-  pdf.text('TOTAL GERAL',margem,y);
-  pdf.text(brl(totalOrc(o)),colTotal,y,{align:'right'});
-  y += 9;
+  totais.forEach(([rotulo,valor])=>linhaTotal(rotulo,valor));
+  linhaTotal('TOTAL GERAL',brl(totalOrc(o)),{negrito:true,tamanho:12,alturaLinha:7,espacoDepois:2,destaque:true});
 
-  if(o.obs) {
+  if(textoLimpo(o.obs)) {
     secao('OBSERVAÇÕES');
     escrever(o.obs,{tamanho:9});
   }
   if(nfEmitida(o)){
     secao('NOTA FISCAL');
-    escrever(`NF emitida${nfDe(o).numero?` nº ${nfDe(o).numero}`:''}${nfDe(o).emitidaEm?` em ${fmtData(nfDe(o).emitidaEm)}`:''}.`);
+    escrever(`NF emitida${textoLimpo(nfDe(o).numero)?` nº ${textoLimpo(nfDe(o).numero)}`:''}${dataLimpa(nfDe(o).emitidaEm)?` em ${dataLimpa(nfDe(o).emitidaEm)}`:''}.`);
   }
-  escrever('Forma de pagamento: A combinar',{tamanho:9,espacoDepois:4});
-  escrever(o.assinatura?`Assinado por ${o.assinatura.nome||nomeClienteOrc(o)} em ${fmtData(o.assinatura.data)}.`:'Assinatura do cliente: ____________________________________',{tamanho:9});
-  [em.telefone,em.email,em.site].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8}));
+  y += 2;
+  escrever('Forma de pagamento: a combinar',{tamanho:9});
+  if(o.assinatura) escrever(`Assinado por ${textoLimpo(o.assinatura.nome)||nomeClienteOrc(o)}${dataLimpa(o.assinatura.data)?` em ${dataLimpa(o.assinatura.data)}`:''}.`,{tamanho:9});
+  else assinaturas(['Assinatura do cliente','Data']);
+  aplicarRodape();
   return pdf;
 }
 function baixarBlob(blob,nome){
@@ -5285,75 +5514,389 @@ function gerarPdfOS(os){
   const JsPDF = window.jspdf && window.jspdf.jsPDF;
   if(!JsPDF) throw new Error('O gerador de PDF não foi carregado. Verifique sua conexão e tente novamente.');
   const pdf = new JsPDF({unit:'mm',format:'a4'});
-  const margem = 14, largura = pdf.internal.pageSize.getWidth(), altura = pdf.internal.pageSize.getHeight();
-  const larguraConteudo = largura - margem*2, limite = altura - margem;
+  /* Margem segura de 15mm. O texto fica recuado mais 1mm de cada lado
+     (x0..x1) para a caixa dos glifos nunca encostar no limite da margem. */
+  const margem = 15;
+  const largura = pdf.internal.pageSize.getWidth();
+  const altura = pdf.internal.pageSize.getHeight();
+  const x0 = margem + 1;
+  const x1 = largura - margem - 1;
+  const larguraConteudo = x1 - x0;
+  /* Conteudo para 8mm antes da margem inferior: faixa reservada ao
+     rodape (empresa/contato + numero da pagina) em todas as paginas. */
+  const limite = altura - margem - 8;
   let y = margem;
-  function garantir(espaco){ if(y+espaco>limite){ pdf.addPage(); y=margem; pdf.setFont('helvetica','bold'); pdf.setFontSize(10); pdf.text(`Ordem de serviço ${os.numero||''} — continuação`,margem,y); y+=8; } }
-  function escrever(texto,opcoes){
-    const c=opcoes||{}, tam=c.tamanho||9, alt=c.alturaLinha||4.5;
-    pdf.setFont('helvetica',c.negrito?'bold':'normal'); pdf.setFontSize(tam);
-    pdf.splitTextToSize(String(texto||''),c.largura||larguraConteudo).forEach(l=>{ garantir(alt); pdf.text(l,c.x===undefined?margem:c.x,y,c.alinhamento?{align:c.alinhamento}:undefined); y+=alt; });
-    if(c.espacoDepois) y+=c.espacoDepois;
+  let repetirCabecalho = null;
+  const AZUL = [11,78,162], AZUL_CLARO = [239,246,255], CINZA = [71,85,105],
+        PRETO = [15,23,42], ZEBRA = [248,250,252], BRANCO = [255,255,255];
+  function cor(c){ if(typeof pdf.setTextColor==='function') pdf.setTextColor(c[0],c[1],c[2]); }
+  function fundo(c,x,y,w,h){
+    if(typeof pdf.setFillColor==='function'&&typeof pdf.rect==='function'){
+      pdf.setFillColor(c[0],c[1],c[2]); pdf.rect(x,y,w,h,'F');
+    }
   }
-  function secao(t){ garantir(11); y+=2; pdf.setFont('helvetica','bold'); pdf.setFontSize(10); pdf.text(t,margem,y); y+=6; }
-  function linha(){ garantir(5); pdf.setDrawColor(203,213,225); pdf.line(margem,y,largura-margem,y); y+=5; }
-  pdf.setProperties({title:`Ordem de serviço ${os.numero||''}`});
+  function espessura(v){ if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(v); }
+  /* Campo vazio/sujo nao vira "undefined"/"null"/"NaN" no documento. */
+  function textoLimpo(v){
+    const t = String(v==null?'':v).trim();
+    return /^(undefined|null|nan)$/i.test(t) ? '' : t;
+  }
+  /* Data invalida/ausente some da frase em vez de aparecer como "—". */
+  function dataLimpa(v){
+    const d = v ? fmtData(v) : '';
+    return d && d!=='—' ? d : '';
+  }
+  function fmtQtd(v){
+    const n = Number(v);
+    return (isFinite(n)?n:0).toLocaleString('pt-BR',{maximumFractionDigits:4});
+  }
+  function fmtPct(v){
+    const n = Number(v);
+    return (isFinite(n)?n:0).toLocaleString('pt-BR',{maximumFractionDigits:2});
+  }
+
+  function medir(texto,tamanho,negrito){
+    pdf.setFont('helvetica',negrito?'bold':'normal');
+    pdf.setFontSize(tamanho);
+    const t = String(texto==null?'':texto);
+    if(typeof pdf.getTextWidth==='function') return pdf.getTextWidth(t);
+    return t.length * tamanho * 0.22;
+  }
+  /* Quebra em linhas que cabem em larguraMax; palavra maior que a coluna
+     (e-mail, código, URL sem espaços) é cortada por caracteres. */
+  function quebrar(texto,larguraMax,tamanho,negrito){
+    const max = Math.max(5,larguraMax-0.3);
+    const linhas = [];
+    String(texto==null?'':texto).split('\n').forEach((paragrafo)=>{
+      let atual = '';
+      const fechar = ()=>{ linhas.push(atual); atual = ''; };
+      paragrafo.split(/\s+/).filter(Boolean).forEach((palavra)=>{
+        let resto = palavra;
+        while(resto){
+          const candidata = atual ? atual+' '+resto : resto;
+          if(medir(candidata,tamanho,negrito)<=max){ atual = candidata; resto = ''; break; }
+          if(atual){ fechar(); continue; }
+          let corte = 1;
+          while(corte<resto.length && medir(resto.slice(0,corte+1),tamanho,negrito)<=max) corte++;
+          atual = resto.slice(0,corte);
+          resto = resto.slice(corte);
+          if(resto) fechar();
+        }
+      });
+      fechar();
+    });
+    return linhas.length ? linhas : [''];
+  }
+  /* Uma linha só: reduz a fonte e, em último caso, corta com reticências. */
+  function ajustar(texto,larguraMax,tamanho,negrito){
+    let t = String(texto==null?'':texto), tam = tamanho;
+    while(tam>6.5 && medir(t,tam,negrito)>larguraMax-0.3) tam -= 0.5;
+    while(t.length>4 && medir(t,tam,negrito)>larguraMax-0.3) t = t.slice(0,-2).trimEnd()+'…';
+    return {texto:t,tamanho:tam};
+  }
+  function novaPagina(){
+    pdf.addPage();
+    y = margem + 4;
+    const numCont = textoLimpo(os.numero);
+    const titulo = ajustar(`Ordem de serviço${numCont?` ${numCont}`:''} — continuação`,larguraConteudo,10,true);
+    cor(AZUL);
+    pdf.setFont('helvetica','bold');
+    pdf.setFontSize(titulo.tamanho);
+    pdf.text(titulo.texto,x0,y);
+    cor(PRETO);
+    pdf.setDrawColor(203,213,225);
+    pdf.line(x0,y+2,x1,y+2);
+    y += 8;
+    if(repetirCabecalho) repetirCabecalho();
+  }
+  function garantir(espaco){
+    if(y + espaco > limite) novaPagina();
+  }
+  function escrever(texto,opcoes){
+    const c = opcoes || {};
+    if(!String(texto==null?'':texto).trim()) return;
+    const tamanho = c.tamanho || 9;
+    /* Altura da linha acompanha a fonte (titulo 16pt nao fica apertado). */
+    const alt = c.alturaLinha || Math.max(4.2,tamanho*0.5);
+    quebrar(texto,c.largura||larguraConteudo,tamanho,c.negrito).forEach((linhaTexto)=>{
+      garantir(alt);
+      cor(c.cor||PRETO);
+      pdf.setFont('helvetica',c.negrito?'bold':'normal');
+      pdf.setFontSize(tamanho);
+      const x = c.x!==undefined ? c.x : (c.alinhamento==='right' ? x1 : x0);
+      pdf.text(linhaTexto,x,y,c.alinhamento?{align:c.alinhamento}:undefined);
+      y += alt;
+    });
+    cor(PRETO);
+    if(c.espacoDepois) y += c.espacoDepois;
+  }
+  function secao(titulo){
+    const linhas = quebrar(titulo,larguraConteudo-5,10,true);
+    const altBloco = linhas.length*5 + 3;
+    garantir(altBloco + 5);
+    y += 3;
+    fundo(AZUL_CLARO,x0,y-4,larguraConteudo,altBloco);
+    fundo(AZUL,x0,y-4,1.2,altBloco);
+    cor(AZUL);
+    linhas.forEach((linhaTitulo)=>{
+      pdf.setFont('helvetica','bold');
+      pdf.setFontSize(10);
+      pdf.text(linhaTitulo,x0+3.5,y);
+      y += 5;
+    });
+    cor(PRETO);
+    y += 2.5;
+  }
+  function linha(){
+    garantir(5);
+    pdf.setDrawColor(203,213,225);
+    espessura(0.2);
+    pdf.line(x0,y,x1,y);
+    y += 4.5;
+  }
+  /* Célula numérica: reduz a fonte até 5,5pt e, se ainda não couber na
+     coluna, quebra o valor em mais de uma linha. */
+  function celula(texto,larguraCol,tamanho,negrito){
+    let tam = tamanho || 8;
+    while(tam>5.5 && medir(texto,tam,negrito)>larguraCol-0.3) tam -= 0.5;
+    return {linhas:quebrar(texto,larguraCol,tam,negrito),tamanho:tam,negrito:!!negrito};
+  }
+  /* Rótulo à esquerda + valor à direita sem se encontrarem: o valor
+     reduz a fonte e depois quebra; o rótulo quebra na sua faixa. */
+  function linhaTotal(rotulo,valor,opcoes){
+    const c = opcoes || {};
+    const tamanho = c.tamanho || 9;
+    const alt = c.alturaLinha || 5;
+    const largRotulo = larguraConteudo*0.44;
+    const largValor = larguraConteudo*0.52;
+    const rot = quebrar(rotulo,largRotulo,tamanho,c.negrito);
+    let tamValor = tamanho;
+    while(tamValor>6 && medir(valor,tamValor,c.negrito)>largValor-0.3) tamValor -= 0.5;
+    const val = quebrar(valor,largValor,tamValor,c.negrito);
+    const n = Math.max(rot.length,val.length);
+    /* TOTAL em faixa azul clara, mantido inteiro numa pagina se couber,
+       com respiro p/ a borda nao cortar a linha anterior. */
+    if(c.destaque){
+      const pagAntes = typeof pdf.getNumberOfPages==='function' ? pdf.getNumberOfPages() : 0;
+      if(n*alt+7 <= limite-margem-12) garantir(n*alt+7); else garantir(alt);
+      if((typeof pdf.getNumberOfPages==='function'?pdf.getNumberOfPages():0)===pagAntes) y += 2.5;
+    }else garantir(alt);
+    const yTopo = y;
+    for(let i=0;i<n;i++){
+      garantir(alt);
+      if(c.destaque && i===0){
+        fundo(AZUL_CLARO,x0,y-5,larguraConteudo,n*alt+3);
+        pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
+        espessura(0.4);
+        pdf.line(x0,y-5,x1,y-5);
+        espessura(0.2);
+      }
+      if(rot[i]){
+        cor(c.destaque?AZUL:CINZA);
+        pdf.setFont('helvetica',c.negrito?'bold':'normal');
+        pdf.setFontSize(tamanho);
+        pdf.text(rot[i],c.destaque?x0+3:x0,y);
+      }
+      if(val[i]){
+        cor(c.destaque?AZUL:PRETO);
+        pdf.setFont('helvetica',c.negrito?'bold':'normal');
+        pdf.setFontSize(tamValor);
+        pdf.text(val[i],c.destaque?x1-3:x1,y,{align:'right'});
+      }
+      y += alt;
+    }
+    cor(PRETO);
+    if(c.destaque) y = Math.max(y,yTopo+n*alt+1);
+    if(c.espacoDepois) y += c.espacoDepois;
+  }
+  /* Assinaturas em colunas alinhadas: espaco p/ assinar, linha e rotulo
+     embaixo (sem underscores que possam estourar a largura). */
+  function assinaturas(rotulos){
+    garantir(19);
+    y += 8;
+    const larg = (larguraConteudo-10)/2;
+    rotulos.forEach((rotulo,i)=>{
+      const x = x0 + i*(larg+10);
+      pdf.setDrawColor(100,116,139);
+      espessura(0.3);
+      pdf.line(x,y,x+larg,y);
+      const aj = ajustar(rotulo,larg,8,false);
+      cor(CINZA);
+      pdf.setFont('helvetica','normal');
+      pdf.setFontSize(aj.tamanho);
+      pdf.text(aj.texto,x,y+4.5);
+    });
+    espessura(0.2);
+    cor(PRETO);
+    y += 7;
+  }
+  /* Rodape discreto em todas as paginas, dentro das margens laterais. */
+  function aplicarRodape(){
+    if(typeof pdf.getNumberOfPages!=='function'||typeof pdf.setPage!=='function') return;
+    const totalPaginas = pdf.getNumberOfPages();
+    const contato = [textoLimpo(em.nome)||MARCA_NOME,textoLimpo(em.telefone),
+      textoLimpo(em.email)||textoLimpo(em.site)].filter(Boolean).join(' · ');
+    for(let p=1;p<=totalPaginas;p++){
+      pdf.setPage(p);
+      pdf.setDrawColor(203,213,225);
+      espessura(0.2);
+      pdf.line(x0,altura-margem+1,x1,altura-margem+1);
+      const pag = `Página ${p} de ${totalPaginas}`;
+      const aj = ajustar(contato,larguraConteudo-medir(pag,7.5,false)-6,7.5,false);
+      cor(CINZA);
+      pdf.setFont('helvetica','normal');
+      pdf.setFontSize(aj.tamanho);
+      pdf.text(aj.texto,x0,altura-margem+6);
+      pdf.setFontSize(7.5);
+      pdf.text(pag,x1,altura-margem+6,{align:'right'});
+    }
+    cor(PRETO);
+  }
+
   const em = db.emissor || emissorVazio();
+  pdf.setProperties({title:`Ordem de serviço ${textoLimpo(os.numero)}`.trim(),
+    author:textoLimpo(em.nome)||MARCA_NOME});
   const cli = buscarCli(os.clienteId) || {};
-  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',margem,y,46,46*248/600); y += 46*248/600 + 3; }catch(e){ console.warn('Logo nao desenhado no PDF.',e); }
-  escrever(em.nome||MARCA_NOME,{tamanho:13,negrito:true});
-  [em.endereco,em.telefone&&`Tel.: ${em.telefone}`,em.email,em.doc].filter(Boolean).forEach(d=>escrever(d,{tamanho:8}));
-  y+=2;
-  escrever('ORDEM DE SERVIÇO',{tamanho:17,negrito:true});
-  const st=(STATUS_OS.find(s=>s.id===os.status)||{}).label||os.status||'';
-  escrever(`Nº ${os.numero||'—'}   Abertura: ${fmtData(os.data)}${os.prazo?`   Prazo: ${fmtData(os.prazo)}`:''}${st?`   Status: ${st}`:''}`,{tamanho:9});
+  /* Logo na proporcao original (600x248). */
+  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,46,46*248/600); y += 46*248/600 + 3; }
+  catch(e){ console.warn('Logo nao desenhado no PDF.',e); y = margem + 4.5; }
+  escrever(textoLimpo(em.nome)||MARCA_NOME,{tamanho:11,negrito:true,cor:AZUL});
+  [textoLimpo(em.endereco),
+   [textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,textoLimpo(em.email)].filter(Boolean).join(' · '),
+   [textoLimpo(em.doc),textoLimpo(em.site)].filter(Boolean).join(' · ')
+  ].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8.5,cor:CINZA}));
+  y += 3;
+  escrever('ORDEM DE SERVIÇO',{tamanho:16,negrito:true,cor:AZUL});
+  /* Status desconhecido nao mostra o id cru. */
+  const st = (STATUS_OS.find((s)=>s.id===os.status)||{}).label || '';
+  escrever([textoLimpo(os.numero)&&`Nº ${textoLimpo(os.numero)}`,
+    dataLimpa(os.data)&&`Abertura: ${dataLimpa(os.data)}`,
+    dataLimpa(os.prazo)&&`Prazo: ${dataLimpa(os.prazo)}`,
+    st&&`Status: ${st}`
+  ].filter(Boolean).join(' · '),{tamanho:9,cor:CINZA});
   linha();
   secao('DADOS DO CLIENTE');
-  escrever(cli.nome||nomeClienteOrdem(os),{negrito:true});
-  if(cli.empresa) escrever(`Empresa: ${cli.empresa}`);
+  escrever(textoLimpo(cli.nome)||nomeClienteOrdem(os),{tamanho:10,negrito:true});
+  if(textoLimpo(cli.empresa)) escrever(`Empresa: ${textoLimpo(cli.empresa)}`);
   const documento = docCliente(cli);
-  if(documento) escrever(`${documento.rotulo}: ${documento.valor}`);
-  if(cli.telefone) escrever(`Telefone: ${cli.telefone}`);
-  if(cli.email) escrever(`E-mail: ${cli.email}`);
-  if(os.responsavel) escrever(`Responsável: ${os.responsavel}`);
-  y+=3;
+  if(documento&&textoLimpo(documento.valor)) escrever(`${documento.rotulo}: ${textoLimpo(documento.valor)}`);
+  if(textoLimpo(cli.endereco)) escrever(`Endereço: ${textoLimpo(cli.endereco)}${textoLimpo(cli.cep)?` · CEP ${textoLimpo(cli.cep)}`:''}`);
+  if(textoLimpo(cli.telefone)) escrever(`Telefone: ${textoLimpo(cli.telefone)}`);
+  if(textoLimpo(cli.email)) escrever(`E-mail: ${textoLimpo(cli.email)}`);
+  if(textoLimpo(os.responsavel)) escrever(`Responsável: ${textoLimpo(os.responsavel)}`);
+
   const itens = itensOS(os);
   if(itens.length){
-    secao('ITENS / SERVIÇOS');
-    const colQtd=margem+118, colUnit=margem+150, colTotal=largura-margem;
-    pdf.setFont('helvetica','bold'); pdf.setFontSize(8);
-    pdf.text('DESCRIÇÃO',margem,y); pdf.text('QTDE',colQtd,y,{align:'right'});
-    pdf.text('VLR UNIT.',colUnit,y,{align:'right'}); pdf.text('VLR TOTAL',colTotal,y,{align:'right'});
-    y+=5; linha();
-    itens.forEach(item=>{
-      const dv=itemDescV(item);
-      const desc=`${item.desc||'—'}${dv>0?` (desconto: - ${brl(dv)})`:''}`;
-      pdf.setFont('helvetica','normal'); pdf.setFontSize(8);
-      const linhas=pdf.splitTextToSize(desc,104);
-      garantir(5);
-      pdf.text(linhas[0],margem,y);
-      pdf.text(String(Number(item.qtd)||0),colQtd,y,{align:'right'});
-      pdf.text(brl(item.unit),colUnit,y,{align:'right'});
-      pdf.text(brl(itemTotal(item)),colTotal,y,{align:'right'});
-      y+=4.5;
-      linhas.slice(1).forEach(l=>{ garantir(4.5); pdf.text(l,margem,y); y+=4.5; });
-      y+=1;
+    /* Colunas proporcionais somando a largura útil:
+       descrição 56% · qtde 11% · vlr unit. 16,5% · vlr total 16,5% */
+    const colunas = [0.56,0.11,0.165,0.165].map((f)=>f*larguraConteudo);
+    const colX = [];
+    colunas.reduce((acc,larg,i)=>{ colX[i] = acc; return acc + larg; },x0);
+    const colDir = colX.map((x,i)=> i===colunas.length-1 ? x1-2 : x+colunas[i]-1.5);
+    const colTexto = colunas.map((larg,i)=> larg-(i===0?3.5:2.5));
+    function cabecalhoItens(){
+      const repetir = repetirCabecalho;
+      repetirCabecalho = null;
+      garantir(11);
+      y += 2;
+      fundo(AZUL,x0,y-4.5,larguraConteudo,7);
+      cor(BRANCO);
+      ['DESCRIÇÃO','QTDE','VLR UNIT.','VLR TOTAL'].forEach((titulo,i)=>{
+        const aj = ajustar(titulo,colTexto[i],8,true);
+        pdf.setFont('helvetica','bold');
+        pdf.setFontSize(aj.tamanho);
+        if(i===0) pdf.text(aj.texto,x0+2,y);
+        else pdf.text(aj.texto,colDir[i],y,{align:'right'});
+      });
+      cor(PRETO);
+      y += 6.5;
+      repetirCabecalho = repetir;
+    }
+    const linhasItens = itens.map((item)=>{
+      const dv = itemDescV(item);
+      const desc = `${textoLimpo(item.desc)||'Item sem descrição'}${dv>0?` (desconto de ${brl(dv)})`:''}`;
+      return [
+        {linhas:quebrar(desc,colTexto[0],8,false),tamanho:8,negrito:false},
+        celula(fmtQtd(item.qtd),colTexto[1]),
+        celula(brl(item.unit),colTexto[2]),
+        celula(brl(itemTotal(item)),colTexto[3],8,true)
+      ];
     });
+    const alturaUtilPagina = limite - (margem+4+8+10);
+    const alturaLinhaItem = (celulas)=> Math.max.apply(null,celulas.map((c)=>c.linhas.length))*4.5 + 1;
+    /* Título da seção + cabeçalho + primeira linha juntos (sem órfãos). */
+    const primeira = alturaLinhaItem(linhasItens[0]);
+    garantir(8 + 10 + (primeira<=alturaUtilPagina ? primeira : 4.5));
+    secao('ITENS / SERVIÇOS');
+    cabecalhoItens();
+    repetirCabecalho = cabecalhoItens;
+    linhasItens.forEach((celulas,indice)=>{
+      const n = Math.max.apply(null,celulas.map((c)=>c.linhas.length));
+      /* Linha inteira muda de página se couber numa página; linha maior
+         que a página quebra entre linhas, repetindo o cabeçalho. */
+      if(y + alturaLinhaItem(celulas) > limite && alturaLinhaItem(celulas) <= alturaUtilPagina) novaPagina();
+      for(let i=0;i<n;i++){
+        garantir(4.5);
+        /* Zebra por linha de texto: acompanha a quebra de pagina. */
+        if(indice%2===1){
+          fundo(ZEBRA,x0,y-3.8,larguraConteudo,i===n-1?5.5:4.5);
+        }
+        cor(PRETO);
+        celulas.forEach((cel,col)=>{
+          if(!cel.linhas[i]) return;
+          pdf.setFont('helvetica',cel.negrito?'bold':'normal');
+          pdf.setFontSize(cel.tamanho);
+          if(col===0) pdf.text(cel.linhas[i],x0+2,y);
+          else pdf.text(cel.linhas[i],colDir[col],y,{align:'right'});
+        });
+        y += 4.5;
+      }
+      y += 1;
+    });
+    repetirCabecalho = null;
     linha();
   }
-  if(os.descricao){ secao('SERVIÇO'); escrever(os.descricao,{tamanho:9}); }
-  const pr=osProgresso(os);
-  if(pr.total){ secao(`CHECKLIST (${pr.feito}/${pr.total})`); (os.checklist||[]).forEach(i=>escrever(`${i.feito?'[x]':'[ ]'} ${i.tarefa}`,{tamanho:9})); }
-  if(os.obs){ secao('OBSERVAÇÕES'); escrever(os.obs,{tamanho:9}); }
-  y+=2;
-  if(itens.length){ garantir(5); pdf.setFont('helvetica','normal'); pdf.setFontSize(9); pdf.text('Subtotal dos itens',margem,y); pdf.text(brl(subtotalOS(os)),largura-margem,y,{align:'right'}); y+=5; }
-  if(valorServicoOS(os)>0){ garantir(5); pdf.setFont('helvetica','normal'); pdf.setFontSize(9); pdf.text(itens.length?'Serviço avulso':'Valor do serviço',margem,y); pdf.text(brl(valorServicoOS(os)),largura-margem,y,{align:'right'}); y+=5; }
-  garantir(8); pdf.setFont('helvetica','bold'); pdf.setFontSize(12);
-  pdf.text('TOTAL DA OS',margem,y); pdf.text(brl(totalOS(os)),largura-margem,y,{align:'right'}); y+=9;
-  if(vendaDaOS(os)) escrever(`Vendida em ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${os.venda.forma}`:''}${os.venda.numero?` · pedido nº ${os.venda.numero}`:''}`,{tamanho:9,espacoDepois:4});
-  escrever(os.assinaturaCliente?`Assinado pelo cliente${os.assinaturaData?` em ${fmtData(os.assinaturaData)}`:''}.`:'Assinatura do cliente: ____________________________________',{tamanho:9});
-  escrever('Responsável técnico: ____________________________________',{tamanho:9,espacoDepois:4});
-  [em.telefone,em.email,em.site].filter(Boolean).forEach(d=>escrever(d,{tamanho:8}));
+  if(textoLimpo(os.descricao)){ secao('SERVIÇO'); escrever(os.descricao,{tamanho:9}); }
+  const pr = osProgresso(os);
+  const tarefas = (os.checklist||[]).filter((i)=>textoLimpo(i&&i.tarefa));
+  if(tarefas.length){
+    secao(`CHECKLIST (${pr.feito}/${pr.total})`);
+    tarefas.forEach((i)=>{
+      /* Caixinha desenhada + texto recuado (quebra alinhada). */
+      quebrar(textoLimpo(i.tarefa),larguraConteudo-6,9,false).forEach((linhaTarefa,idx)=>{
+        garantir(4.5);
+        if(idx===0){
+          pdf.setDrawColor(100,116,139);
+          espessura(0.3);
+          if(typeof pdf.rect==='function') pdf.rect(x0,y-3.2,3.6,3.6);
+          if(i.feito){
+            pdf.setDrawColor(AZUL[0],AZUL[1],AZUL[2]);
+            pdf.line(x0+0.7,y-1.4,x0+1.5,y-0.4);
+            pdf.line(x0+1.5,y-0.4,x0+3,y-2.8);
+          }
+          espessura(0.2);
+        }
+        cor(PRETO);
+        pdf.setFont('helvetica','normal');
+        pdf.setFontSize(9);
+        pdf.text(linhaTarefa,x0+6,y);
+        y += 4.5;
+      });
+    });
+  }
+  if(textoLimpo(os.obs)){ secao('OBSERVAÇÕES'); escrever(os.obs,{tamanho:9}); }
+  y += 2;
+  if(textoLimpo(os.descricao)||tarefas.length||textoLimpo(os.obs)) linha();
+  if(itens.length) linhaTotal('Subtotal dos itens',brl(subtotalOS(os)));
+  if(valorServicoOS(os)>0) linhaTotal(itens.length?'Serviço avulso':'Valor do serviço',brl(valorServicoOS(os)));
+  linhaTotal('TOTAL DA OS',brl(totalOS(os)),{negrito:true,tamanho:12,alturaLinha:7,espacoDepois:2,destaque:true});
+  if(vendaDaOS(os)) escrever(['Vendida'+(dataLimpa(os.venda.data)?` em ${dataLimpa(os.venda.data)}`:''),
+    textoLimpo(os.venda.forma)&&`pagamento: ${textoLimpo(os.venda.forma)}`,
+    textoLimpo(os.venda.numero)&&`pedido nº ${textoLimpo(os.venda.numero)}`
+  ].filter(Boolean).join(' · '),{tamanho:9});
+  if(os.assinaturaCliente) escrever(`Assinado pelo cliente${dataLimpa(os.assinaturaData)?` em ${dataLimpa(os.assinaturaData)}`:''}.`,{tamanho:9});
+  assinaturas(os.assinaturaCliente?['Responsável técnico','Data']:['Assinatura do cliente','Responsável técnico']);
+  aplicarRodape();
   return pdf;
 }
 function enviarPdfOSZap(id){

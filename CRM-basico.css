@@ -326,16 +326,37 @@ body.tema-escuro .foto-prod-prev{background:#0d1728}
 .sem-item .sn{font-weight:700}
 .sem-item .st{font-size:10.5px;color:var(--suave)}
 @media print{
-  .etiquetas{display:grid;grid-template-columns:repeat(2,1fr);gap:6mm}
-  .etiqueta{border:1px dashed #94a3b8;border-radius:6px;padding:4mm;min-height:28mm;page-break-inside:avoid}
+  .etiquetas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6mm;width:100%;max-width:100%}
+  .etiqueta{border:1px dashed #94a3b8;border-radius:6px;padding:4mm;min-height:28mm;min-width:0;overflow-wrap:anywhere;break-inside:avoid;page-break-inside:avoid}
   .et-nome{font-size:13px;font-weight:800}
   .et-emp{font-size:11.5px;color:#475569;margin-bottom:2mm}
   .et-lin{font-size:11px;color:#334155}
-  .et-rod{margin-top:3mm;font-size:9.5px;color:#94a3b8;border-top:1px solid #e2e8f0;padding-top:1.5mm}
-  .lista-print h1{font-size:18px;margin-bottom:2mm}
-  .lp-sub{font-size:11px;color:#64748b;margin-bottom:3mm}
-  .lp-tab{width:100%;border-collapse:collapse;font-size:11px}
-  .lp-tab th,.lp-tab td{border:1px solid #cbd5e1;padding:3px 5px;text-align:left}
+  .et-rod{margin-top:3mm;font-size:9.5px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:1.5mm}
+  .lista-print{width:100%;max-width:100%}
+  .lista-print h1{font-size:18px;margin-bottom:2mm;overflow-wrap:anywhere}
+  .lp-sub{font-size:11px;color:#64748b;margin-bottom:3mm;overflow-wrap:anywhere}
+  /* min-width:0 cancela o min-width:760px das tabelas da interface, que
+     estourava a largura útil do A4 (186mm com margem de 12mm) */
+  .lp-tab{width:100%;max-width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;font-size:10px}
+  .orc-doc .lp-tab th,.orc-doc .lp-tab td{border:1px solid #cbd5e1;padding:3px 5px;text-align:left;overflow-wrap:anywhere;word-break:break-word;vertical-align:top}
+  .orc-doc .lp-tab th{font-size:9.5px;letter-spacing:0}
+  .orc-doc .lp-tab td{font-size:10px} /* sem isto herdava os 13,4px do .orc-doc td */
+  .lp-tab tbody tr:nth-child(even){background:#f8fafc}
+  /* Lista de clientes: #/nome/empresa/telefone/e-mail/status/follow-up */
+  .lp-tab th:nth-child(1),.lp-tab td:nth-child(1){width:4%}
+  .lp-tab th:nth-child(2),.lp-tab td:nth-child(2){width:18%}
+  .lp-tab th:nth-child(3),.lp-tab td:nth-child(3){width:19%}
+  .lp-tab th:nth-child(4),.lp-tab td:nth-child(4){width:14%}
+  .lp-tab th:nth-child(5),.lp-tab td:nth-child(5){width:22%}
+  .lp-tab th:nth-child(6),.lp-tab td:nth-child(6){width:11%}
+  .lp-tab th:nth-child(7),.lp-tab td:nth-child(7){width:12%}
+  /* Lista de orçamentos (tem linha de total com colspan): #/número/data/cliente/itens/status/total */
+  .lp-tab:has(td[colspan="6"]) th:nth-child(2),.lp-tab:has(td[colspan="6"]) td:nth-child(2){width:14%}
+  .lp-tab:has(td[colspan="6"]) th:nth-child(3),.lp-tab:has(td[colspan="6"]) td:nth-child(3){width:11%}
+  .lp-tab:has(td[colspan="6"]) th:nth-child(4),.lp-tab:has(td[colspan="6"]) td:nth-child(4){width:27%}
+  .lp-tab:has(td[colspan="6"]) th:nth-child(5),.lp-tab:has(td[colspan="6"]) td:nth-child(5){width:7%}
+  .lp-tab:has(td[colspan="6"]) th:nth-child(6),.lp-tab:has(td[colspan="6"]) td:nth-child(6){width:23%}
+  .lp-tab:has(td[colspan="6"]) th:nth-child(7),.lp-tab:has(td[colspan="6"]) td:nth-child(7){width:14%}
   .lp-tab th{background:#f1f5f9}
 }
 /* Recibo */
@@ -908,6 +929,118 @@ body.modo-publico{background:#f1f5f9;padding:20px 0}
 .orc-doc .orc-orcamento .orc-assin-bloco{border-top:1px solid #000;padding-top:3px;min-width:220px;text-align:center;font-size:10.5px}
 .orc-doc .orc-orcamento .assin-img{width:100%;max-width:170px;height:auto;display:block;margin:0 auto 2px}
 .orc-doc .assin-img{width:100%;max-width:210px;height:auto;display:block;margin:0 auto 2px}
+/* ----- Contenção dos documentos (tela, link público e impressão) -----
+   Nada pode passar da largura disponível: palavra longa sem espaço (e-mail,
+   site, chave de 44 dígitos, linha digitável) quebra com overflow-wrap:anywhere
+   (que também reduz o min-content), tabela de documento ignora o
+   min-width:760px das tabelas da interface e bloco flex encolhe (min-width:0)
+   em vez de empurrar o documento para fora da margem. */
+.orc-doc{width:100%;max-width:100%;overflow-wrap:break-word}
+.orc-doc img{max-width:100%;height:auto}
+.orc-doc a{overflow-wrap:anywhere}
+.orc-doc table{max-width:100%;min-width:0}
+.orc-doc th,.orc-doc td{overflow-wrap:anywhere;word-break:break-word;vertical-align:top}
+/* td.num é a coluna de valor do link público; sem isto herdava o .num do
+   título (19px) e desalinhava a tabela */
+.orc-doc td.num,.orc-doc th.num{text-align:right;white-space:nowrap;font-size:inherit;font-weight:400;letter-spacing:normal}
+.orc-doc .topo>*{min-width:0}
+.orc-doc .marca-doc{min-width:0;flex:1 1 0}
+.orc-doc .marca-txt{overflow-wrap:anywhere}
+.orc-doc .doc-logo{max-width:min(132px,100%);max-height:64px;object-fit:contain}
+.orc-doc .doc-titulo,.orc-doc .emissor{min-width:0;flex:0 1 auto;max-width:48%;text-align:right;overflow-wrap:anywhere}
+.orc-doc .doc-titulo .t{font-size:15px;font-weight:800;letter-spacing:.5px}
+.orc-doc .doc-titulo .n{font-size:19px;font-weight:800;letter-spacing:.5px}
+.orc-doc .badge,.orc-doc .selo{white-space:normal}
+.orc-doc .doc-info{margin-bottom:12px;font-size:12.8px;line-height:1.55;overflow-wrap:anywhere}
+.orc-doc .duas>*{min-width:0;max-width:100%}
+.orc-doc .bloco{flex:1 1 0;overflow-wrap:anywhere}
+.orc-doc .tot-line{flex-wrap:wrap}
+.orc-doc .tot-line>*{min-width:0;overflow-wrap:anywhere}
+.orc-doc .obs,.orc-doc .ct-clausulas{overflow-wrap:anywhere}
+.orc-doc .rodape-doc{overflow-wrap:anywhere}
+.orc-doc .rodape-contato span{white-space:normal;max-width:100%}
+.orc-doc .assinaturas{flex-wrap:wrap}
+.orc-doc .assinaturas>div{min-width:0;overflow-wrap:anywhere}
+.orc-doc .assin-img{max-width:min(210px,100%)}
+.orc-doc .os-assinatura-impressa{max-width:min(220px,100%)}
+.orc-doc .os-doc-fotos figure{min-width:0}
+.orc-doc .os-doc-fotos figcaption{overflow-wrap:anywhere}
+/* Qualidade de leitura: algarismos alinhados (pt-BR), zebra discreta nas
+   tabelas longas e célula vazia sem colapsar a linha */
+.orc-doc table,.orc-doc .tot-line,.orc-doc .orc-orcamento .orc-totais,.rc-num,.lp-tab{font-variant-numeric:tabular-nums}
+.orc-doc tbody tr:nth-child(even){background:#f8fafc}
+.orc-doc .orc-orcamento tbody tr:nth-child(even){background:#fafafa}
+.orc-doc td:empty::after{content:"\00a0"}
+.orc-doc .doc-info h1{font-size:18px;line-height:1.25;margin-bottom:6px}
+.orc-doc .doc-info p{margin:3px 0}
+.orc-doc .doc-info .mini{display:block;background:#f8fafc;border-radius:6px;padding:6px 8px;margin-top:6px;line-height:1.5}
+.orc-doc .ct-clausulas{hyphens:auto}
+.rc-txt{text-align:left;line-height:1.65}
+.orc-doc .tot-line.geral b{white-space:nowrap}
+/* Tabelas de documento com colunas em % (layout fixo): a descrição não
+   espreme qtd/valores e coluna curta (data, status) não quebra no meio.
+   A contagem de colunas é detectada por nth-last-child no cabeçalho. */
+.orc-doc table{table-layout:fixed}
+.orc-doc th:nth-child(1):nth-last-child(4),.orc-doc td:nth-child(1):nth-last-child(4){width:55%}
+.orc-doc th:nth-child(2):nth-last-child(3),.orc-doc td:nth-child(2):nth-last-child(3){width:10%}
+.orc-doc th:nth-child(3):nth-last-child(2),.orc-doc td:nth-child(3):nth-last-child(2){width:17%}
+.orc-doc th:nth-child(4):nth-last-child(1),.orc-doc td:nth-child(4):nth-last-child(1){width:18%}
+.orc-doc th:nth-child(1):nth-last-child(5),.orc-doc td:nth-child(1):nth-last-child(5){width:15%}
+.orc-doc th:nth-child(2):nth-last-child(4),.orc-doc td:nth-child(2):nth-last-child(4){width:38%}
+.orc-doc th:nth-child(3):nth-last-child(3),.orc-doc td:nth-child(3):nth-last-child(3){width:12%}
+.orc-doc th:nth-child(4):nth-last-child(2),.orc-doc td:nth-child(4):nth-last-child(2){width:20%}
+.orc-doc th:nth-child(5):nth-last-child(1),.orc-doc td:nth-child(5):nth-last-child(1){width:15%}
+/* Orçamento em blocos: colunas fixas em % para a descrição não espremer
+   quantidade/unidade/valores nem os valores empurrarem a tabela */
+.orc-doc .orc-orcamento .orc-head>*{min-width:0}
+.orc-doc .orc-orcamento .orc-head-left{flex:1 1 0}
+.orc-doc .orc-orcamento .orc-head-right{flex:0 1 auto;max-width:44%;overflow-wrap:anywhere}
+.orc-doc .orc-orcamento .orc-logo{max-width:min(96px,100%)}
+.orc-doc .orc-orcamento .orc-emp,.orc-doc .orc-orcamento .orc-emp-nome,.orc-doc .orc-orcamento .orc-emp-info{overflow-wrap:anywhere}
+.orc-doc .orc-orcamento .orc-bloco-corpo{overflow-wrap:anywhere}
+.orc-doc .orc-orcamento table{table-layout:fixed}
+.orc-doc .orc-orcamento th:nth-child(1),.orc-doc .orc-orcamento td:nth-child(1){width:46%}
+.orc-doc .orc-orcamento th:nth-child(2),.orc-doc .orc-orcamento td:nth-child(2){width:10%}
+.orc-doc .orc-orcamento th:nth-child(3),.orc-doc .orc-orcamento td:nth-child(3){width:8%}
+.orc-doc .orc-orcamento th:nth-child(4),.orc-doc .orc-orcamento td:nth-child(4){width:18%}
+.orc-doc .orc-orcamento th:nth-child(5),.orc-doc .orc-orcamento td:nth-child(5){width:18%}
+.orc-doc .orc-orcamento .orc-totais{min-width:min(240px,100%);max-width:min(340px,100%)}
+.orc-doc .orc-orcamento .orc-tot-linha>*{min-width:0;overflow-wrap:anywhere}
+.orc-doc .orc-orcamento .orc-tot-linha>span:last-child{text-align:right}
+.orc-doc .orc-orcamento .orc-obs-corpo,.orc-doc .orc-orcamento .orc-pagto-corpo,.orc-doc .orc-orcamento .orc-rodape{overflow-wrap:anywhere}
+.orc-doc .orc-orcamento .orc-assin-bloco{min-width:min(220px,100%);max-width:100%;overflow-wrap:anywhere}
+.orc-doc .orc-orcamento .assin-img{max-width:min(170px,100%)}
+/* Relação de contratos (6 col.) e relatório do contador (8 col.): fonte e
+   respiro menores e colunas em % para data/valor/status não partirem */
+.orc-doc .tab-doc{font-size:10px}
+.orc-doc .tab-doc th{padding:5px 5px;font-size:9.5px;letter-spacing:0}
+.orc-doc .tab-doc td{padding:4px 5px;font-size:10px}
+.orc-doc .tab-doc th:nth-child(1):nth-last-child(6),.orc-doc .tab-doc td:nth-child(1):nth-last-child(6){width:25%}
+.orc-doc .tab-doc th:nth-child(2):nth-last-child(5),.orc-doc .tab-doc td:nth-child(2):nth-last-child(5){width:29%}
+.orc-doc .tab-doc th:nth-child(3):nth-last-child(4),.orc-doc .tab-doc td:nth-child(3):nth-last-child(4){width:12%}
+.orc-doc .tab-doc th:nth-child(4):nth-last-child(3),.orc-doc .tab-doc td:nth-child(4):nth-last-child(3){width:11%}
+.orc-doc .tab-doc th:nth-child(5):nth-last-child(2),.orc-doc .tab-doc td:nth-child(5):nth-last-child(2){width:12%}
+.orc-doc .tab-doc th:nth-child(6):nth-last-child(1),.orc-doc .tab-doc td:nth-child(6):nth-last-child(1){width:11%}
+.orc-doc .tab-doc th:nth-child(1):nth-last-child(8),.orc-doc .tab-doc td:nth-child(1):nth-last-child(8){width:7%}
+.orc-doc .tab-doc th:nth-child(2):nth-last-child(7),.orc-doc .tab-doc td:nth-child(2):nth-last-child(7){width:16%}
+.orc-doc .tab-doc th:nth-child(3):nth-last-child(6),.orc-doc .tab-doc td:nth-child(3):nth-last-child(6){width:20%}
+.orc-doc .tab-doc th:nth-child(4):nth-last-child(5),.orc-doc .tab-doc td:nth-child(4):nth-last-child(5){width:11%}
+.orc-doc .tab-doc th:nth-child(5):nth-last-child(4),.orc-doc .tab-doc td:nth-child(5):nth-last-child(4){width:10%}
+.orc-doc .tab-doc th:nth-child(6):nth-last-child(3),.orc-doc .tab-doc td:nth-child(6):nth-last-child(3){width:9%}
+.orc-doc .tab-doc th:nth-child(7):nth-last-child(2),.orc-doc .tab-doc td:nth-child(7):nth-last-child(2){width:11%}
+.orc-doc .tab-doc th:nth-child(8):nth-last-child(1),.orc-doc .tab-doc td:nth-child(8):nth-last-child(1){width:16%}
+.orc-doc .tab-doc th:nth-child(4):nth-last-child(5){text-align:right}
+/* Recibo (orçamento e mensalidade de contrato) */
+.recibo{width:100%;max-width:100%;overflow-wrap:break-word}
+.recibo img{max-width:100%;height:auto}
+.rc-topo{flex-wrap:wrap}
+.rc-topo>*{min-width:0}
+.rc-marca{flex:1 1 0}
+.rc-marca>div{min-width:0;overflow-wrap:anywhere}
+.rc-logo{max-width:min(96px,100%)}
+.rc-valor{flex:0 1 auto;max-width:48%;overflow-wrap:anywhere}
+.rc-txt,.rc-titulo,.rc-local{overflow-wrap:anywhere}
+.rc-assin>div{min-width:min(280px,100%);max-width:100%;overflow-wrap:anywhere}
 /* Captura de assinatura */
 .assin-area{position:relative;border:2px dashed var(--borda);border-radius:12px;background:#fff;overflow:hidden;touch-action:none}
 .assin-area canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
@@ -917,7 +1050,25 @@ body.modo-publico{background:#f1f5f9;padding:20px 0}
 .aviso-assinado{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:8px}
 body.tema-escuro .assin-area,body.tema-escuro .assin-preview{background:#0d1728;border-color:#334155}
 @media print{
+  html,body{margin:0;padding:0;background:#fff}
   body{background:#fff}
+  body.modo-publico{padding:0}
+  /* Link público impresso/salvo em PDF: sem o respiro da tela (padding da
+     página e da moldura do documento), para usar a largura útil inteira */
+  body.modo-publico .pub-wrap{max-width:100%;padding:0}
+  body.modo-publico .orc-doc{padding:0 !important;border:none !important;border-radius:0 !important;box-shadow:none !important}
+  #areaImpressao{width:100%;max-width:100%}
+  .orc-doc.orc-print{width:100%;max-width:100%;margin:0;padding:0;border:none;box-shadow:none}
+  .orc-doc .bloco,.orc-doc .orc-orcamento .orc-bloco{min-width:0}
+  /* Cabeçalho da tabela repete a cada página; linha e blocos de
+     título/total/assinatura não partem no meio */
+  .orc-doc thead{display:table-header-group}
+  .orc-doc tfoot{display:table-footer-group}
+  .orc-doc tr{break-inside:avoid;page-break-inside:avoid}
+  .orc-doc .topo,.orc-doc .orc-head,.orc-doc .rc-topo,.orc-doc .assinaturas,.orc-doc .orc-assin-linha,.orc-doc .orc-totais-wrap,.orc-doc .tot-line,.orc-doc .os-doc-fotos figure{break-inside:avoid;page-break-inside:avoid}
+  .orc-doc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .orc-doc .doc-info h1,.lista-print h1{break-after:avoid;page-break-after:avoid}
+  .orc-doc .orc-orcamento .orc-pagto,.orc-doc .rodape-doc{break-inside:avoid;page-break-inside:avoid}
   body.imprimindo .app,body.imprimindo .overlay,body.imprimindo #toast,body.imprimindo .fab-novo,body.imprimindo .fab-hoje{display:none !important}
   body.imprimindo #areaImpressao{display:block !important}
   /* Impressão pelo Ctrl+P (PC): havendo um documento na área de impressão, sai só o
@@ -928,10 +1079,19 @@ body.tema-escuro .assin-area,body.tema-escuro .assin-preview{background:#0d1728;
   .pub-acoes{display:none !important}
   #pubAssBox{display:none !important}
   .pub-wrap{padding-bottom:20px !important}
-  @page{margin:14mm}
+  /* Sem size:A4 de propósito: o cupom injeta @page{size:8cm/5,8cm auto} e,
+     se o navegador ignorar o "auto", um size:A4 aqui forçaria folha A4 na
+     bobina. A margem basta — o documento ocupa 100% da largura útil de
+     qualquer papel escolhido na janela de impressão. */
+  @page{margin:12mm}
 }
 /* Impressão em cupom (bobina térmica 80mm/58mm) */
-body.imprimir-cupom .orc-doc.orc-print{width:auto;max-width:none}
+/* O estilo injetado pelo imprimirCupom põe #areaImpressao com a largura da
+   bobina (8cm/5,8cm), mas a área útil é a bobina menos as margens de 3mm do
+   @page dele: sem este teto, o documento passava ~6mm da margem e cortava.
+   width:100% = largura útil (74mm na 80mm, 52mm na 58mm). */
+body.imprimir-cupom #areaImpressao{width:100% !important;max-width:100% !important}
+body.imprimir-cupom .orc-doc.orc-print{width:100%;max-width:100%}
 body.imprimir-cupom #areaImpressao .orc-doc{font-size:11.5px}
 body.imprimir-cupom #areaImpressao .topo{flex-direction:column;gap:4px;align-items:flex-start}
 body.imprimir-cupom #areaImpressao .doc-logo{max-width:130px}
@@ -945,6 +1105,32 @@ body.imprimir-cupom #areaImpressao .obs{padding:5px 6px;font-size:10.5px}
 body.imprimir-cupom #areaImpressao .tot-line.geral b{font-size:13px}
 body.imprimir-cupom .itens th.col-desc-item,body.imprimir-cupom .itens td.col-desc-item,
 body.imprimir-cupom .itens th.col-unit,body.imprimir-cupom .itens td.col-unit{display:none}
+/* Cabeçalho empilhado na bobina: logo, dados da empresa e título, cada um
+   na largura inteira (lado a lado não cabe em 58mm) */
+body.imprimir-cupom #areaImpressao .topo>*{flex:none;width:100%;max-width:100%}
+body.imprimir-cupom #areaImpressao .marca-doc{flex:none;flex-direction:column;gap:4px;width:100%}
+body.imprimir-cupom #areaImpressao .marca-txt{flex:none;width:100%}
+body.imprimir-cupom #areaImpressao .marca-txt>div:first-child{font-size:13px !important}
+body.imprimir-cupom #areaImpressao .doc-info{font-size:11px}
+body.imprimir-cupom #areaImpressao .doc-logo{width:auto;max-width:min(130px,100%)}
+body.imprimir-cupom #areaImpressao .doc-titulo,body.imprimir-cupom #areaImpressao .emissor{text-align:left}
+body.imprimir-cupom #areaImpressao .duas{gap:6px}
+body.imprimir-cupom #areaImpressao .bloco,body.imprimir-cupom #areaImpressao .orc-orcamento .orc-bloco{min-width:0;flex-basis:100%}
+body.imprimir-cupom #areaImpressao .orc-orcamento .orc-totais{min-width:0;width:100%}
+/* Na bobina o valor pode quebrar em vez de sair da margem (58mm é estreita) */
+body.imprimir-cupom #areaImpressao .doc-titulo,body.imprimir-cupom #areaImpressao .emissor{max-width:none}
+body.imprimir-cupom #areaImpressao table{table-layout:fixed}
+body.imprimir-cupom #areaImpressao th:nth-child(1),body.imprimir-cupom #areaImpressao td:nth-child(1){width:38%}
+body.imprimir-cupom #areaImpressao th:nth-child(2),body.imprimir-cupom #areaImpressao td:nth-child(2){width:10%}
+body.imprimir-cupom #areaImpressao th:nth-child(3),body.imprimir-cupom #areaImpressao td:nth-child(3){width:26%}
+body.imprimir-cupom #areaImpressao th:nth-child(4),body.imprimir-cupom #areaImpressao td:nth-child(4){width:26%}
+body.imprimir-cupom #areaImpressao table th{font-size:9.5px;letter-spacing:0}
+body.imprimir-cupom #areaImpressao table td{font-size:10px}
+body.imprimir-cupom #areaImpressao .tot-line.geral b{white-space:normal}
+body.imprimir-cupom #areaImpressao .num-c,body.imprimir-cupom #areaImpressao td.num,body.imprimir-cupom #areaImpressao th.num{white-space:normal;overflow-wrap:anywhere}
+body.imprimir-cupom #areaImpressao .tot-line{gap:8px}
+body.imprimir-cupom #areaImpressao .rodape-contato{justify-content:flex-start}
+body.imprimir-cupom #areaImpressao .rc-assin>div,body.imprimir-cupom #areaImpressao .orc-orcamento .orc-assin-bloco{min-width:0}
 
 /* ---------- Responsivo ---------- */
 @media (max-width:900px){
