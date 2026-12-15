@@ -315,6 +315,8 @@ function normalizar(d){
   if(!Array.isArray(d.auditoria)) d.auditoria = [];
   if(!d.emissor || typeof d.emissor!=='object') d.emissor = emissorVazio();
   else { ['site','instagram','cnpj','ie','im','regime','cnae','codMun','cep','uf','cidade','bairro','numero','chavePix','nomePix','cidadePix'].forEach(k=>{ if(typeof d.emissor[k]!=='string') d.emissor[k]=''; }); }
+  /* Chave Pix da Suport Max = CNPJ da empresa (informado pelo dono); só preenche se estiver vazia. */
+  if(!d.emissor.chavePix) d.emissor.chavePix = '64103177000104';
   if(typeof d.seqOrc!=='number') d.seqOrc = 0;
   if(typeof d.seqOS!=='number') d.seqOS = 0;
   if(typeof d.seqCT!=='number') d.seqCT = 0;
