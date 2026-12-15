@@ -167,7 +167,8 @@ test('mobile quotation and service-order cards keep primary actions together', (
     precisaNF: () => false,
     badgeNF: () => '',
     seloArquivado: () => '',
-    podeMarcarNF: () => false
+    podeMarcarNF: () => false,
+    orcAprovadoOuAguardandoPagamento: (o) => !!o && (o.status === 'aprovado' || o.status === 'aguardando_pagamento')
   };
   runInNewContext(
     `${getFunction('cardsOrcHTML')}\nglobalThis.resultado = cardsOrcHTML();`,
@@ -420,6 +421,11 @@ test('financial summaries distinguish forecast, near-term receivables, and amoun
   const app = read('CRM-basico.js');
   const match = app.match(/^function resumoCaixa\(\)\s*\{[\s\S]*?^\}/m);
   assert.ok(match, 'Expected resumoCaixa to exist');
+  const helpers = ['orcAprovadoOuAguardandoPagamento', 'orcVendaFechada'].map((nome) => {
+    const m = app.match(new RegExp(`^function ${nome}\\([^\\n]*\\)\\s*\\{[\\s\\S]*?^\\}`, 'm'));
+    assert.ok(m, `Expected ${nome} to exist`);
+    return m[0];
+  }).join('\n');
   const context = {
     listaOrcamentos: () => [
       { status: 'aprovado', total: 100, recebido: 30 },
@@ -437,7 +443,7 @@ test('financial summaries distinguish forecast, near-term receivables, and amoun
     hojeISO: () => '2026-12-10',
     pagamentosDe: () => []
   };
-  runInNewContext(`${match[0]}\nglobalThis.resultado = resumoCaixa();`, context);
+  runInNewContext(`${helpers}\n${match[0]}\nglobalThis.resultado = resumoCaixa();`, context);
 
   assert.equal(context.resultado.previsto, 150);
   assert.equal(context.resultado.recebido, 80);

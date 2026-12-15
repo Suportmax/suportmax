@@ -49,8 +49,17 @@ const STATUS_ORC = [
   {id:'enviado',  label:'Enviado',  cor:'#2563eb'},
   {id:'aguardando', label:'Aguardando aprovação do cliente', cor:'#f59e0b'},
   {id:'aprovado', label:'Aprovado', cor:'#10b981'},
+  {id:'aguardando_pagamento', label:'Aguardando pagamento', cor:'#ea580c'},
   {id:'recusado', label:'Recusado', cor:'#ef4444'}
 ];
+/* "Aguardando pagamento" é venda aprovada/fechada, só falta receber:
+   conta como aprovado nos totais e libera OS/NF/XML/recibo como o aprovado. */
+function orcAprovadoOuAguardandoPagamento(o){
+  return !!o && (o.status==='aprovado' || o.status==='aguardando_pagamento');
+}
+function orcVendaFechada(o){
+  return orcAprovadoOuAguardandoPagamento(o) || (!!o && o.status==='entregue');
+}
 
 const TIPOS_CONTATO = ['Ligação','WhatsApp','E-mail','Reunião','Visita','Follow-up','Outro'];
 const ICONES_TIPO = {'Ligação':'📞','WhatsApp':'💬','E-mail':'✉️','Reunião':'🤝','Visita':'🚶','Follow-up':'⏰','Outro':'📝'};
@@ -391,7 +400,7 @@ function pagoOrc(o){ return pagamentosDe(o).reduce((s,p)=>s+(Number(p.valor)||0)
 function abertoOrc(o){ return Math.max(0, +(totalOrc(o) - pagoOrc(o)).toFixed(2)); }
 function orcQuitado(o){ return totalOrc(o) > 0 && pagoOrc(o) >= totalOrc(o) - 0.005; }
 function statusFin(o){
-  if(o.status!=='aprovado' && o.status!=='entregue') return 'na';
+  if(!orcVendaFechada(o)) return 'na';
   if(orcQuitado(o)) return 'pago';
   if(pagoOrc(o) > 0) return 'parcial';
   return 'aberto';
@@ -410,7 +419,7 @@ function contasReceber(){
     .sort((a,b)=>String(a.venc).localeCompare(String(b.venc)));
 }
 function resumoCaixa(){
-  const orcs = listaOrcamentos().filter(o=>o.status==='aprovado'||o.status==='entregue');
+  const orcs = listaOrcamentos().filter(orcVendaFechada);
   const recebido = orcs.reduce((s,o)=>s+pagoOrc(o),0);
   const aberto = orcs.reduce((s,o)=>s+abertoOrc(o),0);
   const vencido = contasReceber().filter(c=>c.vencido).reduce((s,c)=>s+c.aberto,0);
@@ -1916,7 +1925,7 @@ function resumoOrcCliente(clienteId){
   return {
     qtd: os.length,
     total: os.reduce((s,o)=>s+totalOrc(o),0),
-    aprov: os.filter(o=>o.status==='aprovado').reduce((s,o)=>s+totalOrc(o),0)
+    aprov: os.filter(orcAprovadoOuAguardandoPagamento).reduce((s,o)=>s+totalOrc(o),0)
   };
 }
 
@@ -2436,7 +2445,7 @@ function resumoMensalCard(){
   const mes = hojeISO().slice(0,7);
   const orcs = listaOrcamentos();
   const doMes = orcs.filter(o=>String(o.data||'').slice(0,7)===mes);
-  const aprovMes = doMes.filter(o=>o.status==='aprovado'||o.status==='entregue');
+  const aprovMes = doMes.filter(orcVendaFechada);
   const vendasMes = listaOrdens().filter(o=>o.status==='vendida' && String(dataVendaOS(o)||'').slice(0,7)===mes);
   const fatVendasMes = vendasMes.reduce((s,o)=>s+valorVendaOS(o),0);
   const fatMes = aprovMes.reduce((s,o)=>s+totalOrc(o),0) + fatVendasMes;
@@ -3866,7 +3875,7 @@ function perguntarProximoPasso(id, de){
   if(!c) return;
   const ganhou = c.status==='fechado';
   const aberto = (db.orcamentos||[]).filter(o=>o.clienteId===c.id && (o.status==='rascunho'||o.status==='enviado'));
-  const fechados = (db.orcamentos||[]).filter(o=>o.clienteId===c.id && (o.status==='aprovado'||o.status==='entregue'));
+  const fechados = (db.orcamentos||[]).filter(o=>o.clienteId===c.id && orcVendaFechada(o));
   const sugerido = aberto.length ? aberto.reduce((s,o)=>s+totalOrc(o),0) : (fechados.length ? fechados.reduce((s,o)=>s+totalOrc(o),0) : 0);
   abrirModal(`
     <div class="modal-h"><h2>${ganhou?'🎉 Negócio ganho!':'😔 Negócio perdido'}</h2><button type="button" class="x" data-fechar>×</button></div>
@@ -4420,7 +4429,7 @@ function htmlOrcamentos(){
   const arquivados = orcsArquivados();
   const abaArquivados = filtroOrc.aba==='arquivados';
   const abertos = orcs.filter(o=>o.status==='rascunho'||o.status==='enviado');
-  const aprovados = orcs.filter(o=>o.status==='aprovado');
+  const aprovados = orcs.filter(orcAprovadoOuAguardandoPagamento);
   const recusados = orcs.filter(o=>o.status==='recusado');
   const valorAberto = abertos.reduce((s,o)=>s+totalOrc(o),0);
   const valorAprov = aprovados.reduce((s,o)=>s+totalOrc(o),0);
@@ -4431,7 +4440,7 @@ function htmlOrcamentos(){
       ${stat('Arquivados', arquivados.length, '📦')}
       ${stat('Valor arquivado', brl(valorArquivado), '💰')}
       ${stat('Serviços concluídos', arquivados.filter(o=>o.arquivadoOS).length, '🛠️')}
-      ${stat('Aprovados', arquivados.filter(o=>o.status==='aprovado').length, '✅')}
+      ${stat('Aprovados', arquivados.filter(orcAprovadoOuAguardandoPagamento).length, '✅')}
     ` : `
       ${stat('Orçamentos', orcs.length, '🧾')}
       ${stat('Em aberto', abertos.length, '📤')}
@@ -4516,7 +4525,7 @@ function tabelaOrcHTML(){
         <button class="icon-btn" title="Link público para o cliente" data-act="orc-link" data-id="${o.id}">🔗</button>
         <button class="icon-btn" title="Registrar acompanhamento e preparar WhatsApp" data-act="orc-zap-fup" data-id="${o.id}">🔔</button>
         <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF no WhatsApp" data-act="orc-pdf-zap" data-id="${o.id}">📄</button>
-        <button class="icon-btn${o.status==='aprovado'?' ok-on':''}" title="${o.status==='aprovado'?'Gerar ordem de serviço':'Só em orçamentos aprovados'}" data-act="orc-os" data-id="${o.id}" style="${o.status==='aprovado'?'':'opacity:.35'}">🛠️</button>
+        <button class="icon-btn${orcAprovadoOuAguardandoPagamento(o)?' ok-on':''}" title="${orcAprovadoOuAguardandoPagamento(o)?'Gerar ordem de serviço':'Só em orçamentos aprovados ou aguardando pagamento'}" data-act="orc-os" data-id="${o.id}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.35'}">🛠️</button>
         <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
         <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
         ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="orc-sebrae" data-id="${o.id}">🧾</button>`:''}
@@ -4553,7 +4562,7 @@ function cardsOrcHTML(){
         <div class="mobile-action-menu">
           <button class="btn sm ghost" data-act="orc-link" data-id="${id}">🔗 Link público</button>
           <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Acompanhar / WhatsApp</button>
-          <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${o.status==='aprovado'?'':'opacity:.5'}">🛠️ Gerar ordem</button>
+          <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.5'}">🛠️ Gerar ordem</button>
           <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
           ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${id}">⚡ Pix</button>`:''}
         <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
@@ -5210,8 +5219,8 @@ function verOrc(id){
       <button type="button" class="btn ghost" id="btnAssinarOrc">✍️ ${o.assinatura?'Ver assinatura':'Assinar'}</button>
       <button type="button" class="btn ghost" id="btnContratoOrc">📜 Contrato</button>
       <button type="button" class="btn ghost" data-act="orc-copiar" data-id="${o.id}">📋 Copiar texto</button>
-      ${(o.status==='aprovado'||o.status==='entregue'||o.status==='fechado'||o.status==='venda'||o.status==='concluida'||o.status==='convertido')?`<button type="button" class="btn ghost" id="btnNfeXml">📄 Gerar XML p/ UniNFe</button>`:''}
-      ${(o.status==='aprovado'||o.status==='entregue')?`<button type="button" class="btn ghost" id="btnRecibo">🧾 Recibo</button>`:''}
+      ${(orcAprovadoOuAguardandoPagamento(o)||o.status==='entregue'||o.status==='fechado'||o.status==='venda'||o.status==='concluida'||o.status==='convertido')?`<button type="button" class="btn ghost" id="btnNfeXml">📄 Gerar XML p/ UniNFe</button>`:''}
+      ${orcVendaFechada(o)?`<button type="button" class="btn ghost" id="btnRecibo">🧾 Recibo</button>`:''}
       <button type="button" class="btn ok" data-act="orc-mail" data-id="${o.id}">✉️ E-mail</button>
       <button type="button" class="btn ok" data-act="orc-zap" data-id="${o.id}">💬 WhatsApp</button>
       <button type="button" class="btn ok" data-act="orc-pdf-zap" data-id="${o.id}">📄 Enviar PDF no WhatsApp</button>
@@ -6588,7 +6597,7 @@ function badgeNF(o){
     ? `<span class="badge" style="--c:#10b981">NF emitida${nfDe(o).numero?' · '+esc(nfDe(o).numero):''}</span>`
     : `<span class="badge" style="--c:#f59e0b">NF pendente</span>`;
 }
-function podeMarcarNF(o){ return o && (o.status==='aprovado' || o.status==='aguardando'); }
+function podeMarcarNF(o){ return o && (orcAprovadoOuAguardandoPagamento(o) || o.status==='aguardando'); }
 
 /* =========================================================
    EMISSOR SEBRAE (integração assistida, gratuita)
@@ -7152,7 +7161,7 @@ function formOrdem(id){
     .map(f=>({...f,id:f.id||uid(),etapa:f.etapa==='depois'?'depois':'antes'})):[];
   const fotosPendentes=[];
   const clientes = db.clientes.slice().sort(ordenarPorNome);
-  const orcsAprov = listaOrcamentos().filter(o=>o.status==='aprovado');
+  const orcsAprov = listaOrcamentos().filter(orcAprovadoOuAguardandoPagamento);
   const UN = ['un','cx','kg','m','m²','h','hora','serviço','pacote'];
 
   abrirModal(`
@@ -7877,7 +7886,7 @@ function verComprovanteOS(id){
 /* Converte um orçamento aprovado em ordem de serviço */
 function converterOrcEmOS(orcId){
   const o = buscarOrc(orcId); if(!o) return;
-  if(o.status!=='aprovado'){ toast('Só é possível gerar OS de orçamentos Aprovados.','erro'); return; }
+  if(!orcAprovadoOuAguardandoPagamento(o)){ toast('Só é possível gerar OS de orçamentos Aprovados ou Aguardando pagamento.','erro'); return; }
   if(o.aguardandoAprovacaoCliente){ o.aguardandoAprovacaoCliente=false; }
   const existente = osDeOrcamento(o.id);
   if(existente){
@@ -7958,7 +7967,7 @@ function enviarFollowupZap(id, ehCliente){
 }
 function acompanhamentoOrcPendente(o){
   const acompanhamento=o&&o.acompanhamento;
-  if(!acompanhamento||!acompanhamento.proximoContato||['aprovado','entregue','recusado','cancelado'].includes(o.status)) return false;
+  if(!acompanhamento||!acompanhamento.proximoContato||['aprovado','aguardando_pagamento','entregue','recusado','cancelado'].includes(o.status)) return false;
   const dias=diasAte(acompanhamento.proximoContato);
   return Number.isFinite(dias)&&dias<=0;
 }
@@ -8028,13 +8037,13 @@ function validadeInfo(o){
 function seloValidade(o){
   const v = validadeInfo(o);
   if(!v) return '';
-  if(o.status==='aprovado'||o.status==='recusado') return '';
+  if(orcAprovadoOuAguardandoPagamento(o)||o.status==='recusado') return '';
   return `<span class="selo ${v.tipo}">${v.label}</span>`;
 }
 function orcamentosVencendo(dias){
   dias = dias||5;
   return listaOrcamentos().filter(o=>{
-    if(o.status==='aprovado'||o.status==='recusado') return false;
+    if(orcAprovadoOuAguardandoPagamento(o)||o.status==='recusado') return false;
     const v = validadeInfo(o);
     return v && v.dias<=dias;
   });
@@ -9256,7 +9265,7 @@ function htmlFinanceiro(){
   const manualMes = resumoLancamentos('mes');
   /* Pagamentos recebidos no mês APENAS de orçamentos com OS fechada ou sem OS vinculada */
   const recebMesFechado = listaOrcamentos().filter(o=>{
-    if(o.status!=='aprovado' && o.status!=='entregue') return false;
+    if(!orcVendaFechada(o)) return false;
     const osv = (db.ordens||[]).find(x=>x.orcamentoId===o.id);
     if(osv && osv.status!=='vendida' && osv.status!=='concluida') return false;
     return true;
@@ -10288,7 +10297,7 @@ function htmlRelatorios(){
   const ordensComLucro = relOrdensComLucro();
   const totalVendas = vendas.reduce((s,o)=>s+valorVendaOS(o),0);
   const total = os.reduce((s,o)=>s+totalOrc(o),0) + totalVendas;
-  const aprov = os.filter(o=>o.status==='aprovado');
+  const aprov = os.filter(orcAprovadoOuAguardandoPagamento);
   const totalAprov = aprov.reduce((s,o)=>s+totalOrc(o),0) + totalVendas;
   const qtdAprov = aprov.length + vendas.length;
   const ticket = qtdAprov ? totalAprov/qtdAprov : 0;
@@ -10302,7 +10311,7 @@ function htmlRelatorios(){
     const chave = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     meses[chave] = {valor:0, qtd:0, label: d.toLocaleDateString('pt-BR',{month:'short'}).replace('.','') + '/' + String(d.getFullYear()).slice(2)};
   }
-  os.filter(o=>o.status==='aprovado').forEach(o=>{
+  os.filter(orcAprovadoOuAguardandoPagamento).forEach(o=>{
     const chave = String(o.data||'').slice(0,7);
     if(meses[chave]){ meses[chave].valor += totalOrc(o); meses[chave].qtd++; }
   });
@@ -10317,7 +10326,7 @@ function htmlRelatorios(){
   /* Lucro real por mês (aprovados): faturamento - custo (itens + frete) */
   const lucroMeses = {};
   Object.keys(meses).forEach(k=>{ lucroMeses[k] = {receita:0, custo:0, lucro:0, qtd:0, label:meses[k].label}; });
-  os.filter(o=>o.status==='aprovado').forEach(o=>{
+  os.filter(orcAprovadoOuAguardandoPagamento).forEach(o=>{
     const chave = String(o.data||'').slice(0,7);
     if(!lucroMeses[chave]) return;
     const rec = totalOrc(o);
@@ -10388,7 +10397,7 @@ function htmlRelatorios(){
   const valorComissao = totalAprov * comissaoPct/100;
   const metaMensal = Number((db.meta||{}).valorMensal)||0;
   const mesAtualChave = new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0');
-  const faturamentoMes = listaOrcamentos().filter(o=>o.status==='aprovado' && String(o.data||'').slice(0,7)===mesAtualChave).reduce((s,o)=>s+totalOrc(o),0)
+  const faturamentoMes = listaOrcamentos().filter(o=>orcAprovadoOuAguardandoPagamento(o) && String(o.data||'').slice(0,7)===mesAtualChave).reduce((s,o)=>s+totalOrc(o),0)
     + listaOrdens().filter(o=>o.status==='vendida' && String(dataVendaOS(o)||'').slice(0,7)===mesAtualChave).reduce((s,o)=>s+valorVendaOS(o),0);
   const metaPct = metaMensal>0 ? Math.min(100, Math.round(faturamentoMes/metaMensal*100)) : 0;
 
@@ -10593,7 +10602,7 @@ function resumoRelatorio(){
   const vendas = relOrdensVendidas();
   const totalVendas = vendas.reduce((s,o)=>s+valorVendaOS(o),0);
   const total = os.reduce((s,o)=>s+totalOrc(o),0) + totalVendas;
-  const aprov = os.filter(o=>o.status==='aprovado');
+  const aprov = os.filter(orcAprovadoOuAguardandoPagamento);
   const totalAprov = aprov.reduce((s,o)=>s+totalOrc(o),0) + totalVendas;
   const qtdAprov = aprov.length + vendas.length;
   return { os, vendas, total, totalVendas, aprov, totalAprov,
@@ -13946,7 +13955,7 @@ function gerarXmlNFeOrc(id){
     const o = buscarOrc(id); 
     if(!o){ toast('Orçamento não encontrado','erro'); return; } 
     const st = String(o.status||'').toLowerCase();
-    const ok = ['aprovado','fechado','entregue','venda','concluida','concluída','convertido'];
+    const ok = ['aprovado','aguardando_pagamento','fechado','entregue','venda','concluida','concluída','convertido'];
     if(!ok.includes(st)){ toast('Gere o XML apenas para orçamentos aprovados/fechados/entregues/concluídos','erro'); return; }
     if(!Array.isArray(itens)) var itensArr = Array.isArray(o.itens)?o.itens:[]; else var itensArr = itens;
     for(let i=0;i<itensArr.length;i++){
