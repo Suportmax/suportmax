@@ -2305,6 +2305,11 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='orc-copiar') copiarOrc(id);
   else if(btn.dataset.act==='orc-produtos') catalogoProdutos();
   else if(btn.dataset.act==='orc-nf') formNotaFiscal(id);
+  else if(btn.dataset.act==='orc-sebrae') formNotaFiscal(id);
+  else if(btn.dataset.act==='os-sebrae') formNotaFiscalOS(id);
+  else if(btn.dataset.act==='sebrae-produtos') exportarSebrae('produtos');
+  else if(btn.dataset.act==='sebrae-servicos') exportarSebrae('servicos');
+  else if(btn.dataset.act==='sebrae-clientes') exportarSebrae('clientes');
   else if(btn.dataset.act==='orc-link') mostrarLinkOrc(id);
   else if(btn.dataset.act==='orc-os') converterOrcEmOS(id);
   else if(btn.dataset.act==='orc-zap-fup') acompanharOrcamento(id);
@@ -4141,6 +4146,7 @@ function tabelaOrcHTML(){
         <button class="icon-btn${o.status==='aprovado'?' ok-on':''}" title="${o.status==='aprovado'?'Gerar ordem de serviço':'Só em orçamentos aprovados'}" data-act="orc-os" data-id="${o.id}" style="${o.status==='aprovado'?'':'opacity:.35'}">🛠️</button>
         <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
         <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="orc-sebrae" data-id="${o.id}">🧾</button>`:''}
         <button class="icon-btn" title="Duplicar" data-act="orc-duplicar" data-id="${o.id}">📋</button>
         <button type="button" class="btn-whatsapp" title="Enviar orçamento por WhatsApp" aria-label="Enviar orçamento por WhatsApp" data-act="orc-zap" data-id="${o.id}">💬</button>
         <button class="icon-btn" title="Usar modelo de mensagem" data-act="orc-modelo" data-id="${o.id}">📝</button>
@@ -4178,6 +4184,7 @@ function cardsOrcHTML(){
           <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
           ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${id}">⚡ Pix</button>`:''}
         <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
+          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-sebrae" data-id="${id}">🧾 Enviar pro Sebrae</button>`:''}
           <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">📋 Duplicar</button>
           <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${id}">💬 Enviar por WhatsApp</button>
           <button class="btn sm ghost" data-act="orc-modelo" data-id="${id}">📝 Modelo de mensagem</button>
@@ -5295,17 +5302,246 @@ function badgeNF(o){
 }
 function podeMarcarNF(o){ return o && (o.status==='aprovado' || o.status==='aguardando'); }
 
+/* =========================================================
+   EMISSOR SEBRAE (integração assistida, gratuita)
+   O Sebrae não importa nota pronta nem tem API: importa
+   cadastros por planilha e emite pelo formulário dele.
+   Aqui: exporta cadastros (CSV) e monta a ficha da nota
+   na ordem das telas do emissor, com copiar campo a campo.
+   Sem certificado/senha no CRM. Somente administrador.
+   ========================================================= */
+const URL_EMISSOR_SEBRAE = 'https://emissornfe.sebrae.com.br';
+function sebraeGuard(){ if(!souAdmin()){ toast('Acesso somente do administrador.','erro'); return false; } return true; }
+function numCSV(v){ return (Number(v)||0).toFixed(2).replace('.',','); }
+function baixarCSV(nome, cab, linhas){
+  baixar(nome, [cab.map(csvEsc).join(';'), ...linhas.map(l=>l.map(csvEsc).join(';'))].join('\n'), 'text/csv;charset=utf-8');
+}
+function exportarSebrae(tipo){
+  if(!sebraeGuard()) return;
+  const aviso = 'Baixar a planilha para importar no Emissor Sebrae (Cadastros › Importar)?\n\nConfira as colunas com o arquivo modelo do emissor na primeira importação. Reimportar pode DUPLICAR cadastros — depois da primeira vez, importe só os novos.';
+  if(!confirm(aviso)) return;
+  if(tipo==='produtos' || tipo==='servicos'){
+    const todos = listaProdutos().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+    const lista = todos.filter(p=> tipo==='servicos' ? ehServicoItem(null,p) : !ehServicoItem(null,p));
+    if(!lista.length){ toast('Nenhum '+(tipo==='servicos'?'serviço':'produto')+' no catálogo para exportar.','erro'); return; }
+    if(tipo==='produtos'){
+      baixarCSV('sebrae-produtos-'+hojeISO()+'.csv',
+        ['Código','Descrição','Unidade','Preço de venda','Preço de custo','NCM','CEST','CFOP','CSOSN','Origem','GTIN/EAN','Ativo'],
+        lista.map(p=>[p.codigo||'', p.nome||'', String(p.un||'un').toUpperCase(), numCSV(p.preco), numCSV(p.custo),
+          soDig(p.ncm), soDig(p.cest), soDig(p.cfop), String(p.csosn||''), String(p.origem==null?'0':p.origem), soDig(p.gtin), 'Sim']));
+      const sem = lista.filter(p=>!ncmValido(p.ncm)).length;
+      toast('Planilha de produtos baixada ('+lista.length+' itens'+(sem?'; ⚠️ '+sem+' sem NCM válido — confira no Catálogo':'')+').','ok');
+    }else{
+      baixarCSV('sebrae-servicos-'+hojeISO()+'.csv',
+        ['Nome','Unidade','Valor','Ativo','Código do serviço','Descrição'],
+        lista.map(p=>[p.nome||'', String(p.un||'un').toUpperCase(), numCSV(p.preco), 'Sim', String(p.cTribNac||''), p.desc||'']));
+      toast('Planilha de serviços baixada ('+lista.length+' itens).','ok');
+    }
+    auditar('sebrae', 'Planilha de '+tipo+' exportada para o Emissor Sebrae ('+lista.length+' itens)');
+    return;
+  }
+  if(tipo==='clientes'){
+    const lista = (db.clientes||[]).slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+    if(!lista.length){ toast('Nenhum cliente cadastrado para exportar.','erro'); return; }
+    baixarCSV('sebrae-clientes-'+hojeISO()+'.csv',
+      ['Nome/Razão social','Nome fantasia/Empresa','CPF/CNPJ','Inscrição estadual','Endereço','Município','UF','CEP','Telefone','E-mail','Ativo'],
+      lista.map(c=>[c.nome||'', c.empresa||'', soDig(c.cnpj||c.cpf||''), c.ie||'', c.endereco||'',
+        c.municipio||'', String(c.uf||'').toUpperCase(), soDig(c.cep||''), c.telefone||'', c.email||'', 'Sim']));
+    const semDoc = lista.filter(c=>!soDig(c.cnpj||c.cpf||'')).length;
+    auditar('sebrae', 'Planilha de clientes exportada para o Emissor Sebrae ('+lista.length+' itens)');
+    toast('Planilha de clientes baixada ('+lista.length+' clientes'+(semDoc?'; ⚠️ '+semDoc+' sem CPF/CNPJ':'')+').','ok');
+  }
+}
+/* Dados normalizados da nota a partir de orçamento ou OS */
+function dadosNotaSebrae(origem, reg){
+  const cli = buscarCli(reg.clienteId);
+  let itens = [], desconto = 0, frete = 0, total = 0, pagamento = '';
+  if(origem==='orcamento'){
+    itens = itensDe(reg); desconto = descGeralV(reg); frete = freteOrc(reg); total = totalOrc(reg);
+    const pgs = pagamentosDe(reg);
+    if(pgs.length) pagamento = pgs.map(p=>(p.forma||'Pagamento')+' '+brl(p.valor)).join(' · ');
+  }else{
+    itens = itensOS(reg).slice(); total = totalOS(reg);
+    if(valorServicoOS(reg)>0) itens.push({desc: reg.descricao||'Serviço prestado', qtd:1, unit:valorServicoOS(reg), _servicoAvulso:true});
+    if(vendaDaOS(reg) && vendaDaOS(reg).forma) pagamento = vendaDaOS(reg).forma+' '+brl(vendaDaOS(reg).valor||total);
+  }
+  const bols = (typeof listaBoletos==='function' ? listaBoletos() : [])
+    .filter(b=> origem==='orcamento' ? b.orcamentoId===reg.id : b.osId===reg.id);
+  if(bols.length) pagamento = bols.map(b=>'Boleto Inter Empresas '+brl(b.valor)+(b.vencimento?' · vence '+fmtData(b.vencimento):'')+(b.nossoNumero?' · nosso nº '+b.nossoNumero:'')).join(' · ')
+    + (pagamento?' · '+pagamento:'');
+  if(!pagamento) pagamento = 'A combinar (boleto/Pix)';
+  const prod = itens.filter(i=>!i._servicoAvulso && !ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
+  const serv = itens.filter(i=>i._servicoAvulso || ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
+  const em = db.emissor||{};
+  const faltas = [];
+  if(!cli || !docCliente(cli)) faltas.push('CPF/CNPJ do cliente');
+  if(!cli || !cli.endereco) faltas.push('endereço do cliente');
+  if(!cli || !cli.municipio || !cli.uf) faltas.push('município/UF do cliente');
+  prod.forEach(i=>{ const pr=i.produtoId?buscarProd(i.produtoId):null;
+    if(!ncmValido((pr&&pr.ncm)||i.ncm)) faltas.push('NCM de "'+(i.desc||'item')+'"'); });
+  if(prod.length && !em.ie) faltas.push('inscrição estadual (IE) da empresa em Dados');
+  if(serv.length && !em.im) faltas.push('inscrição municipal (IM) da empresa em Dados');
+  if(!em.regime) faltas.push('regime tributário da empresa em Dados');
+  return { origem, reg, cli, numero: reg.numero||'', itensProd:prod, itensServ:serv,
+    desconto, frete, total, pagamento, faltas:[...new Set(faltas)] };
+}
+function linhaItemSebrae(i){
+  const pr = i.produtoId?buscarProd(i.produtoId):null;
+  const partes = [(i.desc||'Item'), (Number(i.qtd)||0)+' x '+brl(i.unit)+' = '+brl(itemTotal(i))];
+  const ncm = soDig((pr&&pr.ncm)||i.ncm||''); if(ncm) partes.push('NCM '+ncm);
+  if(pr&&pr.cfop) partes.push('CFOP '+pr.cfop);
+  if(pr&&pr.csosn) partes.push('CSOSN '+pr.csosn);
+  if(pr&&pr.cTribNac) partes.push('cód. serviço '+pr.cTribNac);
+  if(itemDescV(i)>0) partes.push('desconto '+brl(itemDescV(i)));
+  return partes.join(' · ');
+}
+/* Ficha na ordem das telas do emissor, com copiar por campo/bloco */
+function fichaSebraeHTML(d){
+  const textos = [];
+  const campo = (rotulo, valor)=>{
+    const v = String(valor==null?'':valor).trim();
+    const idx = textos.push(v)-1;
+    return `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--borda)">
+      <div style="font-size:13px;min-width:0"><span class="mini">${esc(rotulo)}</span><br><b style="overflow-wrap:anywhere">${esc(v||'—')}</b></div>
+      ${v?`<button type="button" class="btn ghost sm" data-sebrae-copiar="${idx}" style="flex:none">📋 Copiar</button>`:''}
+    </div>`;
+  };
+  const bloco = (titulo, linhas)=>{
+    const idx = textos.push(linhas.join('\n'))-1;
+    return `<div class="subtitulo" style="margin:16px 0 4px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${titulo}</span>
+      <button type="button" class="btn ghost sm" data-sebrae-copiar="${idx}">📋 Copiar bloco</button></div>`;
+  };
+  const cli = d.cli, em = db.emissor||{}, nfe = db.nfe||{};
+  const doc = cli?docCliente(cli):null;
+  let h = '';
+  if(d.faltas.length) h += `<div class="nota-rodape" style="margin:0 0 12px;background:#fef2f2;border-color:#fecaca;color:#991b1b">⚠️ <b>Falta antes de emitir:</b> ${d.faltas.map(esc).join(' · ')}. Complete no cadastro/Dados para a nota não ser rejeitada.</div>`;
+  h += bloco('1 · Cliente (destinatário)', [
+    'Cliente: '+((cli&&cli.nome)||d.reg.clienteNome||''),
+    cli&&cli.empresa?'Empresa: '+cli.empresa:'',
+    doc?doc.rotulo+': '+doc.valor:'',
+    cli&&cli.ie?'IE: '+cli.ie:'',
+    cli&&cli.endereco?'Endereço: '+cli.endereco:'',
+    cli&&(cli.municipio||cli.uf)?'Município/UF: '+[cli.municipio,cli.uf].filter(Boolean).join('/'):'',
+    cli&&cli.cep?'CEP: '+cli.cep:'',
+    cli&&cli.telefone?'Telefone: '+cli.telefone:'',
+    cli&&cli.email?'E-mail: '+cli.email:''].filter(Boolean));
+  h += campo('Nome / Razão social', (cli&&cli.nome)||d.reg.clienteNome||'');
+  if(cli&&cli.empresa) h += campo('Nome fantasia / Empresa', cli.empresa);
+  h += campo(doc?doc.rotulo:'CPF/CNPJ', doc?doc.valor:'');
+  if(cli&&cli.ie) h += campo('Inscrição estadual do cliente', cli.ie);
+  h += campo('Endereço', cli?cli.endereco:'');
+  h += campo('Município/UF', cli?[cli.municipio,cli.uf].filter(Boolean).join('/'):'');
+  if(cli&&cli.cep) h += campo('CEP', cli.cep);
+  if(d.itensProd.length){
+    const natOp = nfe.natOp||'VENDA DE MERCADORIA', cfop = nfe.cfopPadrao||'5102';
+    h += bloco('2 · Produtos — NF-e no Emissor Sebrae', [
+      'Natureza da operação: '+natOp, 'CFOP: '+cfop,
+      ...d.itensProd.map(linhaItemSebrae),
+      'Total produtos: '+brl(d.itensProd.reduce((a,i)=>a+itemTotal(i),0))]);
+    h += campo('Natureza da operação', natOp);
+    h += campo('CFOP', cfop);
+    d.itensProd.forEach((i,n)=>{ h += campo('Item '+(n+1)+' (produto)', linhaItemSebrae(i)); });
+    h += campo('Total dos produtos', brl(d.itensProd.reduce((a,i)=>a+itemTotal(i),0)));
+  }
+  if(d.itensServ.length){
+    h += bloco('3 · Serviços — NFS-e (Sebrae ou portal nacional)', [
+      ...d.itensServ.map(linhaItemSebrae),
+      'Total serviços: '+brl(d.itensServ.reduce((a,i)=>a+itemTotal(i),0))]);
+    d.itensServ.forEach((i,n)=>{ h += campo('Item '+(n+1)+' (serviço)', linhaItemSebrae(i)); });
+    h += campo('Total dos serviços', brl(d.itensServ.reduce((a,i)=>a+itemTotal(i),0)));
+  }
+  h += bloco('4 · Totais e pagamento', [
+    d.desconto>0?'Desconto: '+brl(d.desconto):'',
+    d.frete>0?'Frete: '+brl(d.frete):'',
+    'Total geral: '+brl(d.total),
+    'Pagamento: '+d.pagamento,
+    em.chavePix?'Chave Pix: '+em.chavePix:''].filter(Boolean));
+  if(d.desconto>0) h += campo('Desconto', brl(d.desconto));
+  if(d.frete>0) h += campo('Frete', brl(d.frete));
+  h += campo('Total geral', brl(d.total));
+  h += campo('Pagamento', d.pagamento);
+  if(em.chavePix) h += campo('Chave Pix', em.chavePix);
+  h += `<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn primary sm" target="_blank" rel="noopener" href="${URL_EMISSOR_SEBRAE}">↗ Abrir Emissor Sebrae</a>
+    <a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional">↗ Abrir NFS-e Nacional</a>
+  </div>
+  <p class="mini" style="margin-top:8px">No Sebrae: escolha o cliente e os itens já cadastrados (importe as planilhas em Dados/Catálogo uma vez), confira quantidades/valores por esta ficha e transmita. Produto e serviço são notas separadas. Depois volte aqui e registre número/chave.</p>`;
+  return { html:h, textos };
+}
+function ligarFichaSebrae(textos){
+  modal.querySelectorAll('[data-sebrae-copiar]').forEach(b=>{
+    b.onclick = ()=>{ copiarTexto(textos[Number(b.dataset.sebraeCopiar)]||''); };
+  });
+}
+function formNotaFiscalOS(id){
+  if(!sebraeGuard()) return;
+  const os = buscarOrdem(id); if(!os) return;
+  const n = nfDe(os) || { precisa:false, status:'pendente', numero:'', obs:'' };
+  const d = dadosNotaSebrae('os', os);
+  const ficha = fichaSebraeHTML(d);
+  abrirModal(`
+    <form id="fNFOS">
+      <div class="modal-h"><h2>🧾 Enviar pro Sebrae — ${esc(os.numero||'OS')}</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-b">
+        <div class="nota-rodape" style="margin:0 0 14px;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
+          Ficha da nota na ordem das telas do <b>Emissor Sebrae</b>, separando produto e serviço. Copie campo a campo ou o bloco inteiro, emita lá e registre número/chave aqui. Nunca informe certificado/senha no CRM.
+        </div>
+        ${ficha.html}
+        <div class="subtitulo" style="margin-top:18px">Registro da nota emitida</div>
+        <div class="form-grid">
+          <div class="campo full"><label>Situação do controle</label>
+            <select name="status">
+              <option value="pendente" ${n.status!=='emitida'&&n.status!=='cancelada'?'selected':''}>📄 Precisa emitir (pendente)</option>
+              <option value="emitida" ${n.status==='emitida'?'selected':''}>✅ Já emitida</option>
+              <option value="cancelada" ${n.status==='cancelada'?'selected':''}>🚫 Cancelada</option>
+            </select></div>
+          <div class="campo"><label>Número da nota</label><input name="numero" maxlength="40" value="${esc(n.numero||'')}" placeholder="Ex.: 12345"></div>
+          <div class="campo"><label>Data de emissão</label><input type="date" name="emitidaEm" value="${esc(n.emitidaEm||'')}"></div>
+          <div class="campo"><label>Tipo de nota</label><select name="tipo">
+            <option value="" ${!n.tipo?'selected':''}>Automático (produto/serviço)</option>
+            <option value="nfe" ${n.tipo==='nfe'?'selected':''}>NF-e produto</option>
+            <option value="nfse" ${n.tipo==='nfse'?'selected':''}>NFS-e serviço</option>
+            <option value="ambas" ${n.tipo==='ambas'?'selected':''}>As duas</option></select></div>
+          <div class="campo full"><label>Chave de acesso (44 dígitos)</label><input name="chave" maxlength="60" value="${esc(n.chave||'')}" placeholder="Cole a chave da NF-e/NFS-e"></div>
+          <div class="campo full"><label>Observação</label><input name="obs" maxlength="160" value="${esc(n.obs||'')}"></div>
+        </div>
+      </div>
+      <div class="modal-f">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primary">Salvar registro</button>
+      </div>
+    </form>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  ligarFichaSebrae(ficha.textos);
+  document.getElementById('fNFOS').onsubmit = e=>{
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const st = String(f.get('status')||'pendente');
+    os.nf = { precisa:true,
+      status:['emitida','cancelada'].includes(st)?st:'pendente',
+      tipo:String(f.get('tipo')||''), chave:String(f.get('chave')||'').replace(/\D/g,''),
+      numero:String(f.get('numero')||'').trim(), emitidaEm:String(f.get('emitidaEm')||''),
+      obs:String(f.get('obs')||'').trim(), atualizadoEm:agoraDT() };
+    auditar('ordem', 'Nota fiscal da OS '+(os.numero||'')+' registrada como '+os.nf.status+(os.nf.numero?' nº '+os.nf.numero:''));
+    salvar(); fecharModal(); render();
+    toast(os.nf.status==='emitida'?'✅ Nota da OS registrada como emitida.':'📄 Registro de nota da OS salvo.','ok');
+  };
+}
+
 function formNotaFiscal(id){
+  if(!sebraeGuard()) return;
   const o = buscarOrc(id); if(!o) return;
   if(!podeMarcarNF(o)){ toast('Só é possível marcar nota fiscal em orçamentos com status "Aprovado".','erro'); return; }
   const n = nfDe(o) || { precisa:false, status:'pendente', numero:'', obs:'' };
   const cli = buscarCli(o.clienteId);
+  const dadosSebrae = dadosNotaSebrae('orcamento', o);
+  const fichaSebrae = fichaSebraeHTML(dadosSebrae);
   abrirModal(`
     <form id="fNF">
-      <div class="modal-h"><h2>📄 Nota fiscal — ${esc(o.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-h"><h2>🧾 Enviar pro Sebrae — ${esc(o.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
       <div class="modal-b">
         <div class="nota-rodape" style="margin:0 0 14px;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
-          Emissão <b>gratuita nos portais oficiais</b>: serviço na <b>NFS-e Nacional (nfse.gov.br)</b> e produto no <b>Emissor NF-e do Sebrae</b> (ou UniNFe). O CRM prepara o resumo separado e registra número/chave depois. Nunca informe certificado/senha aqui.
+          Ficha da nota na ordem das telas do <b>Emissor Sebrae</b> (produto) e da <b>NFS-e</b> (serviço), separadas. Copie campo a campo ou o bloco inteiro, emita lá e registre número/chave aqui. Nunca informe certificado/senha no CRM.
         </div>
         <div class="form-grid">
           <div class="campo full"><label>Situação do controle</label>
@@ -5326,22 +5562,11 @@ function formNotaFiscal(id){
           <div class="campo full"><label>Observação (ex.: o que precisa na nota)</label><input name="obs" maxlength="160" value="${esc(n.obs||'')}" placeholder="Ex.: emitir com os dados da empresa tal / destacar ICMS"></div>
         </div>
 
-        <div class="subtitulo">📋 Resumo para lançar no seu emissor</div>
+        <div class="subtitulo">🧾 Ficha da nota — Emissor Sebrae</div>
         <div class="op-card" style="box-shadow:none">
-          <div style="font-size:13px;line-height:1.9">
-            <div><b>Cliente:</b> ${esc(cli?cli.nome:o.clienteNome||'—')}${cli&&cli.empresa?` — ${esc(cli.empresa)}`:''}</div>
-            ${docCliente(cli)?`<div><b>${docCliente(cli).rotulo}:</b> ${esc(docCliente(cli).valor)}</div>`:''}
-            ${cli&&cli.telefone?`<div><b>Telefone:</b> ${esc(cli.telefone)}</div>`:''}
-            <div><b>Valor total:</b> ${brl(totalOrc(o))}</div>
-            <div><b>Itens:</b> ${(o.itens||[]).map(i=>esc(i.desc||'')).filter(Boolean).join(' · ')||'—'}</div>
-          </div>
-          <div id="avisoNCMNF"></div>
-          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn ghost sm" id="btnCopiarNF">📋 Copiar resumo completo</button>
-            <button type="button" class="btn ghost sm" id="btnResumoProduto">📦 Resumo produto (NF-e Sebrae)</button>
-            <button type="button" class="btn ghost sm" id="btnResumoServico">🛠️ Resumo serviço (NFS-e Nacional)</button>
-            <button type="button" class="btn ghost sm" id="btnBaixarResumoNF">⬇ Baixar arquivo do resumo (.txt)</button>
-            <a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional">↗ Abrir NFS-e Nacional</a>
+          ${fichaSebrae.html}
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn ghost sm" id="btnBaixarResumoNF">⬇ Baixar ficha da nota (.txt)</button>
           </div>
         </div>
       </div>
@@ -5354,48 +5579,11 @@ function formNotaFiscal(id){
 
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
 
-  const itensProd = (o.itens||[]).filter(i=>!ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
-  const itensServ = (o.itens||[]).filter(i=>ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
-  const semNCM = itensProd.filter(i=>{ const pr=i.produtoId?buscarProd(i.produtoId):null; return !ncmValido((pr&&pr.ncm)||i.ncm); });
-  const aviso = document.getElementById('avisoNCMNF');
-  if(aviso && semNCM.length) aviso.innerHTML = `<div class="nota-rodape" style="margin-top:10px;background:#fef2f2;border-color:#fecaca;color:#991b1b">⚠️ <b>Sem NCM válido:</b> ${semNCM.map(i=>esc(i.desc||'item')).join(' · ')}. Cadastre o NCM no Catálogo (conferência de NCM) antes de emitir a NF-e de produto.</div>`;
-  function resumoNF(tipo){
-    const em=db.emissor||{};
-    const linhas=[];
-    linhas.push(tipo==='produto'?'DADOS PARA NF-e DE PRODUTO (Emissor Sebrae/UniNFe)':tipo==='servico'?'DADOS PARA NFS-e DE SERVIÇO (nfse.gov.br)':'DADOS PARA NOTA FISCAL');
-    linhas.push('Emitente: '+(em.nome||'')+(em.doc?' · '+em.doc:'')+(em.ie?' · IE '+em.ie:'')+(em.im?' · IM '+em.im:'')+(em.regime?' · '+em.regime:'')+(em.cnae?' · CNAE '+em.cnae:''));
-    linhas.push('Orçamento: '+(o.numero||''));
-    linhas.push('Cliente: '+(cli?cli.nome:o.clienteNome||''));
-    if(cli&&cli.empresa) linhas.push('Empresa: '+cli.empresa);
-    if(docCliente(cli)) linhas.push(docCliente(cli).rotulo+': '+docCliente(cli).valor);
-    if(cli&&cli.ie) linhas.push('IE cliente: '+cli.ie);
-    if(cli&&(cli.municipio||cli.uf)) linhas.push('Município/UF: '+[cli.municipio,cli.uf].filter(Boolean).join('/'));
-    if(cli&&cli.endereco) linhas.push('Endereço: '+cli.endereco);
-    if(cli&&cli.telefone) linhas.push('Telefone: '+cli.telefone);
-    if(cli&&cli.email) linhas.push('E-mail: '+cli.email);
-    const lista = tipo==='produto'?itensProd:tipo==='servico'?itensServ:(o.itens||[]);
-    linhas.push('Itens:');
-    lista.forEach(i=>{ const pr=i.produtoId?buscarProd(i.produtoId):null;
-      linhas.push(`  - ${i.desc} — ${Number(i.qtd)||0} × ${brl(i.unit)} = ${brl(itemTotal(i))}`+
-        (pr&&pr.ncm?` · NCM ${pr.ncm}`:'')+(pr&&pr.cfop?` · CFOP ${pr.cfop}`:'')+(pr&&pr.csosn?` · CSOSN ${pr.csosn}`:'')+
-        (pr&&pr.cTribNac?` · cTribNac ${pr.cTribNac}`:'')); });
-    linhas.push('Total '+(tipo==='produto'?'produtos':tipo==='servico'?'serviços':'geral')+': '+brl(lista.reduce((a,i)=>a+itemTotal(i),0)));
-    if(tipo==='geral'||!tipo) linhas.push('Valor total do orçamento: '+brl(totalOrc(o)));
-    return linhas.join('\n');
-  }
-  function copiarResumoNF(tipo){
-    if(tipo==='produto' && semNCM.length){ toast('Falta NCM válido em: '+semNCM.map(i=>i.desc||'item').join(', ')+'. Cadastre no Catálogo antes de emitir.','erro'); return; }
-    copiarTexto(resumoNF(tipo));
-    toast('Resumo copiado! Cole no portal oficial de emissão.');
-  }
-  document.getElementById('btnCopiarNF').onclick = ()=>copiarResumoNF('geral');
-  document.getElementById('btnResumoProduto').onclick = ()=>copiarResumoNF('produto');
-  document.getElementById('btnResumoServico').onclick = ()=>copiarResumoNF('servico');
+  ligarFichaSebrae(fichaSebrae.textos);
   document.getElementById('btnBaixarResumoNF').onclick = ()=>{
-    if(semNCM.length && itensProd.length){ toast('Falta NCM válido em: '+semNCM.map(i=>i.desc||'item').join(', '),'erro'); return; }
-    baixar('resumo-nota-'+String(o.numero||o.id).replace(/[^\w-]/g,'-')+'.txt',
-      resumoNF('produto')+'\n\n'+resumoNF('servico'),'text/plain;charset=utf-8');
-    toast('Arquivo do resumo baixado.');
+    baixar('ficha-nota-sebrae-'+String(o.numero||o.id).replace(/[^\w-]/g,'-')+'.txt',
+      fichaSebrae.textos.join('\n\n'),'text/plain;charset=utf-8');
+    toast('Ficha da nota baixada.');
   };
 
   const btnRemover = document.getElementById('btnRemoverNF');
@@ -5607,6 +5795,7 @@ function tabelaOSHTML(){
         ${vendaDaOS(os)
           ? `<button class="icon-btn" title="Ver comprovante da venda" data-act="os-comprovante" data-id="${os.id}">🧾</button>`
           : `<button class="icon-btn" title="Converter em venda" data-act="os-venda" data-id="${os.id}">💰</button>`}
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="os-sebrae" data-id="${os.id}">🧾</button>`:''}
         <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${os.id}">👁️</button>
         <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${os.id}">✏️</button>
         <button class="icon-btn del" title="Excluir" data-act="os-excluir" data-id="${os.id}">🗑️</button>
@@ -5641,6 +5830,7 @@ function cardsOSHTML(){
         ${venda
           ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
           : `<button class="btn sm primary" data-act="os-venda" data-id="${id}">💰 Converter em venda</button>`}
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="os-sebrae" data-id="${id}">🧾 Enviar pro Sebrae</button>`:''}
         <details class="mobile-action-more">
           <summary class="btn sm ghost">⋯ Mais ações</summary>
           <div class="mobile-action-menu"><button class="btn sm del" data-act="os-excluir" data-id="${id}">🗑️ Excluir ordem</button></div>
@@ -6185,6 +6375,7 @@ async function verOrdem(id){
       ${vendaDaOS(os)
         ? `<button type="button" class="btn ghost" id="btnCompOS">🧾 Comprovante da venda</button>`
         : `<button type="button" class="btn primary" id="btnVendaOS">💰 Converter em venda</button>`}
+      ${(typeof souAdmin==='function'&&souAdmin())?`<button type="button" class="btn ghost" id="btnSebraeOS">🧾 Enviar pro Sebrae</button>`:''}
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn primary" id="btnPrintOS">🖨️ Imprimir</button>
     </div>`, true);
@@ -6194,6 +6385,8 @@ async function verOrdem(id){
   if(btnCompOS) btnCompOS.onclick = ()=>{ fecharModal(); verComprovanteOS(id); };
   const btnVendaOS = document.getElementById('btnVendaOS');
   if(btnVendaOS) btnVendaOS.onclick = ()=>{ fecharModal(); converterOSemVenda(id); };
+  const btnSebraeOS = document.getElementById('btnSebraeOS');
+  if(btnSebraeOS) btnSebraeOS.onclick = ()=>{ fecharModal(); formNotaFiscalOS(id); };
   document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(documento);
 }
 async function excluirOrdem(id){
@@ -6604,6 +6797,8 @@ function htmlCatalogo(){
     <button class="btn ghost" id="btnImportarNFe">📥 Importar NF-e (XML)</button>
     <button class="btn ghost" id="btnImportarExcel">📊 Importar Excel/CSV</button>
     <button class="btn ghost" id="btnConferirNCM" type="button">🏷️ Conferir NCM (${produtosSemNCM().length} sem)</button>
+    <button class="btn ghost" type="button" data-act="sebrae-produtos" title="Planilha de produtos para importar no Emissor Sebrae">🧾 Sebrae: produtos</button>
+    <button class="btn ghost" type="button" data-act="sebrae-servicos" title="Planilha de serviços para importar no Emissor Sebrae">🧾 Sebrae: serviços</button>
     <button class="btn primary" id="btnNovoItem">＋ Novo item</button>
   </div>
 
@@ -9422,6 +9617,16 @@ function htmlDados(){
   </div>
 
   <div class="opcoes-dados">
+    <div class="op-card">
+      <h4>🧾 Cadastros para o Emissor Sebrae</h4>
+      <p>Planilhas (CSV) de produtos, serviços e clientes para importar uma vez em <b>Cadastros › Importar</b> no Emissor Sebrae. Confira as colunas com o arquivo modelo do emissor na primeira importação. <b>Reimportar pode duplicar</b> cadastros — depois da primeira vez, importe só os novos.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn ghost" data-act="sebrae-produtos">📦 Produtos</button>
+        <button class="btn ghost" data-act="sebrae-servicos">🛠️ Serviços</button>
+        <button class="btn ghost" data-act="sebrae-clientes">👥 Clientes</button>
+        <a class="btn ghost" target="_blank" rel="noopener" href="https://emissornfe.sebrae.com.br">↗ Abrir Emissor Sebrae</a>
+      </div>
+    </div>
     <div class="op-card">
       <h4>⬇ Exportar backup (JSON)</h4>
       <p>Arquivo completo com clientes, histórico, follow-ups, orçamentos, ordens de serviço e catálogo de produtos. Serve para guardar ou migrar de navegador.</p>
