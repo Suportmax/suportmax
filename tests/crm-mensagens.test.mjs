@@ -52,6 +52,7 @@ const ESPERADOS = [
   'Instalação agendada',
   'Técnico a caminho',
   'Serviço concluído + avaliação',
+  'Avaliação no Google',
   'Manutenção preventiva',
   'Garantia vencendo',
   'Contrato mensal',
@@ -59,7 +60,7 @@ const ESPERADOS = [
   'Pedido de indicação'
 ];
 
-test('mensagens: seed traz os 14 modelos sugeridos além dos antigos, sem nome repetido', () => {
+test('mensagens: seed traz os 15 modelos sugeridos além dos antigos, sem nome repetido', () => {
   const { __api } = montarContexto();
   const seed = __api.mensagemPadrao();
   const nomes = seed.map((m) => m.nome);
@@ -125,4 +126,43 @@ test('mensagens: botão de sugeridos, categorias os/visita e fluxo do boleto est
   assert.match(app, /\['visita','📍 Visita'\]/, 'categoria Visita no filtro');
   assert.match(app, /data-act="bol-modelo"/, 'botão de modelos na linha do boleto');
   assert.match(app, /function modelosBoleto\(id\)/, 'contexto do boleto preenche valor/vencimento/linha');
+});
+
+test('mensagens: {avaliacao} usa o link de avaliação do Google dos Dados do emissor', () => {
+  const ctx = montarContexto();
+  ctx.db.emissor.linkAvaliacaoGoogle = 'https://g.page/r/exemplo/review';
+  const modelo = ctx.__api.modelosSugeridosMensagem().find((m) => m.nome === 'Avaliação no Google');
+  assert.ok(modelo, 'modelo sugerido Avaliação no Google existe');
+  assert.match(modelo.texto, /\{cliente\}/);
+  assert.match(modelo.texto, /\{empresa\}/);
+  assert.match(modelo.texto, /Avalie aqui: \{avaliacao\}/);
+  const txt = ctx.__api.aplicarVariaveis(modelo.texto, { cliente: 'Maria' });
+  assert.match(txt, /Olá Maria! Obrigado pela confiança na Suport Max\./);
+  assert.match(txt, /Avalie aqui: https:\/\/g\.page\/r\/exemplo\/review/);
+  assert.ok(!/\{[a-z]+\}/.test(txt), 'nenhuma variável pode sobrar: ' + txt);
+  /* contexto explícito tem prioridade sobre o emissor */
+  const txt2 = ctx.__api.aplicarVariaveis('Avalie aqui: {avaliacao}', { avaliacao: 'https://exemplo.test/avaliar' });
+  assert.equal(txt2, 'Avalie aqui: https://exemplo.test/avaliar');
+});
+
+test('mensagens: sem link de avaliação, a linha "Avalie aqui:" some da mensagem', () => {
+  const ctx = montarContexto();
+  ctx.db.emissor.linkAvaliacaoGoogle = '';
+  for (const nome of ['Avaliação no Google', 'Serviço concluído + avaliação']) {
+    const modelo = ctx.__api.modelosSugeridosMensagem().find((m) => m.nome === nome);
+    assert.match(modelo.texto, /Avalie aqui: \{avaliacao\}/, nome + ' tem a linha no modelo sugerido');
+    const txt = ctx.__api.aplicarVariaveis(modelo.texto, { cliente: 'João', numero: 'OS-7' });
+    assert.ok(!/Avalie aqui:/.test(txt), nome + ' sem link não pode mandar a linha vazia: ' + txt);
+    assert.ok(!/\{avaliacao\}/.test(txt), txt);
+    assert.ok(!/\n{3,}/.test(txt), 'sem buracos de linhas em branco: ' + JSON.stringify(txt));
+  }
+});
+
+test('mensagens: campo do link de avaliação nos Dados e variável listada na UI', () => {
+  assert.match(app, /Link de avaliação do Google/, 'rótulo do campo nos Dados');
+  assert.match(app, /name="linkAvaliacaoGoogle"/, 'input do link nos Dados da empresa');
+  assert.match(app, /Perfil da Empresa → Pedir avaliações/, 'ajuda de onde pegar o link');
+  assert.match(app, /linkAvaliacaoGoogle:String\(f\.get\('linkAvaliacaoGoogle'\)/, 'salva o campo no emissor');
+  assert.match(app, /'linkAvaliacaoGoogle'\]\.forEach/, 'migração suave do campo no emissor');
+  assert.match(app, /<code>\{avaliacao\}<\/code>/, 'variável listada no editor de modelos');
 });
