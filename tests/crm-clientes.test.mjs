@@ -182,7 +182,7 @@ test('duplicados por documento/telefone/nome e mescla reapontando vínculos', ()
   assert.equal(ctx.__api.mesclarClientes('a', 'a').ok, false);
 });
 
-test('UI: resumo, filtros, cards, ficha, conferência, duplicados, ações rápidas e cache v94', () => {
+test('UI: resumo, filtros, cards, ficha, conferência, duplicados, ações rápidas e cache v95', () => {
   for (const trechoUI of ['Conferência NF-e', 'Duplicados', 'fTipoCli', 'fCadastroCli', 'fContratoCli',
     'fSituacaoCli', 'fOrigemCli', 'cardsClientes', 'tabela-clientes', 'function fichaCliente',
     'function conferenciaClientesNfe', 'function duplicadosClientesModal', 'salvarBackupInterno(\'Antes de mesclar cliente duplicado\')',
@@ -193,5 +193,5 @@ test('UI: resumo, filtros, cards, ficha, conferência, duplicados, ações rápi
     assert.ok(app.includes(trechoUI), trechoUI);
   assert.ok(css.includes('.cli-cards'));
   assert.ok(css.includes('.tabela-clientes{display:none}'));
-  assert.ok(sw.includes('suportmax-crm-v94'));
+  assert.ok(sw.includes('suportmax-crm-v95'));
 });

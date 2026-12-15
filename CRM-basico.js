@@ -392,6 +392,7 @@ function normalizar(d){
     c.tags = Array.isArray(c.tags) ? c.tags.map(t=>String(t).trim()).filter(Boolean)
       : (typeof c.tags==='string' && c.tags.trim() ? c.tags.split(',').map(t=>t.trim()).filter(Boolean) : []);
     if(typeof c.tipoCliente!=='string') c.tipoCliente = '';
+    ['razaoSocial','complemento','situacaoCadastral','cnaePrincipal','cnpjAtualizadoEm'].forEach(k=>{ if(typeof c[k]!=='string') c[k]=''; });
     if(typeof c.aniversario!=='string') c.aniversario = '';
     if(c.followup && (typeof c.followup!=='object' || Array.isArray(c.followup))) c.followup = null;
     return c;
@@ -2908,7 +2909,7 @@ function resumoClientes(incluirFinanceiro){
 }
 function textoBuscaCliente(c){
   return [c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj,digCli(c.cpf),digCli(c.cnpj),digCli(c.telefone),
-    c.notas,c.origem,c.tipoCliente,tagsCliente(c).join(' '),c.endereco,c.numero,c.bairro,c.municipio,c.uf,c.cep]
+    c.notas,c.origem,c.tipoCliente,tagsCliente(c).join(' '),c.endereco,c.numero,c.complemento,c.bairro,c.municipio,c.uf,c.cep,c.razaoSocial,c.situacaoCadastral,c.cnaePrincipal]
     .map(v=>String(v||'').toLowerCase()).join(' ');
 }
 function clienteCombinaFiltro(c, f, incluirFinanceiro){
@@ -2995,7 +2996,7 @@ function mesclarClientes(manterId, removerId){
   const manter=(db.clientes||[]).find(c=>c.id===manterId);
   const remover=(db.clientes||[]).find(c=>c.id===removerId);
   if(!manter || !remover || manter===remover) return {ok:false, motivo:'cliente não encontrado'};
-  const campos=['empresa','telefone','email','cpf','cnpj','ie','cep','endereco','numero','bairro','municipio','uf','codMun','origem','tipoCliente','aniversario'];
+  const campos=['empresa','razaoSocial','telefone','email','cpf','cnpj','ie','cep','endereco','numero','complemento','bairro','municipio','uf','codMun','situacaoCadastral','cnaePrincipal','cnpjAtualizadoEm','origem','tipoCliente','aniversario'];
   campos.forEach(k=>{ if(!String(manter[k]||'').trim() && String(remover[k]||'').trim()) manter[k]=remover[k]; });
   if(remover.notas && String(remover.notas).trim() && !String(manter.notas||'').includes(String(remover.notas).trim()))
     manter.notas=[String(manter.notas||'').trim(), String(remover.notas).trim()].filter(Boolean).join('\n');
@@ -3021,6 +3022,155 @@ function mesclarClientes(manterId, removerId){
   manter.atualizadoEm=agoraDT();
   if(typeof auditar==='function') auditar('cliente', 'Duplicado mesclado: "'+(remover.nome||'')+'" incorporado a "'+(manter.nome||'')+'" ('+reapontados+' vínculo(s) reapontado(s))');
   return {ok:true, manter, removido:remover, reapontados};
+}
+/* ---------- Atualização de cadastros pelo CNPJ (BrasilAPI + ViaCEP) ---------- */
+const CAMPOS_CNPJ_CLI = [
+  ['razaoSocial','Razão social'], ['empresa','Nome fantasia/empresa'],
+  ['endereco','Endereço (logradouro)'], ['numero','Número'], ['complemento','Complemento'],
+  ['bairro','Bairro'], ['municipio','Município'], ['uf','UF'], ['cep','CEP'],
+  ['codMun','Cód. IBGE do município'], ['situacaoCadastral','Situação cadastral'],
+  ['cnaePrincipal','CNAE principal'], ['telefone','Telefone'], ['email','E-mail']
+];
+function textoCnpjCli(v){ return String(v==null?'':v).trim().replace(/\s+/g,' '); }
+function campoVazioOuInvalidoCli(campo, valor){
+  const v = textoCnpjCli(valor);
+  if(!v) return true;
+  if(/^(sem|não informado|nao informado|n\/a|-|x+|teste|a preencher)$/i.test(v)) return true;
+  if(campo==='cep') return digCli(v).length!==8;
+  if(campo==='codMun') return digCli(v).length!==7;
+  if(campo==='uf') return !UFS_CLI.includes(v.toUpperCase());
+  if(campo==='email') return !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+  if(campo==='telefone') return digCli(v).length<10;
+  return false;
+}
+function mesmoValorCnpjCli(campo, a, b){
+  if(['cep','codMun','telefone'].includes(campo)) return digCli(a)===digCli(b) && digCli(a)!=='';
+  const norm = v => textoCnpjCli(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  return norm(a)===norm(b);
+}
+function formatarTelefoneCnpjCli(v){
+  const d = digCli(v);
+  if(d.length===11) return '('+d.slice(0,2)+') '+d.slice(2,7)+'-'+d.slice(7);
+  if(d.length===10) return '('+d.slice(0,2)+') '+d.slice(2,6)+'-'+d.slice(6);
+  return textoCnpjCli(v);
+}
+function dadosClienteDeCnpjApi(j){
+  j = j || {};
+  const cepDig = digCli(j.cep);
+  const codMun = [j.codigo_municipio_ibge, j.codMun, j.codigo_municipio]
+    .map(digCli).find(d=>d.length===7) || '';
+  const logradouro = [textoCnpjCli(j.descricao_tipo_logradouro), textoCnpjCli(j.logradouro)]
+    .filter(Boolean).join(' ');
+  const cnaeCod = textoCnpjCli(j.cnae_fiscal), cnaeDesc = textoCnpjCli(j.cnae_fiscal_descricao);
+  return {
+    razaoSocial: textoCnpjCli(j.razao_social),
+    empresa: textoCnpjCli(j.nome_fantasia) || textoCnpjCli(j.razao_social),
+    nomeFantasia: textoCnpjCli(j.nome_fantasia),
+    endereco: logradouro,
+    numero: textoCnpjCli(j.numero),
+    complemento: textoCnpjCli(j.complemento),
+    bairro: textoCnpjCli(j.bairro),
+    municipio: textoCnpjCli(j.municipio),
+    uf: textoCnpjCli(j.uf).toUpperCase(),
+    cep: cepDig.length===8 ? cepDig.slice(0,5)+'-'+cepDig.slice(5) : '',
+    codMun,
+    situacaoCadastral: textoCnpjCli(j.descricao_situacao_cadastral || j.situacao_cadastral),
+    cnaePrincipal: [cnaeCod, cnaeDesc].filter(Boolean).join(' - '),
+    telefone: formatarTelefoneCnpjCli(j.ddd_telefone_1 || j.telefone),
+    email: textoCnpjCli(j.email).toLowerCase()
+    /* IE propositalmente fora: API pública gratuita não traz IE confiável. */
+  };
+}
+function planoAtualizacaoCnpjCliente(c, dados, opcoes){
+  const op = opcoes || {};
+  const modo = op.modo==='tudo' ? 'tudo' : 'preencher';
+  const alteracoes = [];
+  const considerar = (campo, rotulo, depoisBruto, sempre)=>{
+    const depois = textoCnpjCli(depoisBruto);
+    if(!depois) return; /* retorno vazio da API nunca apaga o cadastro */
+    const antes = textoCnpjCli(c && c[campo]);
+    if(mesmoValorCnpjCli(campo, antes, depois)) return;
+    if(modo!=='tudo' && !sempre && !campoVazioOuInvalidoCli(campo, antes)) return;
+    alteracoes.push({campo, rotulo, antes, depois});
+  };
+  CAMPOS_CNPJ_CLI.forEach(([campo, rotulo])=>{
+    /* Metadados da Receita acompanham a consulta mesmo no modo preencher. */
+    const sempre = ['razaoSocial','situacaoCadastral','cnaePrincipal'].includes(campo);
+    considerar(campo, rotulo, dados && dados[campo], sempre);
+  });
+  if(op.trocarNome){
+    const novoNome = textoCnpjCli((dados && (dados.nomeFantasia || dados.razaoSocial)) || '');
+    if(novoNome && !mesmoValorCnpjCli('nome', c && c.nome, novoNome))
+      alteracoes.unshift({campo:'nome', rotulo:'Nome principal', antes:textoCnpjCli(c && c.nome), depois:novoNome});
+  }
+  return alteracoes;
+}
+function aplicarAtualizacaoCnpjCliente(c, alteracoes, quando){
+  if(!c) return 0;
+  let n = 0;
+  (alteracoes||[]).forEach(a=>{
+    if(a.campo==='ie') return; /* IE nunca vem da API */
+    if(textoCnpjCli(a.depois)){ c[a.campo] = a.depois; n++; }
+  });
+  c.cnpjAtualizadoEm = quando || agoraDT();
+  c.atualizadoEm = c.cnpjAtualizadoEm;
+  return n;
+}
+function selecionarClientesCnpj(lista, opcoes){
+  const op = opcoes || {};
+  const pularDias = Math.max(0, Number(op.pularDias)||0);
+  const hoje = op.hoje || hojeISO();
+  const consultar = [], fora = [], pulados = [];
+  (lista||[]).forEach(c=>{
+    const cnpj = digCli(c && c.cnpj);
+    if(!cnpj){ fora.push({cliente:c, motivo: digCli(c && c.cpf) ? 'PF (só CPF)' : 'sem CNPJ'}); return; }
+    if(!cnpjValidoCli(cnpj)){ fora.push({cliente:c, motivo:'CNPJ inválido'}); return; }
+    if(pularDias>0 && c.cnpjAtualizadoEm){
+      const d = diasAte(String(c.cnpjAtualizadoEm).slice(0,10));
+      /* diasAte é relativo a hoje: data passada retorna negativo. */
+      const idade = d==null ? null : -d;
+      if(idade!=null && idade>=0 && idade<pularDias){ pulados.push({cliente:c, idade}); return; }
+    }
+    consultar.push(c);
+  });
+  return {consultar, fora, pulados, hoje};
+}
+async function consultarCnpjsClientes(clientes, opcoes){
+  const op = opcoes || {};
+  const fetchFn = op.fetchFn || (typeof fetch!=='undefined' ? fetch : null);
+  const sleepFn = op.sleepFn || (ms=>new Promise(r=>setTimeout(r, ms)));
+  const pausaMs = op.pausaMs==null ? 350 : Math.max(0, Number(op.pausaMs)||0);
+  const resultados = [];
+  let cancelado = false;
+  for(let i=0;i<(clientes||[]).length;i++){
+    if(op.cancelado && op.cancelado()){ cancelado = true; break; }
+    const c = clientes[i], cnpj = digCli(c.cnpj);
+    if(op.onProgress) op.onProgress({indice:i, total:clientes.length, cliente:c, fase:'consultando'});
+    try{
+      if(!fetchFn) throw new Error('sem conexão');
+      const resp = await fetchFn('https://brasilapi.com.br/api/cnpj/v1/'+cnpj);
+      if(resp.status===404) throw new Error('CNPJ não encontrado na base pública');
+      if(resp.status===429) throw new Error('limite da API pública atingido — tente de novo mais tarde');
+      if(!resp.ok) throw new Error('API pública indisponível (HTTP '+resp.status+')');
+      const dados = dadosClienteDeCnpjApi(await resp.json());
+      /* IBGE: se a BrasilAPI não trouxer código de 7 dígitos, deriva do CEP (ViaCEP). */
+      if(digCli(dados.codMun).length!==7 && digCli(dados.cep).length===8){
+        try{
+          const rCep = await fetchFn('https://viacep.com.br/ws/'+digCli(dados.cep)+'/json/');
+          if(rCep.ok){ const jCep = await rCep.json();
+            const ibge = digCli(jCep && jCep.ibge);
+            if(ibge.length===7) dados.codMun = ibge; }
+        }catch(e){ /* sem IBGE: fica para a Conferência NF-e */ }
+      }
+      resultados.push({cliente:c, dados, erro:''});
+    }catch(e){
+      resultados.push({cliente:c, dados:null,
+        erro: (e && e.message) ? e.message : 'falha na consulta'});
+    }
+    if(op.onProgress) op.onProgress({indice:i+1, total:clientes.length, cliente:c, fase:'feito'});
+    if(pausaMs && i<clientes.length-1 && !(op.cancelado && op.cancelado())) await sleepFn(pausaMs);
+  }
+  return {resultados, cancelado};
 }
 /* CLIENTES-CORE-FIM */
 
@@ -3086,6 +3236,7 @@ function htmlClientes(){
     <button class="btn primary" id="btnNovo2">＋ Novo cliente</button>
     <button class="btn ghost" id="btnConfCli" title="Clientes com cadastro incompleto para NF-e">🧾 Conferência NF-e${r.incompletosNfe?' ('+r.incompletosNfe+')':''}</button>
     <button class="btn ghost" id="btnDupCli" title="Possíveis cadastros duplicados">👥 Duplicados${r.duplicados?' ('+r.duplicados+')':''}</button>
+    ${admin?'<button class="btn ghost" id="btnCnpjCli" title="Atualizar cadastros PJ a partir do CNPJ">🏢 Atualizar cadastros pelo CNPJ</button>':''}
     ${admin?'<button class="btn ghost" id="btnSebraeCli" title="Exportar clientes para o Emissor Sebrae">⬇️ Sebrae: clientes</button>':''}
   </div>
   <div class="toolbar">
@@ -3219,6 +3370,7 @@ function ligarClientes(){
   const bc=document.getElementById('btnConfCli'); if(bc) bc.addEventListener('click', conferenciaClientesNfe);
   const bd=document.getElementById('btnDupCli'); if(bd) bd.addEventListener('click', duplicadosClientesModal);
   const bs=document.getElementById('btnSebraeCli'); if(bs) bs.addEventListener('click', ()=>exportarSebrae('clientes'));
+  const bj=document.getElementById('btnCnpjCli'); if(bj) bj.addEventListener('click', atualizarCadastrosCnpjModal);
   atualizarTabela();
 }
 function atualizarTabela(){
@@ -3498,7 +3650,7 @@ function excluirCliente(id){
    FICHA 360 DO CLIENTE + CONFERÊNCIA NF-e + DUPLICADOS
    ========================================================= */
 function enderecoClienteTexto(c){
-  const partes=[c.endereco, c.numero, c.bairro, [c.municipio,c.uf].filter(Boolean).join('/'), c.cep].filter(x=>String(x||'').trim());
+  const partes=[c.endereco, c.numero, c.complemento, c.bairro, [c.municipio,c.uf].filter(Boolean).join('/'), c.cep].filter(x=>String(x||'').trim());
   return partes.join(', ');
 }
 function fichaCliente(id){
@@ -3522,6 +3674,9 @@ function fichaCliente(id){
           <div class="mt">${esc(c.telefone||'sem telefone')}${c.email?' · '+esc(c.email):''}</div>
           <div class="mt">${doc?doc.rotulo+': '+esc(doc.valor):'sem CPF/CNPJ'}${c.ie?' · IE: '+esc(c.ie):''}</div>
           <div class="mt">${esc(enderecoClienteTexto(c)||'sem endereço cadastrado')}</div>
+          ${c.razaoSocial?`<div class="mt">Razão social: ${esc(c.razaoSocial)}</div>`:''}
+          ${(c.situacaoCadastral||c.cnaePrincipal)?`<div class="mt">${esc([c.situacaoCadastral?'Situação: '+c.situacaoCadastral:'', c.cnaePrincipal?'CNAE: '+c.cnaePrincipal:''].filter(Boolean).join(' · '))}</div>`:''}
+          ${c.cnpjAtualizadoEm?`<div class="mt">Cadastro atualizado pelo CNPJ em ${fmtDT(c.cnpjAtualizadoEm)}</div>`:''}
           <div style="margin-top:7px;display:flex;flex-wrap:wrap;gap:5px">${badgeStatus(c.status)} ${selosClienteHTML(c, admin)}</div>
         </div>
       </div>
@@ -3681,6 +3836,198 @@ function duplicadosClientesModal(){
 }
 
 /* =========================================================
+   ATUALIZAÇÃO EM MASSA DE CLIENTES PELO CNPJ (admin)
+   Consulta pública BrasilAPI (+ ViaCEP p/ IBGE), prévia
+   antes/depois e aplicação só do marcado, com backup.
+   ========================================================= */
+let atualizacaoCnpjCli = null;
+function atualizarCadastrosCnpjModal(){
+  if(!souAdmin()){ toast('Acesso somente do administrador.','erro'); return; }
+  const sel = selecionarClientesCnpj(db.clientes||[], {pularDias:30});
+  const foraResumo = {};
+  sel.fora.forEach(x=>{ foraResumo[x.motivo]=(foraResumo[x.motivo]||0)+1; });
+  abrirModal(`
+    <div class="modal-h"><h2>🏢 Atualizar cadastros pelo CNPJ</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:12px">Consulta a base pública gratuita (BrasilAPI) de cada cliente PJ e mostra uma
+      <b>prévia campo a campo</b> antes de gravar qualquer coisa. Só o <b>CNPJ da empresa</b> é enviado à API
+      (e o CEP, para achar o código IBGE do município) — nenhum CPF nem dado pessoal.</p>
+      <div class="grid-stats" style="margin-bottom:12px">
+        ${stat('Serão consultados', sel.consultar.length, '🏢')}
+        ${stat('Fora (PF/sem CNPJ/inválido)', sel.fora.length, '👤')}
+        ${stat('Atualizados há <30 dias', sel.pulados.length, '⏭️')}
+      </div>
+      ${sel.fora.length?`<p class="mini" style="margin-bottom:12px">Ficam de fora: ${esc(Object.entries(foraResumo).map(([m,n])=>n+' '+m).join(' · '))}.</p>`:''}
+      <div class="campo full" style="margin-bottom:10px"><label>Como atualizar</label>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;cursor:pointer;margin:6px 0">
+          <input type="radio" name="cnpjModo" value="preencher" checked style="width:auto;min-width:auto;margin-top:2px">
+          <span><b>Preencher só o que está vazio</b> ou claramente inválido (recomendado) — não mexe no que você já cadastrou.
+          Razão social, situação cadastral e CNAE acompanham a consulta.</span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;cursor:pointer;margin:6px 0">
+          <input type="radio" name="cnpjModo" value="tudo" style="width:auto;min-width:auto;margin-top:2px">
+          <span><b>Atualizar tudo pelos dados da Receita</b> — endereço, telefone e e-mail passam a ser os da base pública.</span></label>
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:500;cursor:pointer;margin:8px 0">
+        <input type="checkbox" id="cnpjTrocarNome" style="width:auto;min-width:auto;margin-top:2px">
+        <span>Trocar também o <b>nome principal</b> pelo nome fantasia/razão social (desmarcado, o nome que você usa no dia a dia fica como está)</span></label>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:500;cursor:pointer;margin:8px 0;flex-wrap:wrap">
+        <input type="checkbox" id="cnpjPular" checked style="width:auto;min-width:auto">
+        <span>Pular quem foi atualizado há menos de</span>
+        <input type="number" id="cnpjPularDias" value="30" min="0" max="365" style="width:76px">
+        <span>dias</span></label>
+      <p class="mini" style="margin-top:12px">⚠️ A <b>inscrição estadual (IE)</b> não vem de API pública confiável: ela continua como está,
+      para preencher manualmente ou confirmar com o contador. Um <b>backup interno</b> é criado antes de aplicar.</p>
+    </div>
+    <div class="modal-f">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="button" class="btn primary" id="cnpjConsultar" ${sel.consultar.length?'':'disabled'}>🔎 Consultar ${sel.consultar.length} CNPJ(s)</button>
+    </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const btn=document.getElementById('cnpjConsultar');
+  if(btn) btn.onclick=()=>{
+    const modo=(modal.querySelector('input[name="cnpjModo"]:checked')||{}).value||'preencher';
+    const pular=document.getElementById('cnpjPular').checked
+      ? Math.max(0, Number(document.getElementById('cnpjPularDias').value)||0) : 0;
+    const selecao=selecionarClientesCnpj(db.clientes||[], {pularDias:pular});
+    executarConsultaCnpjClientes(selecao, {
+      modo, trocarNome:document.getElementById('cnpjTrocarNome').checked });
+  };
+}
+async function executarConsultaCnpjClientes(selecao, opcoes){
+  atualizacaoCnpjCli={cancelar:false, selecao, opcoes, resultados:[]};
+  const total=selecao.consultar.length;
+  abrirModal(`
+    <div class="modal-h"><h2>🏢 Consultando CNPJs…</h2></div>
+    <div class="modal-b">
+      <p class="mini" id="cnpjProgTxt" style="margin-bottom:10px">Preparando consulta de ${total} cliente(s)…</p>
+      <div style="height:12px;background:var(--borda);border-radius:99px;overflow:hidden">
+        <div id="cnpjProgBarra" style="height:100%;width:0%;background:#1d6fe0;transition:width .25s"></div></div>
+      <p class="mini" style="margin-top:10px">Uma consulta por vez, com pausa curta entre elas para não tomar bloqueio da API pública.
+      Você pode cancelar no meio — o que já foi consultado continua disponível para revisão.</p>
+    </div>
+    <div class="modal-f"><button type="button" class="btn ghost" id="cnpjCancelar">⏹️ Cancelar consulta</button></div>`, true);
+  document.getElementById('cnpjCancelar').onclick=()=>{
+    if(atualizacaoCnpjCli) atualizacaoCnpjCli.cancelar=true;
+    const t=document.getElementById('cnpjProgTxt');
+    if(t) t.textContent='Cancelando após a consulta atual…';
+  };
+  const {resultados, cancelado}=await consultarCnpjsClientes(selecao.consultar, {
+    pausaMs:350,
+    cancelado:()=>!!(atualizacaoCnpjCli && atualizacaoCnpjCli.cancelar),
+    onProgress:({indice,total:t,cliente})=>{
+      const txt=document.getElementById('cnpjProgTxt'), barra=document.getElementById('cnpjProgBarra');
+      if(txt) txt.textContent='Consultando '+Math.min(indice+1,t)+' de '+t+': '+(cliente.nome||cliente.empresa||'cliente')+'…';
+      if(barra) barra.style.width=(t?Math.round(indice/t*100):100)+'%';
+    }
+  });
+  if(!atualizacaoCnpjCli) return;
+  atualizacaoCnpjCli.resultados=resultados;
+  atualizacaoCnpjCli.cancelado=cancelado;
+  previaAtualizacaoCnpjClientes();
+}
+function previaAtualizacaoCnpjClientes(){
+  const st=atualizacaoCnpjCli; if(!st) return;
+  const itens=st.resultados.map((r,i)=>({...r, indice:i,
+    alteracoes: r.dados ? planoAtualizacaoCnpjCliente(r.cliente, r.dados, st.opcoes) : []}));
+  st.itens=itens;
+  const comMudanca=itens.filter(x=>x.alteracoes.length);
+  const semMudanca=itens.filter(x=>x.dados && !x.alteracoes.length);
+  const erros=itens.filter(x=>x.erro);
+  const linhaAlt=a=>`<div class="mt" style="overflow-wrap:anywhere"><b>${esc(a.rotulo)}:</b>
+    ${a.antes?esc(a.antes):'<i>vazio</i>'} → <b>${esc(a.depois)}</b></div>`;
+  abrirModal(`
+    <div class="modal-h"><h2>🏢 Prévia da atualização pelo CNPJ</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:12px">${st.cancelado?'Consulta cancelada no meio — revisão do que foi consultado. ':''}
+      <b>${comMudanca.length}</b> cliente(s) com mudança, <b>${semMudanca.length}</b> sem mudança e <b>${erros.length}</b> com erro.
+      Confira o antes/depois e desmarque quem não quiser atualizar. Nada foi gravado ainda.</p>
+      ${comMudanca.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button type="button" class="btn ghost sm" id="cnpjMarcarTodos">Marcar todos</button>
+        <button type="button" class="btn ghost sm" id="cnpjDesmarcarTodos">Desmarcar todos</button></div>`:''}
+      ${comMudanca.map(x=>`
+        <div class="card" style="margin-bottom:10px"><div class="card-b">
+          <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer">
+            <input type="checkbox" class="cnpj-aplicar" data-indice="${x.indice}" checked style="width:auto;min-width:auto;margin-top:3px">
+            <span style="flex:1;min-width:0"><span class="nm">${esc(x.cliente.nome||'Cliente')}</span>
+            <span class="mt"> · CNPJ ${esc(x.cliente.cnpj||'')}</span><br>
+            ${x.alteracoes.map(linhaAlt).join('')}
+            ${!String(x.cliente.ie||'').trim()?'<div class="mt">⚠️ IE continua faltando (manual/contador).</div>':''}
+            </span></label>
+        </div></div>`).join('')}
+      ${semMudanca.length?`<p class="mini" style="margin:12px 0"><b>Sem mudança:</b> ${esc(semMudanca.map(x=>x.cliente.nome||'cliente').join(', '))}.</p>`:''}
+      ${erros.length?`<div class="card alerta-card" style="margin:12px 0"><div class="card-b">
+        <b>⚠️ Não foi possível consultar</b>
+        ${erros.map(x=>`<div class="mt" style="overflow-wrap:anywhere">${esc(x.cliente.nome||'Cliente')} (${esc(x.cliente.cnpj||'')}): ${esc(x.erro)}</div>`).join('')}
+        <div class="mini" style="margin-top:6px">Esses cadastros ficam como estão. Se a API estiver fora do ar, tente de novo mais tarde.</div>
+      </div></div>`:''}
+      <p class="mini">A <b>IE</b> não é alterada por esta consulta. Um backup interno será criado antes de aplicar.</p>
+    </div>
+    <div class="modal-f">
+      <button type="button" class="btn ghost" data-fechar>Fechar sem aplicar</button>
+      <button type="button" class="btn primary" id="cnpjAplicar" ${comMudanca.length?'':'disabled'}>✅ Aplicar nos marcados</button>
+    </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=()=>{ atualizacaoCnpjCli=null; fecharModal(); });
+  const marcar=v=>modal.querySelectorAll('.cnpj-aplicar').forEach(ch=>{ ch.checked=v; });
+  const bt=document.getElementById('cnpjMarcarTodos'); if(bt) bt.onclick=()=>marcar(true);
+  const bd=document.getElementById('cnpjDesmarcarTodos'); if(bd) bd.onclick=()=>marcar(false);
+  const ba=document.getElementById('cnpjAplicar');
+  if(ba) ba.onclick=()=>{
+    const marcados=new Set([...modal.querySelectorAll('.cnpj-aplicar:checked')].map(ch=>Number(ch.dataset.indice)));
+    if(!marcados.size){ toast('Marque pelo menos um cliente para aplicar.','erro'); return; }
+    aplicarAtualizacaoCnpjClientes(marcados);
+  };
+}
+function aplicarAtualizacaoCnpjClientes(marcados){
+  const st=atualizacaoCnpjCli; if(!st) return;
+  salvarBackupInterno('Antes de atualizar clientes pelo CNPJ');
+  const quando=agoraDT();
+  let atualizados=0, campos=0;
+  const nomesAtualizados=[];
+  st.itens.forEach(x=>{
+    if(!x.dados) return;
+    if(x.alteracoes.length && marcados.has(x.indice)){
+      campos+=aplicarAtualizacaoCnpjCliente(x.cliente, x.alteracoes, quando);
+      atualizados++; nomesAtualizados.push(x.cliente.nome||'cliente');
+    }else if(!x.alteracoes.length){
+      /* Consultado e já estava certo: registra a data para não reconsultar à toa. */
+      x.cliente.cnpjAtualizadoEm=quando;
+    }
+  });
+  const semMudanca=st.itens.filter(x=>x.dados && !x.alteracoes.length);
+  const erros=st.itens.filter(x=>x.erro);
+  const aindaIncompletos=st.itens.filter(x=>x.dados && !clienteProntoNfe(x.cliente));
+  auditar('cliente', 'Atualização pelo CNPJ: '+atualizados+' cliente(s) atualizado(s), '+campos+' campo(s), '
+    +semMudanca.length+' sem mudança, '+erros.length+' erro(s)');
+  salvar(); render();
+  atualizacaoCnpjCli=null;
+  abrirModal(`
+    <div class="modal-h"><h2>🏢 Atualização pelo CNPJ concluída</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <div class="grid-stats" style="margin-bottom:12px">
+        ${stat('Atualizados', atualizados, '✅')}
+        ${stat('Campos alterados', campos, '✏️')}
+        ${stat('Sem mudança', semMudanca.length, '➖')}
+        ${stat('Com erro', erros.length, '⚠️', erros.length>0)}
+      </div>
+      ${nomesAtualizados.length?`<p class="mini" style="margin-bottom:10px"><b>Atualizados:</b> ${esc(nomesAtualizados.join(', '))}.</p>`:''}
+      ${erros.length?`<p class="mini" style="margin-bottom:10px"><b>Erros:</b> ${esc(erros.map(x=>(x.cliente.nome||'cliente')+' — '+x.erro).join('; '))}.</p>`:''}
+      ${aindaIncompletos.length?`<div class="card alerta-card" style="margin-bottom:12px"><div class="card-b">
+        <b>⚠️ Ainda incompletos para NF-e</b>
+        ${aindaIncompletos.map(x=>`<div class="mt" style="overflow-wrap:anywhere">${esc(x.cliente.nome||'Cliente')}: falta ${esc(faltasNfeCliente(x.cliente).join(', '))}</div>`).join('')}
+        <div class="mini" style="margin-top:6px">Veja em Clientes › Conferência NF-e. A IE, quando falta, é manual/contador.</div>
+      </div></div>`:'<p class="mini" style="margin-bottom:10px">✅ Todos os consultados ficaram completos para NF-e (exceto IE já preenchida/manual).</p>'}
+      <p class="mini">Backup de antes da atualização guardado em Dados. A ficha e o selo de NF-e já refletem os dados novos.</p>
+    </div>
+    <div class="modal-f">
+      <button type="button" class="btn ghost" id="cnpjRelConf">🧾 Conferência NF-e</button>
+      <button type="button" class="btn primary" data-fechar>Fechar</button>
+    </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const bc=document.getElementById('cnpjRelConf');
+  if(bc) bc.onclick=()=>conferenciaClientesNfe();
+}
+
+/* =========================================================
    FORMULÁRIO DE CLIENTE
    ========================================================= */
 /* Bloco "acompanhamento da conversão" exibido no modal do cliente */
@@ -3754,9 +4101,11 @@ function formCliente(id, etapaPre){
             <div class="cadastro-secao-conteudo">
               <div class="campo"><label>CPF</label><input name="cpf" maxlength="18" value="${esc(v.cpf||'')}" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off" data-mask="cpf"></div>
               <div class="campo"><label>CNPJ</label><input id="cliCnpj" name="cnpj" maxlength="20" value="${esc(v.cnpj||'')}" placeholder="00.000.000/0000-00" inputmode="numeric" autocomplete="off" data-mask="cnpj"><small style="color:var(--suave);font-size:11px">Ao sair do campo, tentamos preencher os dados da empresa.</small></div>
+              <div class="campo full"><label>Razão social</label><input name="razaoSocial" maxlength="120" value="${esc(v.razaoSocial||'')}" placeholder="Preenchida pela consulta do CNPJ"></div>
               <div class="campo"><label>CEP</label><input id="cliCep" name="cep" maxlength="9" value="${esc(v.cep||'')}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"><small style="color:var(--suave);font-size:11px">Ao sair do campo, buscamos o endereço.</small></div>
               <div class="campo full"><label>Endereço</label><input name="endereco" maxlength="150" value="${esc(v.endereco||'')}" placeholder="Rua / logradouro" autocomplete="street-address"></div>
               <div class="campo"><label>Número</label><input name="numero" maxlength="20" value="${esc(v.numero||'')}" placeholder="Ex.: 123 ou S/N"></div>
+              <div class="campo"><label>Complemento</label><input name="complemento" maxlength="80" value="${esc(v.complemento||'')}" placeholder="Sala, loja, galpão..."></div>
               <div class="campo"><label>Bairro</label><input name="bairro" maxlength="60" value="${esc(v.bairro||'')}" placeholder="Ex.: Centro"></div>
               <div class="campo"><label>Inscrição estadual (IE)</label><input name="ie" maxlength="20" value="${esc(v.ie||'')}" placeholder="IE ou ISENTO"></div>
               <div class="campo"><label>Município</label><input name="municipio" maxlength="60" value="${esc(v.municipio||'')}" placeholder="Ex.: Lauro de Freitas"></div>
@@ -3875,7 +4224,9 @@ function formCliente(id, etapaPre){
       cpf: String(f.get('cpf')||'').trim(),
       cnpj: String(f.get('cnpj')||'').trim(),
       cep: String(f.get('cep')||'').trim(),
+      razaoSocial: String(f.get('razaoSocial')||'').trim(),
       endereco: String(f.get('endereco')||'').trim(),
+      complemento: String(f.get('complemento')||'').trim(),
       numero: String(f.get('numero')||'').trim(),
       bairro: String(f.get('bairro')||'').trim(),
       ie: String(f.get('ie')||'').trim(),
@@ -7439,8 +7790,8 @@ function exportarSebrae(tipo){
     if(!lista.length){ toast('Nenhum cliente cadastrado para exportar.','erro'); return; }
     baixarCSV('sebrae-clientes-'+hojeISO()+'.csv',
       ['Nome/Razão social','Nome fantasia/Empresa','CPF/CNPJ','Inscrição estadual','Endereço','Município','UF','CEP','Telefone','E-mail','Ativo'],
-      lista.map(c=>[c.nome||'', c.empresa||'', soDig(c.cnpj||c.cpf||''), c.ie||'',
-        [c.endereco, c.numero, c.bairro].filter(x=>String(x||'').trim()).join(', '),
+      lista.map(c=>[c.razaoSocial||c.nome||'', c.empresa||'', soDig(c.cnpj||c.cpf||''), c.ie||'',
+        [c.endereco, c.numero, c.complemento, c.bairro].filter(x=>String(x||'').trim()).join(', '),
         c.municipio||'', String(c.uf||'').toUpperCase(), soDig(c.cep||''), c.telefone||'', c.email||'', 'Sim']));
     const semDoc = lista.filter(c=>!clienteProntoNfe(c)).length;
     auditar('sebrae', 'Planilha de clientes exportada para o Emissor Sebrae ('+lista.length+' itens)');
