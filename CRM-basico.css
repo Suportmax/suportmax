@@ -1276,3 +1276,87 @@ body.tema-escuro .stat .ico{background:#17263d}
   .fab-hoje{bottom:calc(146px + env(safe-area-inset-bottom,0px))}
 }
 
+
+/* ===== Refresh visual Suport Max (azul do logo, fundo claro) ===== */
+:root{
+  --bg:#eaf2fb; --painel:#ffffff; --texto:#10233f; --suave:#5b6f8c;
+  --borda:#d7e4f3; --prim:#1d6fe0; --prim-esc:#0b4ea2; --prim-cl:#e3eefc;
+  --ok:#0e9f6e; --alerta:#e8930c; --erro:#e02424;
+  --sombra:0 1px 3px rgba(11,78,162,.07),0 8px 24px rgba(11,78,162,.08);
+  --radius:16px;
+}
+body{background:linear-gradient(180deg,#eaf2fb 0%,#f4f8fd 320px,#f4f8fd 100%)}
+:focus-visible{outline-color:#1d6fe0}
+/* Menu lateral no azul da marca (claro o bastante, sem tema pesado) */
+.sidebar{background:linear-gradient(180deg,#0b4ea2 0%,#0a4390 55%,#083a7d 100%);color:#dbeafe}
+.logo{border-bottom:1px solid rgba(255,255,255,.16)}
+.logo small{color:#bcd7f7}
+.logo-mark{background:linear-gradient(135deg,#38bdf8,#1d6fe0)}
+.nav-label{color:#9fc6f2}
+.nav-item{color:#cfe4fb;border-radius:11px}
+.nav-item:hover{background:rgba(255,255,255,.12);color:#fff}
+.nav-item.active{background:#ffffff;border-color:#ffffff;color:#0b4ea2;box-shadow:0 4px 14px rgba(3,32,71,.28)}
+.nav-item .ico{color:#a9cdf5}
+.nav-item.active .ico{color:#1d6fe0}
+.nav-item .pill{background:#e02424}
+.sidebar-foot{border-top:1px solid rgba(255,255,255,.16);color:#a9cdf5}
+.sidebar-user .u-mail{color:#bcd7f7}
+/* Topo e cartões */
+.topbar{background:rgba(255,255,255,.92);border-bottom:1px solid var(--borda)}
+.topbar h1{color:#0b2c57}
+.card,.stat,.tabela-wrap,.toolbar,.painel-acoes,.mobile-record-card{border-radius:var(--radius);border-color:var(--borda);box-shadow:var(--sombra)}
+.card-h{background:linear-gradient(180deg,#f2f7fe,rgba(242,247,254,0))}
+.card-h h2,.card-h h3{color:#0b2c57}
+.stat .ico{background:var(--prim-cl);color:var(--prim-esc)}
+.stat .val{color:#0b2c57}
+.stat.aviso .val{color:var(--erro)}
+.avatar{background:var(--prim-cl);color:var(--prim-esc)}
+th{background:#f2f7fe;color:#47617f}
+tbody tr:hover{background:#f0f6fe}
+.linha-lista:hover{background:#f0f6fe}
+/* Botões */
+.btn{border-radius:11px}
+.btn.primary{background:linear-gradient(180deg,#2b7de9,#1d6fe0);color:#fff;box-shadow:0 4px 12px rgba(29,111,224,.28)}
+.btn.primary:hover{background:linear-gradient(180deg,#1d6fe0,#0b4ea2)}
+body:not(.tema-escuro) .btn.ghost{background:#fff;border-color:#c9dbf0;color:#0b2c57}
+body:not(.tema-escuro) .btn.ghost:hover{background:var(--prim-cl);border-color:#a9cdf5}
+.aba-btn{border-radius:11px}
+.aba-btn.on{background:var(--prim);border-color:var(--prim)}
+.fab-novo{background:linear-gradient(180deg,#2b7de9,#1d6fe0);box-shadow:0 12px 30px rgba(29,111,224,.42)}
+/* Campos */
+body:not(.tema-escuro) .toolbar input,body:not(.tema-escuro) .toolbar select,
+body:not(.tema-escuro) .busca-global input,body:not(.tema-escuro) .campo input,
+body:not(.tema-escuro) .campo select,body:not(.tema-escuro) .campo textarea,
+body:not(.tema-escuro) .prod-pick,body:not(.tema-escuro) .picker-busca,
+body:not(.tema-escuro) .pick-item,body:not(.tema-escuro) .chip{background:#f7fbff;border-color:#c9dbf0}
+.busca input:focus,select.filtro:focus,.campo input:focus,.campo select:focus,.campo textarea:focus{border-color:var(--prim);box-shadow:0 0 0 3px rgba(29,111,224,.16)}
+body:not(.tema-escuro) .mini-stat{background:#f0f6fe}
+/* Selos de status bem legíveis */
+.selo{border-radius:999px;padding:3px 10px}
+.selo.vencido{background:#fde8e8;color:#b91c1c;border:1px solid #f5b5b5}
+.selo.vence{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}
+.selo.ok{background:#def7ec;color:#046c4e;border:1px solid #84e1bc}
+.selo.info{background:#e3eefc;color:#0b4ea2;border:1px solid #a9cdf5}
+.prio.alta{background:#fde8e8;color:#b91c1c}
+.prio.media{background:#fef3c7;color:#92400e}
+.prio.baixa{background:#def7ec;color:#046c4e}
+/* Login no azul da marca */
+.login-screen{background:linear-gradient(145deg,#1d6fe0 0%,#0b4ea2 55%,#083a7d 100%)}
+.login-box{border-radius:20px;box-shadow:0 24px 60px rgba(3,32,71,.45)}
+.login-campo input:focus{border-color:#1d6fe0;box-shadow:0 0 0 3px rgba(29,111,224,.16)}
+/* Barra inferior do celular */
+.mobile-bottom-nav-item.active{color:var(--prim-esc);background:var(--prim-cl)}
+/* Tema escuro continua funcional, com o mesmo azul */
+body.tema-escuro{--bg:#0a1626;--painel:#101f36;--texto:#e6f0fc;--suave:#9db4d0;--borda:#22395c;--prim:#4a9bf5;--prim-esc:#2b7de9;--prim-cl:#16305a}
+body.tema-escuro{background:var(--bg)}
+body.tema-escuro .sidebar{background:linear-gradient(180deg,#0a2c5c,#071f42)}
+body.tema-escuro .topbar{background:rgba(16,31,54,.94)}
+body.tema-escuro .topbar h1,body.tema-escuro .card-h h2,body.tema-escuro .card-h h3,body.tema-escuro .stat .val{color:#e6f0fc}
+body.tema-escuro .card-h{background:linear-gradient(180deg,rgba(22,48,90,.7),rgba(16,31,54,0))}
+body.tema-escuro th{background:#0d1d33;color:#9db4d0}
+body.tema-escuro tbody tr:hover{background:#14294a}
+body.tema-escuro .linha-lista:hover{background:#14294a}
+body.tema-escuro .selo.vencido{background:rgba(224,36,36,.16);color:#fca5a5;border-color:rgba(224,36,36,.45)}
+body.tema-escuro .selo.vence{background:rgba(232,147,12,.16);color:#fcd34d;border-color:rgba(232,147,12,.45)}
+body.tema-escuro .selo.ok{background:rgba(14,159,110,.16);color:#6ee7b7;border-color:rgba(14,159,110,.45)}
+body.tema-escuro .selo.info{background:rgba(74,155,245,.16);color:#93c5fd;border-color:rgba(74,155,245,.45)}

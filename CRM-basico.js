@@ -306,6 +306,7 @@ function normalizar(d){
   if(!Array.isArray(d.ordens)) d.ordens = [];
   if(!Array.isArray(d.lancamentos)) d.lancamentos = [];
   if(!Array.isArray(d.boletos)) d.boletos = [];
+  if(!Array.isArray(d.contasPagar)) d.contasPagar = [];
   if(!Array.isArray(d.mensagens)) d.mensagens = [];
   if(!Array.isArray(d.contratos)) d.contratos = [];
   if(!Array.isArray(d.contratosServico)) d.contratosServico = [];
@@ -313,7 +314,7 @@ function normalizar(d){
   if(!Array.isArray(d.backups)) d.backups = [];
   if(!Array.isArray(d.auditoria)) d.auditoria = [];
   if(!d.emissor || typeof d.emissor!=='object') d.emissor = emissorVazio();
-  else { if(typeof d.emissor.site!=='string') d.emissor.site = ''; if(typeof d.emissor.instagram!=='string') d.emissor.instagram = ''; }
+  else { ['site','instagram','cnpj','ie','im','regime','cnae','codMun','cep','uf','cidade','bairro','numero','chavePix','nomePix','cidadePix'].forEach(k=>{ if(typeof d.emissor[k]!=='string') d.emissor[k]=''; }); }
   if(typeof d.seqOrc!=='number') d.seqOrc = 0;
   if(typeof d.seqOS!=='number') d.seqOS = 0;
   if(typeof d.seqCT!=='number') d.seqCT = 0;
@@ -353,6 +354,8 @@ function normalizar(d){
     return o;
   });
   d.lancamentos = soObjetos(d.lancamentos).map(l=>{ if(!l.id) l.id = uid(); return l; });
+  d.boletos = soObjetos(d.boletos).map(b=>{ if(!b.id) b.id = uid(); return b; });
+  d.contasPagar = soObjetos(d.contasPagar).map(c=>{ if(!c.id) c.id = uid(); return c; });
   d.mensagens = soObjetos(d.mensagens).map(m=>{ if(!m.id) m.id = uid(); return m; });
   d.contratos = soObjetos(d.contratos).map(c=>{ if(!c.id) c.id = uid(); return c; });
   d.contratosServico = soObjetos(d.contratosServico).map(c=>{
@@ -375,7 +378,7 @@ function normalizar(d){
   d.seqCT = Math.max(Number(d.seqCT)||0, maiorSeq(d.contratosServico,'numero'));
   return d;
 }
-function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], boletos:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
+function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], boletos:[], contasPagar:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
 function prefs(){ if(!db.prefs) db.prefs = baseVazia().prefs; if(!db.prefs.cartoes) db.prefs.cartoes = baseVazia().prefs.cartoes; return db.prefs; }
 
 /* ---------- Financeiro: pagamentos e contas a receber ---------- */
@@ -477,6 +480,11 @@ function formLancamento(id, tipoPadrao){
       <div class="linha-campos">
         <div class="campo"><label>Categoria</label><select name="categoria" id="lancCat">${cats.map(c=>`<option ${v.categoria===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
         <div class="campo"><label>Forma / meio</label><select name="forma">${FORMAS_PGTO.concat(['Outro']).map(f=>`<option ${v.forma===f?'selected':''}>${esc(f)}</option>`).join('')}</select></div>
+      </div>
+      <div class="linha-campos">
+        <div class="campo"><label>Contrato vinculado</label><select name="contratoId"><option value="">— nenhum —</option>${(db.contratos||[]).map(c=>`<option value="${c.id}" ${v.contratoId===c.id?'selected':''}>${esc(c.clienteNome||'')} · ${esc(c.descricao||'')}</option>`).join('')}</select></div>
+        <div class="campo"><label>Orçamento vinculado</label><select name="orcamentoId"><option value="">— nenhum —</option>${listaOrcamentos().slice(0,200).map(o=>`<option value="${o.id}" ${v.orcamentoId===o.id?'selected':''}>${esc(o.numero||'')} · ${esc(nomeClienteOrc(o))}</option>`).join('')}</select></div>
+        <div class="campo"><label>OS vinculada</label><select name="osId"><option value="">— nenhuma —</option>${listaOrdens().slice(0,200).map(o=>`<option value="${o.id}" ${v.osId===o.id?'selected':''}>${esc(o.numero||'')} · ${esc(o.clienteNome||'')}</option>`).join('')}</select></div>
       </div>
       <div class="campo"><label>Observações</label><input name="obs" maxlength="180" value="${esc(v.obs||'')}"></div>
       <label class="chk" style="margin-top:10px"><input type="checkbox" name="pago" ${(v.pago||v.recebidoEm)?'checked':''}> Marcar como recebido/pago agora</label>
@@ -1929,9 +1937,13 @@ function htmlPainel(){
     const nfp = listaOrcamentos().filter(nfPendente);
     const osab = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
     const pendencias=pendenciasPainel();
+    const bolAlertas = souAdmin() ? boletosAlertas() : {vencidos:[], vencendo:[]};
+    const estBaixo = produtosEstoqueBaixo();
+    const garAlertas = garantiasAlertas();
     if(!venc.length&&!nfp.length&&!osab.length&&!pendencias.acompanhamentos.length
       &&!pendencias.ordensAtrasadas.length&&!pendencias.cobrancasAtrasadas.length
-      &&!pendencias.contratosProximos.length&&!pendencias.tarefasPendentes.length) return '';
+      &&!pendencias.contratosProximos.length&&!pendencias.tarefasPendentes.length
+      &&!bolAlertas.vencidos.length&&!bolAlertas.vencendo.length&&!estBaixo.length&&!garAlertas.length) return '';
     if(!cartaoLigado('atencao')) return '';
     return `<div class="card painel-atencao">
       <div class="card-h"><h2>Precisa da sua atenção</h2></div>
@@ -1943,6 +1955,10 @@ function htmlPainel(){
         ${pendencias.ordensAtrasadas.length?`<div><span class="selo vence">🚨 ${pendencias.ordensAtrasadas.length} ordem(ns) com prazo vencido</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
         ${pendencias.cobrancasAtrasadas.length?`<div><span class="selo vence">💰 ${pendencias.cobrancasAtrasadas.length} conta(s) a receber vencida(s)</span><button class="link-btn" data-go="financeiro">Ver →</button></div>`:''}
         ${pendencias.contratosProximos.length?`<div><span class="selo vence">📄 ${pendencias.contratosProximos.length} contrato(s) vencido(s) ou vencendo em 15 dias</span><button class="link-btn" data-go="contratos">Ver →</button></div>`:''}
+        ${bolAlertas.vencidos.length?`<div><span class="selo vence">🧾 ${bolAlertas.vencidos.length} boleto(s) vencido(s) — ${brl(bolAlertas.vencidos.reduce((s,b)=>s+(Number(b.valor)||0),0))}</span><button class="link-btn" data-go="faturamentos">Ver →</button></div>`:''}
+        ${bolAlertas.vencendo.length?`<div><span class="selo info">🧾 ${bolAlertas.vencendo.length} boleto(s) vencendo em até 3 dias</span><button class="link-btn" data-go="faturamentos">Ver →</button></div>`:''}
+        ${estBaixo.length?`<div><span class="selo vence">📦 ${estBaixo.length} produto(s) com estoque baixo: ${estBaixo.slice(0,3).map(x=>esc(x.nome)).join(' · ')}</span><button class="link-btn" data-go="catalogo">Ver →</button></div>`:''}
+        ${garAlertas.length?`<div><span class="selo info">🛡️ ${garAlertas.length} garantia(s)/revisão(ões) vencendo em 30 dias</span><button class="link-btn" data-go="ordens">Ver →</button></div>`:''}
         ${pendencias.tarefasPendentes.length?`<div><span class="selo info">📋 ${pendencias.tarefasPendentes.length} tarefa(s) pendente(s) para hoje ou atrasada(s)</span><button class="link-btn" data-go="tarefas">Ver →</button></div>`:''}
       </div>
     </div>`;
@@ -2058,7 +2074,7 @@ function resumoMensalCard(){
   const osVencidas = listaOrdens().filter(o=>o.prazo && o.prazo < hojeIso && !['concluida','vendida','cancelada'].includes(o.status)).length;
   const osVencerHoje = listaOrdens().filter(o=>o.prazo === hojeIso && !['concluida','vendida','cancelada'].includes(o.status)).length;
   const produtos = listaProdutos();
-  const estoqueBaixo = produtos.filter(p=>p.estoqueControlado && Number(p.estoque)||0 <= Number(p.estoqueMinimo)||0 && (Number(p.estoqueMinimo)||0)>=0).slice(0,5);
+  const estoqueBaixo = produtosEstoqueBaixo().slice(0,5);
   const mrrV = mrr();
   return `<div class="card" style="margin-bottom:18px">
     <div class="card-h"><h2>📆 Resumo de ${new Date().toLocaleDateString('pt-BR',{month:'long', year:'numeric'})}</h2>
@@ -2356,6 +2372,18 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='bol-copiar') copiarLinhaBoleto(id);
   else if(btn.dataset.act==='bol-zap') cobrarBoletoZap(id);
   else if(btn.dataset.act==='bol-csv') exportarBoletosCSV();
+  else if(btn.dataset.act==='bol-importar') importarBoletosInter();
+  else if(btn.dataset.act==='bol-conciliar') conciliarExtrato();
+  else if(btn.dataset.act==='bol-pix') mostrarPixBoleto(id);
+  else if(btn.dataset.act==='bol-regua') reguaCobrancaZap(id);
+  else if(btn.dataset.act==='cont-boleto') gerarBoletoContrato(id);
+  else if(btn.dataset.act==='orc-pix') mostrarPixOrc(id);
+  else if(btn.dataset.act==='pagar-nova') formContaPagar(null);
+  else if(btn.dataset.act==='pagar-editar') formContaPagar(id);
+  else if(btn.dataset.act==='pagar-baixar') baixarContaPagar(id);
+  else if(btn.dataset.act==='pagar-excluir') excluirContaPagar(id);
+  else if(btn.dataset.act==='contador-csv') relatorioContadorCSV();
+  else if(btn.dataset.act==='contador-pdf') relatorioContadorPDF();
   /* Funil */
   else if(btn.dataset.act==='funil-novo') formCliente(null, btn.dataset.etapa||undefined);
   else if(btn.dataset.act==='funil-registrar') formHistorico(id);
@@ -2562,6 +2590,9 @@ function formCliente(id, etapaPre){
               <div class="campo"><label>CNPJ</label><input id="cliCnpj" name="cnpj" maxlength="20" value="${esc(v.cnpj||'')}" placeholder="00.000.000/0000-00" inputmode="numeric" autocomplete="off" data-mask="cnpj"><small style="color:var(--suave);font-size:11px">Ao sair do campo, tentamos preencher os dados da empresa.</small></div>
               <div class="campo"><label>CEP</label><input id="cliCep" name="cep" maxlength="9" value="${esc(v.cep||'')}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"><small style="color:var(--suave);font-size:11px">Ao sair do campo, buscamos o endereço.</small></div>
               <div class="campo full"><label>Endereço</label><input name="endereco" maxlength="150" value="${esc(v.endereco||'')}" placeholder="Rua, número, bairro, cidade/UF" autocomplete="street-address"></div>
+              <div class="campo"><label>Inscrição estadual (IE)</label><input name="ie" maxlength="20" value="${esc(v.ie||'')}" placeholder="IE ou ISENTO"></div>
+              <div class="campo"><label>Município</label><input name="municipio" maxlength="60" value="${esc(v.municipio||'')}" placeholder="Ex.: Lauro de Freitas"></div>
+              <div class="campo"><label>UF</label><input name="uf" maxlength="2" value="${esc(v.uf||'')}" placeholder="BA"></div>
             </div>
           </details>
           <details class="cadastro-secao" ${fu.data||fu.nota?'open':''}>
@@ -2673,6 +2704,9 @@ function formCliente(id, etapaPre){
       cnpj: String(f.get('cnpj')||'').trim(),
       cep: String(f.get('cep')||'').trim(),
       endereco: String(f.get('endereco')||'').trim(),
+      ie: String(f.get('ie')||'').trim(),
+      municipio: String(f.get('municipio')||'').trim(),
+      uf: String(f.get('uf')||'').trim().toUpperCase(),
       origem: String(f.get('origem')||''),
       status: String(f.get('status')||'novo'),
       notas: String(f.get('notas')||'').trim(),
@@ -4140,7 +4174,8 @@ function cardsOrcHTML(){
           <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Acompanhar / WhatsApp</button>
           <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${o.status==='aprovado'?'':'opacity:.5'}">🛠️ Gerar ordem</button>
           <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
-          <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
+          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${id}">⚡ Pix</button>`:''}
+        <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
           <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">📋 Duplicar</button>
           <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${id}">💬 Enviar por WhatsApp</button>
           <button class="btn sm ghost" data-act="orc-modelo" data-id="${id}">📝 Modelo de mensagem</button>
@@ -5247,10 +5282,11 @@ function excluirOrc(id){
 function nfDe(o){ return (o && o.nf && typeof o.nf==='object') ? o.nf : null; }
 function precisaNF(o){ const n=nfDe(o); return !!(n && n.precisa); }
 function nfEmitida(o){ const n=nfDe(o); return !!(n && n.precisa && n.status==='emitida'); }
-function nfPendente(o){ const n=nfDe(o); return !!(n && n.precisa && n.status!=='emitida'); }
+function nfPendente(o){ const n=nfDe(o); return !!(n && n.precisa && n.status!=='emitida' && n.status!=='cancelada'); }
 function qtdNFPendentes(){ return listaOrcamentos().filter(nfPendente).length; }
 function badgeNF(o){
   if(!precisaNF(o)) return '';
+  if(nfDe(o).status==='cancelada') return `<span class="badge" style="--c:#ef4444">NF cancelada</span>`;
   return nfEmitida(o)
     ? `<span class="badge" style="--c:#10b981">NF emitida${nfDe(o).numero?' · '+esc(nfDe(o).numero):''}</span>`
     : `<span class="badge" style="--c:#f59e0b">NF pendente</span>`;
@@ -5267,17 +5303,24 @@ function formNotaFiscal(id){
       <div class="modal-h"><h2>📄 Nota fiscal — ${esc(o.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
       <div class="modal-b">
         <div class="nota-rodape" style="margin:0 0 14px;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
-          Este controle <b>não emite a nota</b>. Ele só registra que o orçamento precisa de nota, para você lançar no seu sistema de emissão e depois dar baixa aqui.
+          Emissão <b>gratuita nos portais oficiais</b>: serviço na <b>NFS-e Nacional (nfse.gov.br)</b> e produto no <b>Emissor NF-e do Sebrae</b> (ou UniNFe). O CRM prepara o resumo separado e registra número/chave depois. Nunca informe certificado/senha aqui.
         </div>
         <div class="form-grid">
           <div class="campo full"><label>Situação do controle</label>
             <select name="status">
               <option value="pendente" ${n.status!=='emitida'?'selected':''}>📄 Precisa emitir (pendente)</option>
               <option value="emitida" ${n.status==='emitida'?'selected':''}>✅ Já emitida</option>
+              <option value="cancelada" ${n.status==='cancelada'?'selected':''}>🚫 Cancelada</option>
             </select>
           </div>
           <div class="campo"><label>Número da nota (quando emitir)</label><input name="numero" maxlength="40" value="${esc(n.numero||'')}" placeholder="Ex.: 12345"></div>
           <div class="campo"><label>Data de emissão</label><input type="date" name="emitidaEm" value="${esc(n.emitidaEm||'')}"></div>
+          <div class="campo"><label>Tipo de nota</label><select name="tipo">
+            <option value="" ${!n.tipo?'selected':''}>Automático (produto/serviço)</option>
+            <option value="nfe" ${n.tipo==='nfe'?'selected':''}>NF-e produto</option>
+            <option value="nfse" ${n.tipo==='nfse'?'selected':''}>NFS-e serviço</option>
+            <option value="ambas" ${n.tipo==='ambas'?'selected':''}>As duas</option></select></div>
+          <div class="campo full"><label>Chave de acesso (44 dígitos, quando emitir)</label><input name="chave" maxlength="60" value="${esc(n.chave||'')}" placeholder="Cole a chave da NF-e/NFS-e"></div>
           <div class="campo full"><label>Observação (ex.: o que precisa na nota)</label><input name="obs" maxlength="160" value="${esc(n.obs||'')}" placeholder="Ex.: emitir com os dados da empresa tal / destacar ICMS"></div>
         </div>
 
@@ -5290,7 +5333,14 @@ function formNotaFiscal(id){
             <div><b>Valor total:</b> ${brl(totalOrc(o))}</div>
             <div><b>Itens:</b> ${(o.itens||[]).map(i=>esc(i.desc||'')).filter(Boolean).join(' · ')||'—'}</div>
           </div>
-          <div style="margin-top:10px"><button type="button" class="btn ghost sm" id="btnCopiarNF">📋 Copiar resumo</button></div>
+          <div id="avisoNCMNF"></div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn ghost sm" id="btnCopiarNF">📋 Copiar resumo completo</button>
+            <button type="button" class="btn ghost sm" id="btnResumoProduto">📦 Resumo produto (NF-e Sebrae)</button>
+            <button type="button" class="btn ghost sm" id="btnResumoServico">🛠️ Resumo serviço (NFS-e Nacional)</button>
+            <button type="button" class="btn ghost sm" id="btnBaixarResumoNF">⬇ Baixar arquivo do resumo (.txt)</button>
+            <a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional">↗ Abrir NFS-e Nacional</a>
+          </div>
         </div>
       </div>
       <div class="modal-f">
@@ -5302,20 +5352,48 @@ function formNotaFiscal(id){
 
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
 
-  document.getElementById('btnCopiarNF').onclick = ()=>{
-    const linhas = [];
-    linhas.push('DADOS PARA NOTA FISCAL');
-    linhas.push('Orçamento: ' + (o.numero||''));
-    linhas.push('Cliente: ' + (cli?cli.nome:o.clienteNome||''));
-    if(cli&&cli.empresa) linhas.push('Empresa: ' + cli.empresa);
-    if(docCliente(cli)) linhas.push(docCliente(cli).rotulo + ': ' + docCliente(cli).valor);
-    if(cli&&cli.telefone) linhas.push('Telefone: ' + cli.telefone);
-    if(cli&&cli.email) linhas.push('E-mail: ' + cli.email);
-    linhas.push('Valor total: ' + brl(totalOrc(o)));
+  const itensProd = (o.itens||[]).filter(i=>!ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
+  const itensServ = (o.itens||[]).filter(i=>ehServicoItem(i, i.produtoId?buscarProd(i.produtoId):null));
+  const semNCM = itensProd.filter(i=>{ const pr=i.produtoId?buscarProd(i.produtoId):null; return !ncmValido((pr&&pr.ncm)||i.ncm); });
+  const aviso = document.getElementById('avisoNCMNF');
+  if(aviso && semNCM.length) aviso.innerHTML = `<div class="nota-rodape" style="margin-top:10px;background:#fef2f2;border-color:#fecaca;color:#991b1b">⚠️ <b>Sem NCM válido:</b> ${semNCM.map(i=>esc(i.desc||'item')).join(' · ')}. Cadastre o NCM no Catálogo (conferência de NCM) antes de emitir a NF-e de produto.</div>`;
+  function resumoNF(tipo){
+    const em=db.emissor||{};
+    const linhas=[];
+    linhas.push(tipo==='produto'?'DADOS PARA NF-e DE PRODUTO (Emissor Sebrae/UniNFe)':tipo==='servico'?'DADOS PARA NFS-e DE SERVIÇO (nfse.gov.br)':'DADOS PARA NOTA FISCAL');
+    linhas.push('Emitente: '+(em.nome||'')+(em.doc?' · '+em.doc:'')+(em.ie?' · IE '+em.ie:'')+(em.im?' · IM '+em.im:'')+(em.regime?' · '+em.regime:'')+(em.cnae?' · CNAE '+em.cnae:''));
+    linhas.push('Orçamento: '+(o.numero||''));
+    linhas.push('Cliente: '+(cli?cli.nome:o.clienteNome||''));
+    if(cli&&cli.empresa) linhas.push('Empresa: '+cli.empresa);
+    if(docCliente(cli)) linhas.push(docCliente(cli).rotulo+': '+docCliente(cli).valor);
+    if(cli&&cli.ie) linhas.push('IE cliente: '+cli.ie);
+    if(cli&&(cli.municipio||cli.uf)) linhas.push('Município/UF: '+[cli.municipio,cli.uf].filter(Boolean).join('/'));
+    if(cli&&cli.endereco) linhas.push('Endereço: '+cli.endereco);
+    if(cli&&cli.telefone) linhas.push('Telefone: '+cli.telefone);
+    if(cli&&cli.email) linhas.push('E-mail: '+cli.email);
+    const lista = tipo==='produto'?itensProd:tipo==='servico'?itensServ:(o.itens||[]);
     linhas.push('Itens:');
-    (o.itens||[]).forEach(i=>linhas.push(`  - ${i.desc} — ${Number(i.qtd)||0} × ${brl(i.unit)} = ${brl(itemTotal(i))}`));
-    copiarTexto(linhas.join('\n'));
-    toast('Resumo copiado! Cole no seu sistema de emissão.');
+    lista.forEach(i=>{ const pr=i.produtoId?buscarProd(i.produtoId):null;
+      linhas.push(`  - ${i.desc} — ${Number(i.qtd)||0} × ${brl(i.unit)} = ${brl(itemTotal(i))}`+
+        (pr&&pr.ncm?` · NCM ${pr.ncm}`:'')+(pr&&pr.cfop?` · CFOP ${pr.cfop}`:'')+(pr&&pr.csosn?` · CSOSN ${pr.csosn}`:'')+
+        (pr&&pr.cTribNac?` · cTribNac ${pr.cTribNac}`:'')); });
+    linhas.push('Total '+(tipo==='produto'?'produtos':tipo==='servico'?'serviços':'geral')+': '+brl(lista.reduce((a,i)=>a+itemTotal(i),0)));
+    if(tipo==='geral'||!tipo) linhas.push('Valor total do orçamento: '+brl(totalOrc(o)));
+    return linhas.join('\n');
+  }
+  function copiarResumoNF(tipo){
+    if(tipo==='produto' && semNCM.length){ toast('Falta NCM válido em: '+semNCM.map(i=>i.desc||'item').join(', ')+'. Cadastre no Catálogo antes de emitir.','erro'); return; }
+    copiarTexto(resumoNF(tipo));
+    toast('Resumo copiado! Cole no portal oficial de emissão.');
+  }
+  document.getElementById('btnCopiarNF').onclick = ()=>copiarResumoNF('geral');
+  document.getElementById('btnResumoProduto').onclick = ()=>copiarResumoNF('produto');
+  document.getElementById('btnResumoServico').onclick = ()=>copiarResumoNF('servico');
+  document.getElementById('btnBaixarResumoNF').onclick = ()=>{
+    if(semNCM.length && itensProd.length){ toast('Falta NCM válido em: '+semNCM.map(i=>i.desc||'item').join(', '),'erro'); return; }
+    baixar('resumo-nota-'+String(o.numero||o.id).replace(/[^\w-]/g,'-')+'.txt',
+      resumoNF('produto')+'\n\n'+resumoNF('servico'),'text/plain;charset=utf-8');
+    toast('Arquivo do resumo baixado.');
   };
 
   const btnRemover = document.getElementById('btnRemoverNF');
@@ -5331,14 +5409,16 @@ function formNotaFiscal(id){
     const st = String(f.get('status')||'pendente');
     o.nf = {
       precisa: true,
-      status: st==='emitida' ? 'emitida' : 'pendente',
+      status: ['emitida','cancelada'].includes(st) ? st : 'pendente',
+      tipo: String(f.get('tipo')||''),
+      chave: String(f.get('chave')||'').replace(/\D/g,''),
       numero: String(f.get('numero')||'').trim(),
       emitidaEm: String(f.get('emitidaEm')||''),
       obs: String(f.get('obs')||'').trim(),
       atualizadoEm: agoraDT()
     };
     salvar(); fecharModal(); render();
-    toast(o.nf.status==='emitida' ? '✅ Nota registrada como emitida.' : '📄 Aviso de nota fiscal salvo — pendente de emissão.', 'ok');
+    toast(o.nf.status==='emitida' ? '✅ Nota registrada como emitida.' : o.nf.status==='cancelada' ? 'Nota registrada como cancelada.' : '📄 Aviso de nota fiscal salvo — pendente de emissão.', 'ok');
   };
 }
 
@@ -5683,6 +5763,9 @@ function formOrdem(id){
             </div>
           </div>
 
+          <div class="subtitulo">🛡️ Garantia e pós-venda</div>
+          <div class="campo"><label>Garantia até</label><input type="date" name="garantiaAte" value="${esc(v.garantiaAte||'')}"></div>
+          <div class="campo"><label>Lembrete de revisão em</label><input type="date" name="revisaoEm" value="${esc(v.revisaoEm||'')}"><div class="mini" style="margin-top:4px">Aparece no painel 30 dias antes (câmera, alarme, portão…).</div></div>
           <div class="subtitulo">📝 Observações</div>
           <div class="campo full"><textarea name="obs" maxlength="1200" placeholder="Materiais, garantia, detalhes...">${esc(v.obs||'')}</textarea></div>
         </div>
@@ -6003,6 +6086,8 @@ function formOrdem(id){
       fornecedorId:String(f.get('fornecedorId')||''),
       descricao:String(f.get('descricao')||'').trim(),
       obs:String(f.get('obs')||'').trim(),
+      garantiaAte:String(f.get('garantiaAte')||''),
+      revisaoEm:String(f.get('revisaoEm')||''),
       checklist:v.checklist,
       fotos:[...v.fotos,...fotosEnviadas],
       assinaturaCliente,
@@ -6497,6 +6582,7 @@ function htmlCatalogo(){
     ${stat('Itens no catálogo', prods.length, '📦')}
     ${stat('Com custo cadastrado', comCusto, '💰')}
     ${stat('Fornecedores', forns.length, '🚚')}
+    ${stat('Produtos sem NCM', produtosSemNCM().length, '🏷️', produtosSemNCM().length>0)}
   </div>
 
   <div class="toolbar">
@@ -6515,6 +6601,7 @@ function htmlCatalogo(){
     <button class="btn danger" id="btnEsvaziarCatalogo" type="button">🗑️ Esvaziar catálogo</button>
     <button class="btn ghost" id="btnImportarNFe">📥 Importar NF-e (XML)</button>
     <button class="btn ghost" id="btnImportarExcel">📊 Importar Excel/CSV</button>
+    <button class="btn ghost" id="btnConferirNCM" type="button">🏷️ Conferir NCM (${produtosSemNCM().length} sem)</button>
     <button class="btn primary" id="btnNovoItem">＋ Novo item</button>
   </div>
 
@@ -6542,6 +6629,7 @@ function ligarCatalogo(){
   const btnImpExcel = document.getElementById('btnImportarExcel');
   if(btnImpExcel && !btnImpExcel.dataset.ligado){ btnImpExcel.dataset.ligado='1'; btnImpExcel.addEventListener('click', abrirImportacaoExcelProdutos); }
   const bE = document.getElementById('btnEsvaziarCatalogo'); if(bE && !bE.dataset.ligado){ bE.dataset.ligado='1'; bE.addEventListener('click', limparCatalogoProdutos); }
+  const bNCM = document.getElementById('btnConferirNCM'); if(bNCM && !bNCM.dataset.ligado){ bNCM.dataset.ligado='1'; bNCM.addEventListener('click', conferirNCM); }
   const bNF = document.getElementById('btnNovoForn'); if(bNF && !bNF.dataset.ligado){ bNF.dataset.ligado='1'; bNF.addEventListener('click', ()=>formFornecedor(null)); }
   const tb = document.getElementById('tabelaCat');
   if(tb && !tb.dataset.delegado){
@@ -7657,6 +7745,7 @@ function htmlFinanceiro(){
     ${stat('Saldo do mês (caixa)', brl(recebMesFechado + manualMes.saldo), '🧮', (recebMesFechado + manualMes.saldo)<0)}
   </div>
 
+  ${souAdmin()?htmlContasPagarFluxo():''}
   <div class="card" style="margin-bottom:18px">
     <div class="card-h"><h2>🧾 Lançamentos manuais</h2>
       <span class="mini" style="margin-left:auto">Receitas e despesas que não vêm de orçamento</span></div>
@@ -7923,6 +8012,8 @@ function htmlFaturamentos(){
       <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">
         <button class="btn primary" data-act="bol-novo">＋ Novo boleto</button>
         <button class="btn ghost" data-act="bol-csv">⬇ Exportar CSV (filtro atual)</button>
+        <button class="btn ghost" data-act="bol-importar">⬆ Importar boletos do Inter (CSV)</button>
+        <button class="btn ghost" data-act="bol-conciliar">🏦 Conciliar extrato (CSV/OFX)</button>
       </div>
       <div class="toolbar">
         <div class="busca"><input id="buscaBol" placeholder="Buscar por cliente, descrição, nosso número..." value="${esc(filtroBol.busca)}"></div>
@@ -7952,13 +8043,13 @@ function tabelaBoletosHTML(){
   return l.map(b=>{
     const st = statusBoleto(b);
     return `<tr>
-      <td><div class="nm">${esc(b.cliente||'—')}</div><div class="mt">${esc(b.descricao||'')}${b.nossoNumero?' · Nº '+esc(b.nossoNumero):''}${b.obs?' · '+esc(b.obs):''}</div></td>
+      <td><div class="nm">${esc(b.cliente||'—')}</div><div class="mt">${esc(b.descricao||'')}${b.nossoNumero?' · Nº '+esc(b.nossoNumero):''}${rotuloVinculoBoleto(b)?' · '+esc(rotuloVinculoBoleto(b)):''}${b.obs?' · '+esc(b.obs):''}</div></td>
       <td>${b.vencimento?fmtData(b.vencimento):'—'}</td>
       <td class="vl-total">${brl(b.valor)}</td>
       <td>${seloBoleto(b)}</td>
       <td><div class="acoes">
         ${b.linhaDigitavel?`<button class="icon-btn" title="Copiar linha digitável" data-act="bol-copiar" data-id="${b.id}">📋</button>`:''}
-        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button>`:''}
+        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button><button class="icon-btn" title="Régua de cobrança (antes/no dia/depois)" data-act="bol-regua" data-id="${b.id}">📨</button><button class="icon-btn" title="Pix copia-e-cola + QR" data-act="bol-pix" data-id="${b.id}">⚡</button>`:''}
         ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Marcar como pago" data-act="bol-pagar" data-id="${b.id}">💵</button>`:''}
         <button class="icon-btn" title="Editar" data-act="bol-editar" data-id="${b.id}">✏️</button>
         ${st!=='cancelado'&&st!=='pago'?`<button class="icon-btn" title="Cancelar boleto" data-act="bol-cancelar" data-id="${b.id}">🚫</button>`:''}
@@ -8048,7 +8139,7 @@ function formBoleto(id){
       banco:'Inter Empresas',
       status:['aberto','pago','cancelado'].includes(d.status)?d.status:'aberto',
       dataPagamento: d.status==='pago' ? (d.dataPagamento||hojeISO()) : '',
-      obs:String(d.obs||'').trim(), atualizadoEm:agoraDT()
+      obs:String(d.obs||'').trim(), contratoId:d.contratoId||'', orcamentoId:d.orcamentoId||'', osId:d.osId||'', atualizadoEm:agoraDT()
     });
     if(!id) listaBoletos().unshift(novo);
     auditar('faturamento', `${id?'Boleto editado':'Boleto registrado'}: ${brl(val)} — ${nome}, venc. ${fmtData(novo.vencimento)}`);
@@ -8302,6 +8393,7 @@ function tabelaContratoHTML(){
       <td><div class="acoes">
         <button class="icon-btn" title="Gerar recibo mensal" aria-label="Gerar recibo mensal de ${esc(c.clienteNome||'cliente')}" data-act="cont-recibo" data-id="${c.id}">🧾</button>
         <button class="icon-btn" title="Enviar lembrete (WhatsApp)" data-act="cont-lembrete" data-id="${c.id}">💬</button>
+        <button class="icon-btn" title="Gerar boleto do mês (admin)" data-act="cont-boleto" data-id="${c.id}">🧾</button>
         <button class="icon-btn" title="Renovar +1 mês" data-act="cont-renovar" data-id="${c.id}">🔄</button>
         <button class="icon-btn" title="Editar" data-act="cont-editar" data-id="${c.id}">✏️</button>
         <button class="icon-btn del" title="Excluir" data-act="cont-excluir" data-id="${c.id}">🗑️</button>
@@ -8332,6 +8424,7 @@ function cardContratoHTML(c){
       ${cl&&cl.telefone?`<a class="btn ghost sm" href="https://wa.me/${telZap(cl.telefone)}" target="_blank" rel="noopener">💬 WhatsApp</a>`:''}
       <button class="btn ghost sm" data-act="cont-recibo" data-id="${c.id}">🧾 Recibo mensal</button>
       <button class="btn ghost sm" data-act="cont-lembrete" data-id="${c.id}">📨 Lembrete</button>
+      <button class="btn ghost sm" data-act="cont-boleto" data-id="${c.id}">🧾 Boleto do mês</button>
       <button class="btn ghost sm" data-act="cont-renovar" data-id="${c.id}">🔄 Renovar</button>
       <button class="btn ghost sm" data-act="cont-editar" data-id="${c.id}">✏️ Editar</button>
       <button class="btn ghost sm del" data-act="cont-excluir" data-id="${c.id}">🗑️ Excluir</button>
@@ -9286,6 +9379,12 @@ function htmlDados(){
       <div class="campo"><label>UF do emitente</label><input name="uf" maxlength="2" value="${esc((db.emissor&&db.emissor.uf)||'BA')}" placeholder="BA"></div>
       <div class="campo"><label>Cidade do emitente</label><input name="cidade" maxlength="60" value="${esc((db.emissor&&db.emissor.cidade)||'')}" placeholder="Lauro de Freitas"></div>
       <div class="campo"><label>Bairro do emitente</label><input name="bairro" maxlength="60" value="${esc((db.emissor&&db.emissor.bairro)||'')}" placeholder="Recreio Ipitanga"></div>
+      <div class="campo"><label>Inscrição Municipal (IM)</label><input name="im" maxlength="20" value="${esc((db.emissor&&db.emissor.im)||'')}" placeholder="IM na prefeitura"></div>
+      <div class="campo"><label>Regime tributário</label><select name="regime">${['','MEI','Simples Nacional','Lucro Presumido','Lucro Real'].map(r=>`<option value="${r}" ${(db.emissor&&db.emissor.regime)===r?'selected':''}>${r||'Selecione (confirmar com contador)'}</option>`).join('')}</select></div>
+      <div class="campo"><label>CNAE principal</label><input name="cnae" maxlength="12" value="${esc((db.emissor&&db.emissor.cnae)||'')}" placeholder="Ex.: 4751-2/01"></div>
+      <div class="campo"><label>Chave Pix (para cobrança)</label><input name="chavePix" maxlength="80" value="${esc((db.emissor&&db.emissor.chavePix)||'')}" placeholder="CNPJ, e-mail, telefone ou aleatória"></div>
+      <div class="campo"><label>Nome no Pix</label><input name="nomePix" maxlength="40" value="${esc((db.emissor&&db.emissor.nomePix)||'')}" placeholder="Nome do recebedor"></div>
+      <div class="campo"><label>Cidade no Pix</label><input name="cidadePix" maxlength="30" value="${esc((db.emissor&&db.emissor.cidadePix)||'')}" placeholder="Lauro de Freitas"></div>
       <div class="campo"><label>Número do emitente</label><input name="numero" maxlength="10" value="${esc((db.emissor&&db.emissor.numero)||'15')}" placeholder="15"></div>
       <div class="campo full"><div><button class="btn primary" type="submit">💾 Salvar NF-e / UniNFe</button></div></div>
     </form>
@@ -9504,6 +9603,12 @@ function ligarDados(){
     db.emissor.cidade = String(f.get('cidade')||'').trim();
     db.emissor.bairro = String(f.get('bairro')||'').trim();
     db.emissor.numero = String(f.get('numero')||'').trim();
+    db.emissor.im = String(f.get('im')||'').trim();
+    db.emissor.regime = String(f.get('regime')||'').trim();
+    db.emissor.cnae = String(f.get('cnae')||'').trim();
+    db.emissor.chavePix = String(f.get('chavePix')||'').trim();
+    db.emissor.nomePix = String(f.get('nomePix')||'').trim();
+    db.emissor.cidadePix = String(f.get('cidadePix')||'').trim();
     if(!db.nfe) db.nfe = {};
     db.nfe.crt = String(f.get('crt')||'1').trim();
     db.nfe.serie = String(f.get('serie')||'1').trim();
@@ -9520,7 +9625,7 @@ function ligarDados(){
 document.getElementById('fEmissor').addEventListener('submit', e=>{
     e.preventDefault();
     const f = new FormData(e.target);
-    db.emissor = {
+    db.emissor = Object.assign({}, db.emissor||{}, {
       nome:String(f.get('nome')||'').trim(),
       telefone:String(f.get('telefone')||'').trim(),
       email:String(f.get('email')||'').trim(),
@@ -9528,7 +9633,7 @@ document.getElementById('fEmissor').addEventListener('submit', e=>{
       instagram:String(f.get('instagram')||'').trim(),
       doc:String(f.get('doc')||'').trim(),
       endereco:String(f.get('endereco')||'').trim()
-    };
+    });
     salvar(); toast('Dados da empresa salvos!');
   });
   const fMeta = document.getElementById('fMeta');
@@ -12411,3 +12516,565 @@ function baixarXmlArquivo(nome, conteudo){
 }
 
 
+
+/* =========================================================
+   PACOTE GRATUITO (sem mensalidade) — Pix, cobrança, NCM,
+   importação/conciliação Inter, contas a pagar, DRE/contador.
+   Financeiro/boleto/nota: somente administrador.
+   ========================================================= */
+function semAcento(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+function soDig(s){ return String(s||'').replace(/\D+/g,''); }
+function ncmValido(n){ return /^\d{8}$/.test(soDig(n)); }
+function ehServicoItem(item, prod){
+  const un = semAcento((prod&&prod.un)||(item&&item.un)||'');
+  if(prod && soDig(prod.cTribNac).length>=6) return true;
+  if(['servico','h','hora'].includes(un)) return true;
+  const nome = semAcento((prod&&prod.nome)||(item&&item.desc)||'');
+  if(catalogoServicosPadrao().some(s=>semAcento(s.nome)===nome)) return true;
+  return /(instalacao|manutencao|configuracao|formatacao|reparo|suporte|consultoria|visita tecnica|deslocamento|mao de obra|montagem e testes|recuperacao de dados|remocao de virus|treinamento|diagnostico|limpeza e|troca de tela|troca de hd|troca de fonte|locacao|criacao de site|assessoria|implantacao|cabeamento estruturado \(|passagem de cabo|ponto de rede|otimizacao|troca de conector|montagem e organizacao|contrato de|montagem de curriculo)/.test(nome)
+    && !/^(kit|dvr|switch|roteador|cabo de rede|fechadura|camera)/.test(nome);
+}
+/* Sugestão de NCM por palavra-chave — sempre confirmar com o contador. */
+const REGRAS_NCM = [
+  [/notebook|chromebook/, '84713012', 'Computadores portáteis'],
+  [/mini pc|computador montado|computador gamer/, '84715010', 'Unidades de processamento digital (confirmar montado x peças)'],
+  [/monitor/, '85285200', 'Monitores'],
+  [/projetor/, '85286200', 'Projetores'],
+  [/tela de projecao/, '90106000', 'Telas de projeção'],
+  [/suporte.*monitor/, '83025000', 'Ferragens/suportes metálicos (confirmar material)'],
+  [/adaptador usb-c|hub usb/, '84718000', 'Unidades de entrada/saída'],
+  [/cabo hdmi|cabo vga/, '85444200', 'Cabos com conectores'],
+  [/teclado.*mouse|kit teclado/, '84716052', 'Teclados (kit: confirmar item predominante)'],
+  [/mouse/, '84716053', 'Mouses'],
+  [/teclado/, '84716052', 'Teclados'],
+  [/webcam|camera wi-fi|camera bullet|camera.*cftv/, '85258929', 'Câmeras de televisão/vídeo (confirmar IP x analógica)'],
+  [/kit cftv/, '85258929', 'Kit CFTV (confirmar desmembrar câmera/DVR)'],
+  [/dvr|nvr/, '85219090', 'Aparelhos de gravação de vídeo'],
+  [/interfone|videoporteiro/, '85176900', 'Aparelhos de comunicação (confirmar)'],
+  [/headset|fone/, '85183000', 'Fones de ouvido'],
+  [/caixa de som/, '85182200', 'Alto-falantes em caixa'],
+  [/microfone/, '85181000', 'Microfones'],
+  [/leitor de cartao/, '84719012', 'Leitores de cartão'],
+  [/leitor de codigo de barras/, '84716090', 'Leitores ópticos'],
+  [/mousepad/, '40169990', 'Artigos de borracha (confirmar material)'],
+  [/cadeira/, '94013000', 'Cadeiras giratórias'],
+  [/mesa para computador/, '94033000', 'Móveis de madeira para escritório (confirmar material)'],
+  [/pen drive/, '85235110', 'Dispositivos de armazenamento semicondutor'],
+  [/cartao microsd|cartao de memoria/, '85235190', 'Cartões de memória'],
+  [/hd interno|hd para cftv/, '84717012', 'Discos rígidos'],
+  [/hd externo/, '84717012', 'Discos rígidos (externo USB: confirmar)'],
+  [/ssd/, '85235110', 'Unidades de estado sólido'],
+  [/gabinete externo|gaveta externa/, '84733099', 'Partes de computadores (confirmar)'],
+  [/memoria ram|memoria para notebook/, '84733043', 'Módulos de memória'],
+  [/placa-mae/, '84733041', 'Placas-mãe'],
+  [/processador/, '85423110', 'Processadores'],
+  [/placa de video/, '84733099', 'Partes de computadores (confirmar)'],
+  [/fonte de alimentacao|fonte para cftv/, '85044090', 'Fontes de alimentação'],
+  [/gabinete com fonte/, '84733099', 'Partes de computadores (confirmar)'],
+  [/cooler|ventoinha/, '84145990', 'Ventiladores (confirmar)'],
+  [/pasta termica/, '38249999', 'Produtos químicos diversos (confirmar)'],
+  [/impressora termica/, '84433299', 'Impressoras (confirmar)'],
+  [/impressora/, '84433113', 'Impressoras multifuncionais (confirmar modelo)'],
+  [/cartucho|toner/, '84439933', 'Cartuchos de toner/tinta (confirmar)'],
+  [/kit de tinta/, '32159000', 'Tintas'],
+  [/papel a4/, '48025610', 'Papel para impressão'],
+  [/roteador|access point|repetidor|extensor|sistema mesh|modem/, '85176259', 'Equipamentos de rede sem fio (confirmar)'],
+  [/switch/, '85176249', 'Comutadores de rede (confirmar)'],
+  [/patch cord|cabo de rede|cabo utp/, '85444900', 'Condutores elétricos isolados'],
+  [/patch panel|keystone|conector rj45/, '85369090', 'Conectores elétricos'],
+  [/rack de parede/, '94032000', 'Móveis metálicos (confirmar)'],
+  [/organizador de cabos/, '39269090', 'Artigos de plástico (confirmar)'],
+  [/nobreak/, '85044040', 'UPS/nobreaks'],
+  [/estabilizador/, '85044090', 'Conversores estáticos'],
+  [/filtro de linha|dps protetor/, '85363090', 'Protetores contra surto (confirmar)'],
+  [/balum/, '85176299', 'Equipamentos de transmissão (confirmar)'],
+  [/suporte para camera/, '83025000', 'Ferragens/suportes (confirmar)'],
+  [/alarme|sensor de abertura|sensor de presenca/, '85311090', 'Aparelhos de alarme'],
+  [/fechadura eletronica/, '83014000', 'Fechaduras (confirmar eletrônica)'],
+  [/telefone sem fio|aparelho telefonico/, '85171100', 'Aparelhos telefônicos'],
+  [/central pabx/, '85176299', 'Centrais telefônicas (confirmar)'],
+  [/tomada inteligente/, '85365090', 'Interruptores/tomadas (confirmar)'],
+  [/lampada inteligente/, '85395200', 'Lâmpadas LED']
+];
+function sugerirNCM(nome){
+  const n = semAcento(nome);
+  for(const [re, cod, desc] of REGRAS_NCM){ if(re.test(n)) return {ncm:cod, desc}; }
+  return null;
+}
+function produtosSemNCM(){
+  return listaProdutos().filter(p=>!ehServicoItem(null,p) && !ncmValido(p.ncm));
+}
+function conferirNCM(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const sem = produtosSemNCM();
+  const total = listaProdutos().filter(p=>!ehServicoItem(null,p)).length;
+  abrirModal(`
+  <div class="modal-h"><h2>🏷️ Conferência de NCM</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <p class="mini" style="margin-bottom:12px"><b>${sem.length}</b> de ${total} produto(s) sem NCM válido (8 dígitos). Serviço não precisa de NCM. As sugestões são por palavra-chave — <b>confirme com seu contador</b> antes de aplicar. Nada é alterado sem você marcar e confirmar.</p>
+    ${sem.length?sem.map(p=>{ const sg=sugerirNCM(p.nome); return `<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:13px">
+      <input type="checkbox" data-ncm-id="${p.id}" ${sg?'checked':'disabled'} style="margin-top:3px">
+      <span><b>${esc(p.nome)}</b><br><span class="mini">${sg?`Sugestão: <b>${sg.ncm}</b> — ${esc(sg.desc)}`:'Sem sugestão automática — cadastre manualmente no produto.'}</span></span></label>`;}).join('')
+      :'<div class="vazio"><span class="big">✅</span>Todos os produtos têm NCM válido.</div>'}
+    <div class="btn-linha" style="justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      ${sem.length?'<button type="button" class="btn primary" id="btnAplicarNCM">Aplicar NCM marcados</button>':''}
+    </div>
+  </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const btn=document.getElementById('btnAplicarNCM');
+  if(btn) btn.onclick=()=>{
+    const ids=[...modal.querySelectorAll('[data-ncm-id]:checked')].map(x=>x.dataset.ncmId);
+    if(!ids.length) return toast('Nenhum item marcado.','erro');
+    if(!confirm(`Aplicar o NCM sugerido em ${ids.length} produto(s)? Confirme com o contador se tiver dúvida.`)) return;
+    let n=0;
+    ids.forEach(id=>{ const p=buscarProd(id); const sg=p&&sugerirNCM(p.nome); if(p&&sg){ p.ncm=sg.ncm; n++; } });
+    auditar('catalogo', `NCM aplicado em ${n} produto(s) pela conferência assistida`);
+    salvar(); fecharModal(); render(); toast(`NCM aplicado em ${n} produto(s). ✅`,'ok');
+  };
+}
+
+/* ---------- Alertas painel ---------- */
+function boletosAlertas(){
+  const abertos = listaBoletos().filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
+  return {
+    vencidos: abertos.filter(b=>statusBoleto(b)==='vencido'),
+    vencendo: abertos.filter(b=>{ const d=diasAte(b.vencimento); return d!=null&&d>=0&&d<=3; })
+  };
+}
+function produtosEstoqueBaixo(){
+  return listaProdutos().filter(p=>{
+    if(!p.estoqueControlado) return false;
+    const e=estoqueDe(p); if(e==null) return false;
+    return e <= (Number(p.estoqueMinimo)||0);
+  });
+}
+function garantiasAlertas(){
+  return listaOrdens().filter(o=>{
+    const d1=o.garantiaAte?diasAte(o.garantiaAte):null;
+    const d2=o.revisaoEm?diasAte(o.revisaoEm):null;
+    return (d1!=null&&d1>=-7&&d1<=30)||(d2!=null&&d2>=-7&&d2<=30);
+  });
+}
+
+/* ---------- Pix copia-e-cola (BR Code / EMV) ---------- */
+function pixCRC16(str){
+  let crc=0xFFFF;
+  for(let i=0;i<str.length;i++){
+    crc ^= str.charCodeAt(i)<<8;
+    for(let j=0;j<8;j++) crc = (crc&0x8000) ? ((crc<<1)^0x1021) : (crc<<1);
+    crc &= 0xFFFF;
+  }
+  return crc.toString(16).toUpperCase().padStart(4,'0');
+}
+function pixCampo(id, valor){ const v=String(valor); return id+String(v.length).padStart(2,'0')+v; }
+function pixLimpar(s, max){
+  return semAcento(s).toUpperCase().replace(/[^A-Z0-9 ]/g,'').trim().slice(0,max)||'SUPORT MAX';
+}
+function gerarPixCopiaCola(valor, txid){
+  const em=db.emissor||{};
+  const chave=String(em.chavePix||'').trim();
+  if(!chave) return '';
+  const gui=pixCampo('00','br.gov.bcb.pix')+pixCampo('01',chave);
+  let payload=pixCampo('00','01')+pixCampo('26',gui)+pixCampo('52','0000')+pixCampo('53','986');
+  const v=Number(valor)||0;
+  if(v>0) payload+=pixCampo('54',v.toFixed(2));
+  payload+=pixCampo('58','BR')+pixCampo('59',pixLimpar(em.nomePix||em.nome||'SUPORT MAX',25))
+    +pixCampo('60',pixLimpar(em.cidadePix||em.cidade||'LAURO DE FREITAS',15))
+    +pixCampo('62',pixCampo('05',String(txid||'***').replace(/[^A-Za-z0-9]/g,'').slice(0,25)||'***'));
+  payload+='6304';
+  return payload+pixCRC16(payload);
+}
+function mostrarPix(valor, titulo, txid){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const codigo=gerarPixCopiaCola(valor,txid);
+  if(!codigo){ toast('Configure a chave Pix em Dados → NF-e/Pix antes de gerar.','erro'); view='dados'; render(); return; }
+  let qr=''; try{ qr=qrDataURI(codigo); }catch(e){}
+  abrirModal(`
+  <div class="modal-h"><h2>⚡ Pix — ${esc(titulo||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b" style="text-align:center">
+    <div class="info-orc">${brl(valor)}</div>
+    ${qr?`<img src="${qr}" alt="QR Code Pix" style="width:220px;height:220px;margin:12px auto;display:block">`:''}
+    <div class="campo" style="text-align:left"><label>Pix copia-e-cola</label>
+      <textarea id="pixCodigo" rows="3" readonly>${esc(codigo)}</textarea></div>
+    <div class="btn-linha" style="justify-content:center;margin-top:14px;flex-wrap:wrap">
+      <button type="button" class="btn primary" id="btnCopiarPix">📋 Copiar código Pix</button>
+      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+    </div>
+  </div>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  document.getElementById('btnCopiarPix').onclick=()=>{ copiarTexto(codigo); toast('Código Pix copiado!'); };
+}
+function mostrarPixBoleto(id){
+  const b=listaBoletos().find(x=>x.id===id); if(!b) return;
+  mostrarPix(b.valor, b.cliente||'Boleto', 'BOL'+soDig(b.nossoNumero||b.id).slice(-20));
+}
+function mostrarPixOrc(id){
+  const o=buscarOrc(id); if(!o) return;
+  mostrarPix(abertoOrc(o)>0?abertoOrc(o):totalOrc(o), (o.numero||'Orçamento')+' · '+nomeClienteOrc(o), soDig(o.numero||o.id));
+}
+
+/* ---------- Régua de cobrança ---------- */
+function reguaCobrancaZap(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b=listaBoletos().find(x=>x.id===id); if(!b) return;
+  const d=diasAte(b.vencimento);
+  const etapa = d==null?'antes':(d>0?'antes':(d===0?'dia':'depois'));
+  const cli=b.clienteId?buscarCli(b.clienteId):null;
+  const tel=telZap(cli&&cli.telefone);
+  const primeiro=String(b.cliente||'').trim().split(/\s+/)[0]||'';
+  const venc=b.vencimento?fmtData(b.vencimento):'';
+  const pix=gerarPixCopiaCola(b.valor,'BOL'+soDig(b.nossoNumero||b.id).slice(-20));
+  const textos={
+    antes:`Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar que o boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)} vence em ${venc} (${d} dia(s)).${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nQualquer dúvida, estou à disposição. Obrigado! — Suport Max`,
+    dia:`Olá${primeiro?' '+primeiro:''}, tudo bem? Hoje vence o boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)}.${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nSe já tiver pago, desconsidere. Obrigado! — Suport Max`,
+    depois:`Olá${primeiro?' '+primeiro:''}, tudo bem? O boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)} venceu em ${venc} e ainda consta em aberto aqui. Consegue verificar?${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nSe já tiver pago, me manda o comprovante que dou baixa. Obrigado! — Suport Max`
+  };
+  abrirModal(`
+  <div class="modal-h"><h2>📨 Régua de cobrança</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <p class="mini" style="margin-bottom:10px">Etapa sugerida pelo vencimento: <b>${etapa==='antes'?'antes do vencimento':etapa==='dia'?'no dia do vencimento':'após o vencimento'}</b>. Escolha o texto:</p>
+    ${[['antes','🔔 Antes (lembrete)'],['dia','⏰ No vencimento'],['depois','🚨 Depois (cobrança)']].map(([k,l])=>`
+      <div class="op-card" style="margin-bottom:10px"><h4>${l}</h4>
+      <div class="msg-texto" style="white-space:pre-wrap;font-size:13px">${esc(textos[k])}</div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <a class="btn primary sm" target="_blank" rel="noopener" href="${(tel?'https://wa.me/'+tel+'?text=':'https://wa.me/?text=')+encodeURIComponent(textos[k])}">💬 Enviar no WhatsApp</a>
+        <button type="button" class="btn ghost sm" data-regua-copiar="${k}">📋 Copiar</button>
+      </div></div>`).join('')}
+  </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b2=>b2.onclick=fecharModal);
+  modal.querySelectorAll('[data-regua-copiar]').forEach(btn=>btn.onclick=()=>{ copiarTexto(textos[btn.dataset.reguaCopiar]); toast('Texto copiado!'); });
+}
+
+/* ---------- Vínculo boleto / contrato ---------- */
+function rotuloVinculoBoleto(b){
+  if(b.contratoId){ const c=(db.contratos||[]).find(x=>x.id===b.contratoId); return 'Contrato'+(c?' '+ (c.descricao||''):'' ); }
+  if(b.orcamentoId){ const o=buscarOrc(b.orcamentoId); return 'Orçamento '+(o?o.numero||'':''); }
+  if(b.osId){ const o=buscarOrdem(b.osId); return 'OS '+(o?o.numero||'':''); }
+  return '';
+}
+function gerarBoletoContrato(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const c=(db.contratos||[]).find(x=>x.id===id); if(!c) return;
+  const mes=hojeISO().slice(0,7);
+  const ja=listaBoletos().some(b=>b.contratoId===id && String(b.vencimento||'').slice(0,7)===mes && b.status!=='cancelado');
+  if(ja){ toast('Já existe boleto deste contrato vencendo neste mês. Veja em Faturamentos.','erro'); view='faturamentos'; render(); return; }
+  const cli=buscarCli(c.clienteId);
+  const venc=c.proximoVenc && String(c.proximoVenc).slice(0,7)>=mes ? c.proximoVenc : (mes+'-'+String(Math.min(28,new Date().getDate())).padStart(2,'0'));
+  const novo={id:uid(), criadoEm:agoraDT(), cliente:c.clienteNome||(cli?cli.nome:''), clienteId:c.clienteId||'',
+    descricao:'Mensalidade — '+(c.descricao||'contrato')+' ('+mes.split('-').reverse().join('/')+')',
+    valor:valorMensalContrato(c), vencimento:venc, emissao:hojeISO(), nossoNumero:'', linhaDigitavel:'',
+    banco:'Inter Empresas', status:'aberto', dataPagamento:'', obs:'Gerado do contrato — emita no Inter e complete nosso número/linha digitável.',
+    contratoId:id, orcamentoId:'', osId:'', atualizadoEm:agoraDT()};
+  listaBoletos().unshift(novo);
+  auditar('faturamento', `Boleto do mês gerado do contrato: ${brl(novo.valor)} — ${novo.cliente}, venc. ${fmtData(venc)}`);
+  salvar(); view='faturamentos'; render();
+  toast('Boleto do mês criado em Faturamentos. Emita no Inter e complete os dados. ✅','ok');
+}
+
+/* ---------- CSV/OFX parsers ---------- */
+function parseCSV(texto){
+  const linhas=String(texto||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim()!=='');
+  if(!linhas.length) return {cab:[], rows:[]};
+  const delim=(linhas[0].match(/;/g)||[]).length>=(linhas[0].match(/,/g)||[]).length?';':',';
+  const split=l=>{ const out=[]; let cur='',q=false;
+    for(let i=0;i<l.length;i++){ const ch=l[i];
+      if(q){ if(ch==='"'){ if(l[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=ch; }
+      else if(ch==='"') q=true;
+      else if(ch===delim){ out.push(cur); cur=''; }
+      else cur+=ch; }
+    out.push(cur); return out.map(x=>x.trim()); };
+  const cab=split(linhas[0]).map(h=>semAcento(h).replace(/[^a-z0-9]/g,''));
+  const rows=linhas.slice(1).map(l=>{ const v=split(l); const o={}; cab.forEach((h,i)=>o[h]=v[i]||''); o.__raw=v; return o; });
+  return {cab, rows};
+}
+function campoCSV(row, nomes){
+  for(const n of nomes){ const k=semAcento(n).replace(/[^a-z0-9]/g,''); if(row[k]!=null&&String(row[k]).trim()!=='') return String(row[k]).trim(); }
+  return '';
+}
+function parseValorBR(s){
+  let t=String(s||'').replace(/[R$\s]/g,'');
+  if(!t) return 0;
+  if(t.includes(',')&&t.includes('.')) t=t.replace(/\./g,'').replace(',','.');
+  else if(t.includes(',')) t=t.replace(',','.');
+  return Math.abs(Number(t)||0);
+}
+function parseDataBR(s){
+  const t=String(s||'').trim();
+  let m=t.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m=t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+  if(m){ const ano=m[3].length===2?'20'+m[3]:m[3]; return `${ano}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+  m=t.match(/^(\d{4})(\d{2})(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return '';
+}
+function lerArquivoTexto(accept, cb){
+  const inp=document.createElement('input'); inp.type='file'; inp.accept=accept;
+  inp.onchange=()=>{ const f=inp.files[0]; if(!f) return;
+    const r=new FileReader(); r.onload=()=>cb(String(r.result||''), f.name); r.readAsText(f,'utf-8'); };
+  inp.click();
+}
+function importarBoletosInter(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  lerArquivoTexto('.csv,text/csv', (texto)=>{
+    const {rows}=parseCSV(texto);
+    if(!rows.length) return toast('CSV vazio ou sem linhas de dados.','erro');
+    const existentes=new Set(listaBoletos().map(b=>soDig(b.nossoNumero)).filter(Boolean));
+    const novos=[], pulados=[];
+    rows.forEach(r=>{
+      const cliente=campoCSV(r,['cliente','pagador','sacado','nome','nomepagador','razaosocial']);
+      const valor=parseValorBR(campoCSV(r,['valor','valordocumento','valorboleto','montante']));
+      const vencimento=parseDataBR(campoCSV(r,['vencimento','datavencimento','venc']));
+      const nosso=campoCSV(r,['nossonumero','nosso numero','numero','numeroboleto','identificador']);
+      if(!(valor>0)||!vencimento){ pulados.push(cliente||'(sem cliente)'); return; }
+      if(nosso&&existentes.has(soDig(nosso))){ pulados.push((cliente||nosso)+' (já existe)'); return; }
+      const stTxt=semAcento(campoCSV(r,['situacao','status','estado']));
+      novos.push({id:uid(), criadoEm:agoraDT(), cliente:cliente||'Cliente importado', clienteId:'',
+        descricao:campoCSV(r,['descricao','historico','observacao','obs'])||'Boleto importado do Inter',
+        valor, vencimento, emissao:parseDataBR(campoCSV(r,['emissao','dataemissao','datacriacao']))||hojeISO(),
+        nossoNumero:nosso, linhaDigitavel:campoCSV(r,['linhadigitavel','codigobarras','linha digitavel']),
+        banco:'Inter Empresas', status:/pago|baixado|liquidado/.test(stTxt)?'pago':(/cancel/.test(stTxt)?'cancelado':'aberto'),
+        dataPagamento:parseDataBR(campoCSV(r,['datapagamento','pagamento','dataliquidacao'])),
+        obs:'Importado por CSV', contratoId:'', orcamentoId:'', osId:'', atualizadoEm:agoraDT()});
+    });
+    abrirModal(`
+    <div class="modal-h"><h2>⬆ Importar boletos do Inter</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:10px">Prévia: <b>${novos.length}</b> boleto(s) novo(s) serão gravados${pulados.length?`; <b>${pulados.length}</b> pulado(s) (duplicado ou sem valor/vencimento)`:''}. Confira antes de confirmar.</p>
+      ${novos.slice(0,30).map(b=>`<div class="linha-lista"><div><div class="nm">${esc(b.cliente)}</div><div class="mt">venc. ${fmtData(b.vencimento)}${b.nossoNumero?' · Nº '+esc(b.nossoNumero):''} · ${esc(b.status)}</div></div><div class="end vl-total">${brl(b.valor)}</div></div>`).join('')||'<div class="vazio">Nenhum boleto novo neste arquivo.</div>'}
+      ${novos.length>30?`<p class="mini">…e mais ${novos.length-30}.</p>`:''}
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        ${novos.length?'<button type="button" class="btn primary" id="btnConfirmarImportBol">Gravar '+novos.length+' boleto(s)</button>':''}
+      </div>
+    </div>`, true);
+    modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+    const btn=document.getElementById('btnConfirmarImportBol');
+    if(btn) btn.onclick=()=>{
+      novos.forEach(b=>listaBoletos().unshift(b));
+      auditar('faturamento', `${novos.length} boleto(s) importado(s) do Inter por CSV`);
+      salvar(); fecharModal(); render(); toast(`${novos.length} boleto(s) importado(s). ✅`,'ok');
+    };
+  });
+}
+function parseOFX(texto){
+  const out=[];
+  const blocos=String(texto||'').split(/<STMTTRN>/i).slice(1);
+  blocos.forEach(b=>{
+    const get=tag=>{ const m=b.match(new RegExp('<'+tag+'>([^<\\r\\n]+)','i')); return m?m[1].trim():''; };
+    const valor=Number(get('TRNAMT').replace(',','.'))||0;
+    out.push({data:parseDataBR(get('DTPOSTED')), valor:Math.abs(valor), credito:valor>0,
+      descricao:get('MEMO')||get('NAME')||'', doc:get('FITID')||get('CHECKNUM')||''});
+  });
+  return out;
+}
+function conciliarExtrato(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  lerArquivoTexto('.csv,.ofx,text/csv', (texto, nome)=>{
+    let movs=[];
+    if(/\.ofx$/i.test(nome)||/<OFX/i.test(texto)) movs=parseOFX(texto);
+    else{
+      const {rows}=parseCSV(texto);
+      movs=rows.map(r=>{
+        const vTxt=campoCSV(r,['valor','montante','quantia']);
+        const neg=/^-/.test(vTxt.trim());
+        return {data:parseDataBR(campoCSV(r,['data','datalancamento','datamovimento'])),
+          valor:parseValorBR(vTxt), credito:!neg,
+          descricao:campoCSV(r,['descricao','historico','memo','lancamento','detalhe']),
+          doc:campoCSV(r,['documento','nossonumero','identificador','fitid'])};
+      }).filter(m=>m.valor>0);
+    }
+    const abertos=listaBoletos().filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
+    const usados=new Set(); const matches=[];
+    movs.filter(m=>m.credito).forEach(m=>{
+      let b=abertos.find(x=>!usados.has(x.id)&&x.nossoNumero&&soDig(m.descricao+' '+m.doc).includes(soDig(x.nossoNumero))&&soDig(x.nossoNumero).length>=5);
+      if(!b) b=abertos.find(x=>!usados.has(x.id)&&Math.abs((Number(x.valor)||0)-m.valor)<0.01
+        && (!m.data||Math.abs((diasAte(m.data)??0)-(diasAte(x.vencimento)??0))<=15));
+      if(b){ usados.add(b.id); matches.push({boleto:b, mov:m}); }
+    });
+    abrirModal(`
+    <div class="modal-h"><h2>🏦 Conciliar extrato</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:10px">${movs.length} lançamento(s) lido(s). <b>${matches.length}</b> boleto(s) em aberto casaram com crédito do extrato (nosso número ou valor+data). Confira e confirme — nada é baixado sem sua confirmação.</p>
+      ${matches.map((m,i)=>`<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:13px">
+        <input type="checkbox" data-conc="${i}" checked style="margin-top:3px">
+        <span><b>${esc(m.boleto.cliente)}</b> · ${brl(m.boleto.valor)} · venc. ${fmtData(m.boleto.vencimento)}<br>
+        <span class="mini">Extrato: ${m.mov.data?fmtData(m.mov.data):'sem data'} · ${esc(m.mov.descricao||'crédito')}</span></span></label>`).join('')
+        ||'<div class="vazio">Nenhum boleto casou com este extrato.</div>'}
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        ${matches.length?'<button type="button" class="btn primary" id="btnConfirmarConc">Marcar selecionados como pagos</button>':''}
+      </div>
+    </div>`, true);
+    modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+    const btn=document.getElementById('btnConfirmarConc');
+    if(btn) btn.onclick=()=>{
+      const idx=[...modal.querySelectorAll('[data-conc]:checked')].map(x=>Number(x.dataset.conc));
+      idx.forEach(i=>{ const m=matches[i]; m.boleto.status='pago'; m.boleto.dataPagamento=m.mov.data||hojeISO(); m.boleto.atualizadoEm=agoraDT(); });
+      auditar('faturamento', `${idx.length} boleto(s) baixado(s) por conciliação de extrato`);
+      salvar(); fecharModal(); render(); toast(`${idx.length} boleto(s) marcado(s) como pago(s). ✅`,'ok');
+    };
+  });
+}
+
+/* ---------- Contas a pagar + fluxo + DRE/contador ---------- */
+function listaContasPagar(){ return Array.isArray(db.contasPagar)?db.contasPagar:(db.contasPagar=[]); }
+function statusContaPagar(c){
+  if(c.status==='pago') return 'pago';
+  const d=diasAte(c.vencimento);
+  if(d!=null&&d<0) return 'vencido';
+  if(d===0) return 'vence-hoje';
+  return 'aberto';
+}
+function fluxoProjetado(dias){
+  const hoje=hojeISO();
+  const limite=new Date(); limite.setDate(limite.getDate()+dias);
+  const limISO=limite.toISOString().slice(0,10);
+  const receber=listaBoletos().filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b))&&String(b.vencimento||'')<=limISO)
+    .reduce((s,b)=>s+(Number(b.valor)||0),0)
+    + contasReceber().filter(c=>!c.venc||String(c.venc)<=limISO).reduce((s,c)=>s+(Number(c.aberto)||0),0);
+  const pagar=listaContasPagar().filter(c=>statusContaPagar(c)!=='pago'&&String(c.vencimento||'')<=limISO)
+    .reduce((s,c)=>s+(Number(c.valor)||0),0);
+  return {receber, pagar, saldo:receber-pagar};
+}
+function dreMes(mes){
+  mes=mes||hojeISO().slice(0,7);
+  const receitasBol=listaBoletos().filter(b=>b.status==='pago'&&String(b.dataPagamento||'').slice(0,7)===mes).reduce((s,b)=>s+(Number(b.valor)||0),0);
+  const receitasOrc=listaOrcamentos().reduce((s,o)=>s+pagamentosDe(o).filter(p=>String(p.data||'').slice(0,7)===mes).reduce((a,p)=>a+(Number(p.valor)||0),0),0);
+  const lanc=listaLancamentos().filter(l=>String(l.data||'').slice(0,7)===mes);
+  const receitasLanc=lanc.filter(l=>l.tipo==='receita').reduce((s,l)=>s+valorLanc(l),0);
+  const despesasLanc=lanc.filter(l=>l.tipo==='despesa').reduce((s,l)=>s+valorLanc(l),0);
+  const despesasPagar=listaContasPagar().filter(c=>c.status==='pago'&&String(c.dataPagamento||'').slice(0,7)===mes).reduce((s,c)=>s+(Number(c.valor)||0),0);
+  const receitas=receitasBol+receitasOrc+receitasLanc;
+  const despesas=despesasLanc+despesasPagar;
+  return {mes, receitasBol, receitasOrc, receitasLanc, receitas, despesasLanc, despesasPagar, despesas, resultado:receitas-despesas};
+}
+function htmlContasPagarFluxo(){
+  const contas=listaContasPagar().slice().sort((a,b)=>String(a.vencimento||'').localeCompare(String(b.vencimento||'')));
+  const abertas=contas.filter(c=>statusContaPagar(c)!=='pago');
+  const dre=dreMes();
+  return `<div class="card" style="margin-bottom:18px">
+    <div class="card-h"><h2>📉 Contas a pagar + fluxo projetado</h2><span class="mini" style="margin-left:auto">🔒 Somente administrador</span></div>
+    <div class="card-b">
+      <div class="grid-4" style="margin-bottom:14px">
+        ${[30,60,90].map(d=>{ const f=fluxoProjetado(d); return `<div class="mini-stat"><div class="ml">Fluxo ${d} dias</div><div class="mv ${f.saldo<0?'erro':'ok'}">${brl(f.saldo)}</div><div class="mini">entra ${brl(f.receber)} · sai ${brl(f.pagar)}</div></div>`;}).join('')}
+        <div class="mini-stat"><div class="ml">DRE simples do mês</div><div class="mv ${dre.resultado<0?'erro':'ok'}">${brl(dre.resultado)}</div><div class="mini">receitas ${brl(dre.receitas)} · despesas ${brl(dre.despesas)}</div></div>
+      </div>
+      <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">
+        <button class="btn primary" data-act="pagar-nova">＋ Nova conta a pagar</button>
+        <button class="btn ghost" data-act="contador-csv">⬇ Relatório do contador (CSV)</button>
+        <button class="btn ghost" data-act="contador-pdf">🖨️ Relatório do contador (PDF/imprimir)</button>
+        <button class="btn ghost" data-act="bol-importar">⬆ Importar boletos Inter</button>
+        <button class="btn ghost" data-act="bol-conciliar">🏦 Conciliar extrato</button>
+      </div>
+      ${contas.length?contas.slice(0,40).map(c=>{ const st=statusContaPagar(c); return `<div class="linha-lista">
+        <div><div class="nm">${esc(c.descricao||'—')}</div><div class="mt">${esc(c.categoria||'')}${c.recorrencia&&c.recorrencia!=='unica'?' · 🔁 '+esc(c.recorrencia):''} · venc. ${c.vencimento?fmtData(c.vencimento):'—'}</div></div>
+        <div class="end"><span class="vl-total">${brl(c.valor)}</span>
+        <span class="selo ${st==='pago'?'ok':st==='vencido'?'vencido':st==='vence-hoje'?'vence':'info'}">${st==='pago'?'✅ pago':st==='vencido'?'🚨 vencido':st==='vence-hoje'?'⏰ vence hoje':'🔵 aberto'}</span>
+        ${st!=='pago'?`<button class="icon-btn" title="Baixar (pagar)" data-act="pagar-baixar" data-id="${c.id}">💵</button>`:''}
+        <button class="icon-btn" title="Editar" data-act="pagar-editar" data-id="${c.id}">✏️</button>
+        <button class="icon-btn del" title="Excluir" data-act="pagar-excluir" data-id="${c.id}">🗑️</button></div></div>`;}).join('')
+      :'<div class="vazio"><span class="big">📉</span>Nenhuma conta a pagar. Cadastre aluguel, internet, fornecedores…</div>'}
+      ${abertas.length?`<p class="mini" style="margin-top:10px">Total a pagar em aberto: <b>${brl(abertas.reduce((s,c)=>s+(Number(c.valor)||0),0))}</b></p>`:''}
+    </div></div>`;
+}
+function formContaPagar(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const c=id?listaContasPagar().find(x=>x.id===id):null;
+  const v=c||{descricao:'',valor:'',vencimento:hojeISO(),categoria:'Fornecedor',recorrencia:'unica',status:'aberto',dataPagamento:'',obs:''};
+  abrirModal(`
+  <div class="modal-h"><h2>${id?'✏️ Editar':'＋ Nova'} conta a pagar</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b"><form id="fPagar">
+    <div class="campo"><label>Descrição *</label><input name="descricao" maxlength="140" required value="${esc(v.descricao||'')}" placeholder="Ex.: Aluguel, internet, fornecedor"></div>
+    <div class="linha-campos">
+      <div class="campo"><label>Valor (R$) *</label><input type="number" step="0.01" min="0" name="valor" required value="${v.valor!==''&&v.valor!=null?esc(String(v.valor)):''}"></div>
+      <div class="campo"><label>Vencimento *</label><input type="date" name="vencimento" required value="${esc(v.vencimento||hojeISO())}"></div>
+      <div class="campo"><label>Categoria</label><select name="categoria">${CATEGORIAS_DESPESA.map(x=>`<option ${v.categoria===x?'selected':''}>${x}</option>`).join('')}</select></div>
+    </div>
+    <div class="linha-campos">
+      <div class="campo"><label>Recorrência</label><select name="recorrencia">
+        <option value="unica" ${v.recorrencia==='unica'?'selected':''}>Única</option>
+        <option value="mensal" ${v.recorrencia==='mensal'?'selected':''}>Mensal (gera a próxima ao baixar)</option>
+        <option value="anual" ${v.recorrencia==='anual'?'selected':''}>Anual (gera a próxima ao baixar)</option></select></div>
+      <div class="campo"><label>Situação</label><select name="status">
+        <option value="aberto" ${v.status!=='pago'?'selected':''}>Em aberto</option>
+        <option value="pago" ${v.status==='pago'?'selected':''}>Pago</option></select></div>
+      <div class="campo"><label>Data do pagamento</label><input type="date" name="dataPagamento" value="${esc(v.dataPagamento||'')}"></div>
+    </div>
+    <div class="campo"><label>Observações</label><input name="obs" maxlength="180" value="${esc(v.obs||'')}"></div>
+    <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="submit" class="btn primary">Salvar</button></div>
+  </form></div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  document.getElementById('fPagar').addEventListener('submit',e=>{
+    e.preventDefault();
+    const d=Object.fromEntries(new FormData(e.target).entries());
+    const val=Math.abs(Number(d.valor)||0);
+    if(!(val>0)) return toast('Informe um valor maior que zero.','erro');
+    const novo=id?c:{id:uid(),criadoEm:agoraDT()};
+    Object.assign(novo,{descricao:String(d.descricao||'').trim(),valor:val,vencimento:d.vencimento,
+      categoria:d.categoria,recorrencia:d.recorrencia,status:d.status==='pago'?'pago':'aberto',
+      dataPagamento:d.status==='pago'?(d.dataPagamento||hojeISO()):'',obs:String(d.obs||'').trim(),atualizadoEm:agoraDT()});
+    if(!id) listaContasPagar().unshift(novo);
+    auditar('financeiro',`Conta a pagar ${id?'editada':'criada'}: ${brl(val)} — ${novo.descricao}`);
+    salvar(); fecharModal(); render(); toast('Conta a pagar salva.');
+  });
+}
+function baixarContaPagar(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const c=listaContasPagar().find(x=>x.id===id); if(!c) return;
+  if(!confirm(`Baixar "${c.descricao}" de ${brl(c.valor)} como paga hoje?`)) return;
+  c.status='pago'; c.dataPagamento=hojeISO(); c.atualizadoEm=agoraDT();
+  if(c.recorrencia==='mensal'||c.recorrencia==='anual'){
+    const d=new Date((c.vencimento||hojeISO())+'T12:00:00');
+    if(c.recorrencia==='mensal') d.setMonth(d.getMonth()+1); else d.setFullYear(d.getFullYear()+1);
+    listaContasPagar().unshift({...c,id:uid(),criadoEm:agoraDT(),status:'aberto',dataPagamento:'',
+      vencimento:d.toISOString().slice(0,10),atualizadoEm:agoraDT()});
+    toast('Conta baixada e próxima gerada. ✅','ok');
+  } else toast('Conta baixada. ✅','ok');
+  auditar('financeiro',`Conta a pagar baixada: ${brl(c.valor)} — ${c.descricao}`);
+  salvar(); render();
+}
+function excluirContaPagar(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const c=listaContasPagar().find(x=>x.id===id); if(!c) return;
+  if(!confirm(`Excluir a conta "${c.descricao}" de ${brl(c.valor)}?`)) return;
+  db.contasPagar=listaContasPagar().filter(x=>x.id!==id);
+  salvar(); render(); toast('Conta excluída.');
+}
+function linhasContador(mes){
+  mes=mes||hojeISO().slice(0,7);
+  const linhas=[];
+  listaBoletos().filter(b=>String(b.vencimento||'').slice(0,7)===mes||String(b.dataPagamento||'').slice(0,7)===mes)
+    .forEach(b=>linhas.push(['Boleto',b.cliente,b.descricao,b.valor,b.vencimento,b.status,b.dataPagamento||'',b.nossoNumero||'']));
+  listaOrcamentos().forEach(o=>pagamentosDe(o).filter(p=>String(p.data||'').slice(0,7)===mes)
+    .forEach(p=>linhas.push(['Recebimento orçamento',nomeClienteOrc(o),o.numero||'',p.valor,p.data,'pago',p.data,p.forma||''])));
+  listaLancamentos().filter(l=>String(l.data||'').slice(0,7)===mes)
+    .forEach(l=>linhas.push([l.tipo==='receita'?'Receita manual':'Despesa manual',l.descricao,l.categoria||'',valorLanc(l),l.data,l.tipo,l.data,l.forma||'']));
+  listaContasPagar().filter(c=>String(c.vencimento||'').slice(0,7)===mes||String(c.dataPagamento||'').slice(0,7)===mes)
+    .forEach(c=>linhas.push(['Conta a pagar',c.descricao,c.categoria||'',c.valor,c.vencimento,c.status,c.dataPagamento||'',c.recorrencia||'']));
+  listaOrcamentos().filter(o=>precisaNF(o)&&String((nfDe(o)||{}).emitidaEm||'').slice(0,7)===mes)
+    .forEach(o=>linhas.push(['Nota fiscal',nomeClienteOrc(o),o.numero||'',totalOrc(o),(nfDe(o)||{}).emitidaEm,(nfDe(o)||{}).status,(nfDe(o)||{}).emitidaEm,(nfDe(o)||{}).numero||'']));
+  return linhas;
+}
+function relatorioContadorCSV(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const mes=hojeISO().slice(0,7); const dre=dreMes(mes);
+  const cab=['tipo','nome','descricao','valor','data','situacao','data_pagamento','referencia'];
+  const linhas=linhasContador(mes).map(l=>l.map((v,i)=>i===3?String(Number(v)||0).replace('.',','):v).map(csvEsc).join(';'));
+  linhas.push(['DRE simples','Receitas','',String(dre.receitas).replace('.',','),mes,'','',''].map(csvEsc).join(';'));
+  linhas.push(['DRE simples','Despesas','',String(dre.despesas).replace('.',','),mes,'','',''].map(csvEsc).join(';'));
+  linhas.push(['DRE simples','Resultado','',String(dre.resultado).replace('.',','),mes,'','',''].map(csvEsc).join(';'));
+  baixar(`relatorio-contador-${mes}.csv`,[cab.join(';'),...linhas].join('\n'),'text/csv;charset=utf-8');
+  toast('Relatório do contador baixado (CSV).');
+}
+function relatorioContadorPDF(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const mes=hojeISO().slice(0,7); const dre=dreMes(mes);
+  const rows=linhasContador(mes).map(l=>`<tr>${l.map((v,i)=>`<td${i===3?' style="text-align:right"':''}>${i===3?brl(v):esc(v)}</td>`).join('')}</tr>`).join('');
+  imprimirDoc(`<div class="doc-info"><h1>Relatório mensal para o contador — ${esc(mes.split('-').reverse().join('/'))}</h1>
+    <p><b>Receitas:</b> ${brl(dre.receitas)} · <b>Despesas:</b> ${brl(dre.despesas)} · <b>Resultado (DRE simples):</b> ${brl(dre.resultado)}</p>
+    <p class="mini">Boletos pagos ${brl(dre.receitasBol)} · recebimentos de orçamentos ${brl(dre.receitasOrc)} · receitas manuais ${brl(dre.receitasLanc)} · despesas manuais ${brl(dre.despesasLanc)} · contas pagas ${brl(dre.despesasPagar)}</p></div>
+    <table class="tab-doc"><thead><tr><th>Tipo</th><th>Nome</th><th>Descrição</th><th>Valor</th><th>Data</th><th>Situação</th><th>Pagamento</th><th>Referência</th></tr></thead>
+    <tbody>${rows||'<tr><td colspan="8">Sem movimentações no mês.</td></tr>'}</tbody></table>`);
+}
