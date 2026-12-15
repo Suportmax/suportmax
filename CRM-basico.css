@@ -1788,3 +1788,12 @@ body.tema-escuro .estoque-input{background:#0d1728;color:#e2e8f0}
   .estoque-tabela td.estoque-produto{min-width:200px}
 }
 .estoque-tabela td.estoque-produto .selo{white-space:normal;line-height:1.5}
+
+/* Central de contratos mensais */
+.cont-check{width:20px;height:20px;flex:0 0 auto;accent-color:var(--primaria,#1d6fe0)}
+.cont-linha{align-items:flex-start;flex-wrap:wrap}
+.cont-linha .end{min-width:0}
+@media (max-width:640px){
+  .cont-linha .end{margin-left:32px;align-items:flex-start;text-align:left}
+  .cont-linha .end span{justify-content:flex-start!important}
+}

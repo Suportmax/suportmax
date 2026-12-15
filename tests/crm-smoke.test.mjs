@@ -396,7 +396,7 @@ test('the dashboard identifies quote follow-ups and overdue work across CRM area
       { status: 'concluida', prazo: '2026-12-01' }
     ],
     contasReceber: () => [{ vencido: true }],
-    contratosVencendo: () => [{ id: 'contract-1' }],
+    contratosUrgentes: () => [{ id: 'contract-1' }],
     listaTarefas: () => [
       { data: '2026-12-10', status: 'pendente', arquivada: false },
       { data: '2026-12-09', status: 'concluida', arquivada: false },
