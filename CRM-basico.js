@@ -2978,10 +2978,13 @@ function formCliente(id, etapaPre){
               <div class="campo"><label>CPF</label><input name="cpf" maxlength="18" value="${esc(v.cpf||'')}" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off" data-mask="cpf"></div>
               <div class="campo"><label>CNPJ</label><input id="cliCnpj" name="cnpj" maxlength="20" value="${esc(v.cnpj||'')}" placeholder="00.000.000/0000-00" inputmode="numeric" autocomplete="off" data-mask="cnpj"><small style="color:var(--suave);font-size:11px">Ao sair do campo, tentamos preencher os dados da empresa.</small></div>
               <div class="campo"><label>CEP</label><input id="cliCep" name="cep" maxlength="9" value="${esc(v.cep||'')}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"><small style="color:var(--suave);font-size:11px">Ao sair do campo, buscamos o endereço.</small></div>
-              <div class="campo full"><label>Endereço</label><input name="endereco" maxlength="150" value="${esc(v.endereco||'')}" placeholder="Rua, número, bairro, cidade/UF" autocomplete="street-address"></div>
+              <div class="campo full"><label>Endereço</label><input name="endereco" maxlength="150" value="${esc(v.endereco||'')}" placeholder="Rua / logradouro" autocomplete="street-address"></div>
+              <div class="campo"><label>Número</label><input name="numero" maxlength="20" value="${esc(v.numero||'')}" placeholder="Ex.: 123 ou S/N"></div>
+              <div class="campo"><label>Bairro</label><input name="bairro" maxlength="60" value="${esc(v.bairro||'')}" placeholder="Ex.: Centro"></div>
               <div class="campo"><label>Inscrição estadual (IE)</label><input name="ie" maxlength="20" value="${esc(v.ie||'')}" placeholder="IE ou ISENTO"></div>
               <div class="campo"><label>Município</label><input name="municipio" maxlength="60" value="${esc(v.municipio||'')}" placeholder="Ex.: Lauro de Freitas"></div>
               <div class="campo"><label>UF</label><input name="uf" maxlength="2" value="${esc(v.uf||'')}" placeholder="BA"></div>
+              <div class="campo"><label>Cód. IBGE do município</label><input name="codMun" maxlength="7" inputmode="numeric" value="${esc(v.codMun||'')}" placeholder="7 dígitos (p/ NF-e)"></div>
             </div>
           </details>
           <details class="cadastro-secao" ${fu.data||fu.nota?'open':''}>
@@ -3044,11 +3047,12 @@ function formCliente(id, etapaPre){
         }
         let end = '';
         if(j.logradouro) end += j.logradouro;
-        if(j.numero) end += ', '+j.numero;
         if(j.complemento) end += ' - '+j.complemento;
-        if(j.bairro) end += ', '+j.bairro;
-        if(j.municipio && j.uf) end += ' - '+j.municipio+'/'+j.uf;
         if(end && !form.endereco.value) form.endereco.value = end;
+        if(j.numero && form.numero && !form.numero.value) form.numero.value = j.numero;
+        if(j.bairro && form.bairro && !form.bairro.value) form.bairro.value = j.bairro;
+        if(j.municipio && form.municipio && !form.municipio.value) form.municipio.value = j.municipio;
+        if(j.uf && form.uf && !form.uf.value) form.uf.value = j.uf;
         toast('Dados do CNPJ preenchidos!', 'ok');
       }catch(e){ toast('Não foi possível buscar CNPJ. Preencha manualmente.', 'erro'); }
       finally{ inpCnpj.disabled = false; }
@@ -3070,9 +3074,11 @@ function formCliente(id, etapaPre){
         if(!form) return;
         let end = '';
         if(j.logradouro) end += j.logradouro;
-        if(j.bairro) end += end?', '+j.bairro:j.bairro;
-        if(j.localidade && j.uf) end += (end?', ':'')+j.localidade+'/'+j.uf;
         if(end && !form.endereco.value) form.endereco.value = end;
+        if(j.bairro && form.bairro && !form.bairro.value) form.bairro.value = j.bairro;
+        if(j.localidade && form.municipio && !form.municipio.value) form.municipio.value = j.localidade;
+        if(j.uf && form.uf && !form.uf.value) form.uf.value = j.uf;
+        if(j.ibge && form.codMun && !form.codMun.value) form.codMun.value = String(j.ibge).replace(/\D/g,'').slice(0,7);
         toast('Endereço preenchido pelo CEP!', 'ok');
       }catch(e){ toast('CEP não encontrado. Preencha manualmente.', 'erro'); }
       finally{ inpCep.disabled = false; }
@@ -3093,9 +3099,12 @@ function formCliente(id, etapaPre){
       cnpj: String(f.get('cnpj')||'').trim(),
       cep: String(f.get('cep')||'').trim(),
       endereco: String(f.get('endereco')||'').trim(),
+      numero: String(f.get('numero')||'').trim(),
+      bairro: String(f.get('bairro')||'').trim(),
       ie: String(f.get('ie')||'').trim(),
       municipio: String(f.get('municipio')||'').trim(),
       uf: String(f.get('uf')||'').trim().toUpperCase(),
+      codMun: String(f.get('codMun')||'').replace(/\D/g,'').slice(0,7),
       origem: String(f.get('origem')||''),
       status: String(f.get('status')||'novo'),
       notas: String(f.get('notas')||'').trim(),
@@ -5219,7 +5228,7 @@ function verOrc(id){
       <button type="button" class="btn ghost" id="btnAssinarOrc">✍️ ${o.assinatura?'Ver assinatura':'Assinar'}</button>
       <button type="button" class="btn ghost" id="btnContratoOrc">📜 Contrato</button>
       <button type="button" class="btn ghost" data-act="orc-copiar" data-id="${o.id}">📋 Copiar texto</button>
-      ${(orcAprovadoOuAguardandoPagamento(o)||o.status==='entregue'||o.status==='fechado'||o.status==='venda'||o.status==='concluida'||o.status==='convertido')?`<button type="button" class="btn ghost" id="btnNfeXml">📄 Gerar XML p/ UniNFe</button>`:''}
+      ${((typeof souAdmin==='function'&&souAdmin())&&(orcAprovadoOuAguardandoPagamento(o)||o.status==='entregue'||o.status==='fechado'||o.status==='venda'||o.status==='concluida'||o.status==='convertido'))?`<button type="button" class="btn ghost" id="btnNfeXml">📄 Gerar XML pro Emissor Sebrae (PC)</button>`:''}
       ${orcVendaFechada(o)?`<button type="button" class="btn ghost" id="btnRecibo">🧾 Recibo</button>`:''}
       <button type="button" class="btn ok" data-act="orc-mail" data-id="${o.id}">✉️ E-mail</button>
       <button type="button" class="btn ok" data-act="orc-zap" data-id="${o.id}">💬 WhatsApp</button>
@@ -6600,9 +6609,11 @@ function badgeNF(o){
 function podeMarcarNF(o){ return o && (orcAprovadoOuAguardandoPagamento(o) || o.status==='aguardando'); }
 
 /* =========================================================
-   EMISSOR SEBRAE (integração assistida, gratuita)
-   O Sebrae não importa nota pronta nem tem API: importa
+   EMISSOR SEBRAE WEB (integração assistida, gratuita)
+   O emissor web não importa nota pronta nem tem API: importa
    cadastros por planilha e emite pelo formulário dele.
+   (O programa Sebrae instalado no PC importa o XML gerado
+   por gerarXmlNFeOrc — ver seção NF-e modelo 55.)
    Aqui: exporta cadastros (CSV) e monta a ficha da nota
    na ordem das telas do emissor, com copiar campo a campo.
    Sem certificado/senha no CRM. Somente administrador.
@@ -6814,11 +6825,11 @@ function formNotaFiscalOS(id){
     e.preventDefault();
     const f = new FormData(e.target);
     const st = String(f.get('status')||'pendente');
-    os.nf = { precisa:true,
+    os.nf = Object.assign({}, nfDe(os)||{}, { precisa:true,
       status:['emitida','cancelada'].includes(st)?st:'pendente',
       tipo:String(f.get('tipo')||''), chave:String(f.get('chave')||'').replace(/\D/g,''),
       numero:String(f.get('numero')||'').trim(), emitidaEm:String(f.get('emitidaEm')||''),
-      obs:String(f.get('obs')||'').trim(), atualizadoEm:agoraDT() };
+      obs:String(f.get('obs')||'').trim(), atualizadoEm:agoraDT() });
     auditar('ordem', 'Nota fiscal da OS '+(os.numero||'')+' registrada como '+os.nf.status+(os.nf.numero?' nº '+os.nf.numero:''));
     salvar(); fecharModal(); render();
     toast(os.nf.status==='emitida'?'✅ Nota da OS registrada como emitida.':'📄 Registro de nota da OS salvo.','ok');
@@ -6864,7 +6875,9 @@ function formNotaFiscal(id){
           ${fichaSebrae.html}
           <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn ghost sm" id="btnBaixarResumoNF">⬇ Baixar ficha da nota (.txt)</button>
+            ${dadosSebrae.itensProd.length?`<button type="button" class="btn primary sm" id="btnXmlSebraePC">📄 Gerar XML pro Emissor Sebrae (PC)</button>`:''}
           </div>
+          ${dadosSebrae.itensProd.length?`<p class="mini" style="margin-top:8px">Produto: gere o XML aqui e importe no <b>Emissor Sebrae instalado no PC</b> (Sistema &gt; Importar Arquivos), confira e transmita lá. Serviço continua na NFS-e separada.</p>`:''}
         </div>
       </div>
       <div class="modal-f">
@@ -6883,6 +6896,8 @@ function formNotaFiscal(id){
     toast('Ficha da nota baixada.');
   };
 
+  const btnXmlPC = document.getElementById('btnXmlSebraePC');
+  if(btnXmlPC) btnXmlPC.onclick = ()=>{ if(gerarXmlNFeOrc(o.id)) fecharModal(); };
   const btnRemover = document.getElementById('btnRemoverNF');
   if(btnRemover) btnRemover.onclick = ()=>{
     if(!confirm('Remover o aviso de nota fiscal deste orçamento?')) return;
@@ -6894,7 +6909,7 @@ function formNotaFiscal(id){
     e.preventDefault();
     const f = new FormData(e.target);
     const st = String(f.get('status')||'pendente');
-    o.nf = {
+    o.nf = Object.assign({}, nfDe(o)||{}, {
       precisa: true,
       status: ['emitida','cancelada'].includes(st) ? st : 'pendente',
       tipo: String(f.get('tipo')||''),
@@ -6903,7 +6918,7 @@ function formNotaFiscal(id){
       emitidaEm: String(f.get('emitidaEm')||''),
       obs: String(f.get('obs')||'').trim(),
       atualizadoEm: agoraDT()
-    };
+    });
     salvar(); fecharModal(); render();
     toast(o.nf.status==='emitida' ? '✅ Nota registrada como emitida.' : o.nf.status==='cancelada' ? 'Nota registrada como cancelada.' : '📄 Aviso de nota fiscal salvo — pendente de emissão.', 'ok');
   };
@@ -10896,20 +10911,20 @@ function htmlDados(){
   </div>
 
   <div class="op-card" style="margin-bottom:16px">
-    <h4>📄 NF-e / UniNFe (Modelo 55)</h4>
-    <p>Configuração para gerar XML da NF-e sem assinatura e salvar na pasta monitorada pelo UniNFe.</p>
+    <h4>📄 NF-e — Emissor Sebrae no PC / UniNFe (Modelo 55)</h4>
+    <p>Dados para o CRM gerar o <b>XML da NF-e de produtos sem assinatura</b> a partir do orçamento aprovado. Você importa o arquivo no <b>Emissor Sebrae instalado no PC</b> (menu <b>Sistema &gt; Importar Arquivos</b>), confere, assina com seu certificado e transmite lá — o CRM não emite nem guarda certificado. O mesmo XML serve para o UniNFe. Serviço não entra nesta nota: é NFS-e separada.</p>
     <form id="fNfe" class="form-grid" style="gap:12px">
       <div class="campo"><label>CNPJ do emitente</label><input name="cnpj" maxlength="18" value="${esc((db.emissor&&db.emissor.cnpj)||'')}" placeholder="Somente números ou formatado"></div>
       <div class="campo"><label>Inscrição Estadual (IE)</label><input name="ie" maxlength="20" value="${esc((db.emissor&&db.emissor.ie)||'')}" placeholder="IE do emitente"></div>
       <div class="campo"><label>CRT (1=Simples Nacional)</label><input name="crt" maxlength="1" value="${esc((db.nfe&&db.nfe.crt)||'1')}"></div>
       <div class="campo"><label>Série NF-e</label><input name="serie" maxlength="3" value="${esc((db.nfe&&db.nfe.serie)||'1')}"></div>
-      <div class="campo"><label>Último nº NF-e</label><input name="nNF" maxlength="9" value="${esc((db.nfe&&db.nfe.nNF)||'1')}"></div>
+      <div class="campo"><label>Próximo nº NF-e (será usado e incrementado)</label><input name="nNF" maxlength="9" value="${esc((db.nfe&&db.nfe.nNF)||'1')}"></div>
       <div class="campo"><label>Ambiente</label><select name="tpAmb"><option value="2" ${(db.nfe&&db.nfe.tpAmb)==='1'?'':'selected'}>2 - Homologação</option><option value="1" ${(db.nfe&&db.nfe.tpAmb)==='1'?'selected':''}>1 - Produção</option></select></div>
       <div class="campo"><label>Tipo de Emissão</label><input name="tpEmis" maxlength="1" value="${esc((db.nfe&&db.nfe.tpEmis)||'1')}"></div>
       <div class="campo"><label>CFOP padrão</label><input name="cfopPadrao" maxlength="4" value="${esc((db.nfe&&db.nfe.cfopPadrao)||'5102')}"></div>
       <div class="campo"><label>Natureza da Operação</label><input name="natOp" maxlength="60" value="${esc((db.nfe&&db.nfe.natOp)||'VENDA DE MERCADORIA')}"></div>
       <div class="campo"><label>Modalidade do frete (modFrete)</label><input name="modFrete" maxlength="1" value="${esc((db.nfe&&db.nfe.modFrete)||'9')}"></div>
-      <div class="campo full"><label>Pasta UniNFe para salvar XML</label><input name="pasta" maxlength="200" value="${esc((db.nfe&&db.nfe.pasta)||'C:\\Unimake\\UniNFe\\64103177000104')}" placeholder="C:\Unimake\UniNFe\..."></div>
+      <div class="campo full"><label>Pasta UniNFe (opcional, só referência)</label><input name="pasta" maxlength="200" value="${esc((db.nfe&&db.nfe.pasta)||'C:\\Unimake\\UniNFe\\64103177000104')}" placeholder="C:\Unimake\UniNFe\..."></div>
       <div class="campo"><label>cMun do emitente</label><input name="codMun" maxlength="7" value="${esc((db.emissor&&db.emissor.codMun)||'')}" placeholder="Ex.: 2919207"></div>
       <div class="campo"><label>CEP do emitente</label><input name="cep" maxlength="9" value="${esc((db.emissor&&db.emissor.cep)||'')}" placeholder="Ex.: 42700000"></div>
       <div class="campo"><label>UF do emitente</label><input name="uf" maxlength="2" value="${esc((db.emissor&&db.emissor.uf)||'BA')}" placeholder="BA"></div>
@@ -10922,7 +10937,7 @@ function htmlDados(){
       <div class="campo"><label>Nome no Pix</label><input name="nomePix" maxlength="40" value="${esc((db.emissor&&db.emissor.nomePix)||'')}" placeholder="Nome do recebedor"></div>
       <div class="campo"><label>Cidade no Pix</label><input name="cidadePix" maxlength="30" value="${esc((db.emissor&&db.emissor.cidadePix)||'')}" placeholder="Lauro de Freitas"></div>
       <div class="campo"><label>Número do emitente</label><input name="numero" maxlength="10" value="${esc((db.emissor&&db.emissor.numero)||'15')}" placeholder="15"></div>
-      <div class="campo full"><div><button class="btn primary" type="submit">💾 Salvar NF-e / UniNFe</button></div></div>
+      <div class="campo full"><div><button class="btn primary" type="submit">💾 Salvar configuração NF-e</button></div></div>
     </form>
   </div>
 
@@ -11181,8 +11196,8 @@ function ligarDados(){
     db.nfe.natOp = String(f.get('natOp')||'VENDA DE MERCADORIA').trim();
     db.nfe.modFrete = String(f.get('modFrete')||'9').trim();
     db.nfe.pasta = String(f.get('pasta')||'C:\\Unimake\\UniNFe\\64103177000104').trim();
-    auditar('config', 'Configuração NF-e/UniNFe atualizada');
-    salvar(); toast('Configuração NF-e/UniNFe salva!');
+    auditar('config', 'Configuração NF-e (Emissor Sebrae PC/UniNFe) atualizada');
+    salvar(); toast('Configuração NF-e salva!');
   });
 document.getElementById('fEmissor').addEventListener('submit', e=>{
     e.preventDefault();
@@ -13879,203 +13894,404 @@ window.addEventListener('online', ()=>{
 
 
 
-function cfgNfe(){ 
-  const c = (typeof db!=='undefined' && db.nfe) ? db.nfe : {}; 
-  return { 
-    tpAmb: c.tpAmb||'2', 
-    tpEmis: c.tpEmis||'1', 
-    mod: c.mod||'55', 
-    serie: c.serie||'1', 
-    nNF: c.nNF||'1', 
-    natOp: c.natOp||'VENDA DE MERCADORIA', 
-    cfopPadrao: c.cfopPadrao||'5102', 
-    modFrete: c.modFrete||'9', 
-    indFinal: c.indFinal||'1', 
-    indPres: c.indPres||'1', 
-    crt: c.crt||'1', 
-    pasta: c.pasta||'C:\\\\Unimake\\\\UniNFe\\\\64103177000104', 
-    verProc: c.verProc||'SUPORTMAX-CRM' 
-  }; 
+
+/* =========================================================
+   NF-e MODELO 55 (layout 4.00, SEM assinatura)
+   Gera o XML a partir do orçamento para importar no
+   Emissor Sebrae INSTALADO NO PC (Sistema > Importar
+   Arquivos) — ou no UniNFe — onde o usuário confere,
+   assina com o certificado dele e transmite à SEFAZ.
+   O CRM não emite, não assina e não guarda certificado.
+   Somente administrador, somente itens de produto
+   (serviço é NFS-e separada).
+   ========================================================= */
+function cfgNfe(){
+  const c = (typeof db!=='undefined' && db.nfe) ? db.nfe : {};
+  return {
+    tpAmb: String(c.tpAmb||'2'),
+    tpEmis: String(c.tpEmis||'1'),
+    mod: '55',
+    serie: String(c.serie==null||c.serie===''?'1':c.serie),
+    /* nNF da config = PRÓXIMO número a usar (incrementa ao gerar) */
+    nNF: String(c.nNF==null||c.nNF===''?'1':c.nNF),
+    natOp: c.natOp||'VENDA DE MERCADORIA',
+    cfopPadrao: String(c.cfopPadrao||'5102'),
+    modFrete: String(c.modFrete==null||c.modFrete===''?'9':c.modFrete),
+    indFinal: String(c.indFinal==null||c.indFinal===''?'1':c.indFinal),
+    indPres: String(c.indPres==null||c.indPres===''?'1':c.indPres),
+    crt: String(c.crt||'1'),
+    pasta: c.pasta||'',
+    verProc: c.verProc||'SUPORTMAX-CRM'
+  };
 }
-
-function soDigitosXml(s){ return String(s||'').replace(/\D+/g,''); }
-
+function soDigitosXml(s){ return String(s==null?'':s).replace(/\D+/g,''); }
 function escXml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
-
-function ufParaCuf(uf){ 
-  const m={'RO':'11','AC':'12','AM':'13','RR':'14','PA':'15','AP':'16','TO':'17','MA':'21','PI':'22','CE':'23','RN':'24','PB':'25','PE':'26','AL':'27','SE':'28','BA':'29','MG':'31','ES':'32','RJ':'33','SP':'35','PR':'41','SC':'42','RS':'43','MS':'50','MT':'51','GO':'52','DF':'53'}; 
-  return m[String(uf||'').toUpperCase()]||'29'; 
+function truncXml(s, max){ return String(s==null?'':s).trim().replace(/\s+/g,' ').slice(0, max); }
+function ufParaCuf(uf){
+  const m={'RO':'11','AC':'12','AM':'13','RR':'14','PA':'15','AP':'16','TO':'17','MA':'21','PI':'22','CE':'23','RN':'24','PB':'25','PE':'26','AL':'27','SE':'28','BA':'29','MG':'31','ES':'32','RJ':'33','SP':'35','PR':'41','SC':'42','RS':'43','MS':'50','MT':'51','GO':'52','DF':'53'};
+  return m[String(uf||'').toUpperCase()]||'';
 }
-
-function calcDvChave(chave43){ 
-  const pesos=[2,3,4,5,6,7,8,9]; 
-  let soma=0, p=0; 
-  for(let i=chave43.length-1;i>=0;i--){ 
-    soma += parseInt(chave43[i],10)*pesos[p%8]; 
-    p++; 
-  } 
-  const resto = soma % 11; 
-  let dv = 11 - resto; 
-  if(dv>=10) dv = 0; 
-  return dv; 
+function calcDvChave(chave43){
+  let soma=0, peso=2;
+  for(let i=chave43.length-1;i>=0;i--){ soma += parseInt(chave43[i],10)*peso; peso = peso===9?2:peso+1; }
+  const dv = 11 - (soma % 11);
+  return dv>=10 ? 0 : dv;
 }
-
-function dhEmiXml(){ 
-  try { 
-    const d=new Date(); 
-    const tz = d.getTimezoneOffset(); 
-    const s=new Date(d.getTime() - tz*60000).toISOString(); 
-    return s.slice(0,19)+'-03:00'; 
-  } catch(e){ 
-    const d=new Date(); 
-    const pad=n=>String(n).padStart(2,'0'); 
-    return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+'-03:00'; 
-  } 
+function dhEmiXml(agora){
+  const d = (agora && typeof agora.getTime==='function') ? agora : new Date();
+  const pad=n=>String(n).padStart(2,'0');
+  const off = -d.getTimezoneOffset();
+  const sinal = off<0?'-':'+';
+  const abs = Math.abs(off);
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+sinal+pad(Math.floor(abs/60))+':'+pad(abs%60);
 }
-
-function montarChaveNFe(cfg, em, cnpjEm){ 
-  const dh = dhEmiXml(); 
-  const data = new Date(); 
-  const AAMM = String(data.getFullYear()).slice(2)+String(data.getMonth()+1).padStart(2,'0'); 
-  const cUF = ufParaCuf(em.uf); 
-  const mod = cfg.mod||'55'; 
-  const serie = String(cfg.serie||'1'); 
-  const nNF = String(cfg.nNF||'1'); 
-  const tpEmis = cfg.tpEmis||'1'; 
-  const cNF = String(Math.floor(Math.random()*99999999)).padStart(8,'0'); 
-  const chave43 = cUF + AAMM + cnpjEm.padEnd(14,'0').slice(0,14) + mod.padStart(2,'0') + serie.padStart(3,'0') + nNF.padStart(9,'0') + tpEmis + cNF; 
-  const cDV = calcDvChave(chave43); 
-  const chave44 = chave43 + String(cDV); 
-  return {chave44, cDV, cNF, dh}; 
+function montarChaveNFe(cfg, em, cnpjEm, agora, cNFInformado){
+  const d = (agora && typeof agora.getTime==='function') ? agora : new Date();
+  const AAMM = String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,'0');
+  const cUF = ufParaCuf(em.uf);
+  const serie = String(parseInt(cfg.serie,10)||0);
+  const nNF = String(parseInt(cfg.nNF,10)||0);
+  let cNF = soDigitosXml(cNFInformado||'').padStart(8,'0').slice(-8);
+  if(!cNFInformado){
+    do{ cNF = String(Math.floor(Math.random()*99999999)).padStart(8,'0'); }
+    while(cNF==='00000000' || parseInt(cNF,10)===parseInt(nNF,10));
+  }
+  const chave43 = cUF + AAMM + cnpjEm + '55' + serie.padStart(3,'0') + nNF.padStart(9,'0') + String(cfg.tpEmis||'1') + cNF;
+  const cDV = calcDvChave(chave43);
+  return {chave44: chave43+String(cDV), cDV, cNF, dh: dhEmiXml(d)};
 }
-
-function gerarXmlNFeOrc(id){ 
-  try { 
-    if(typeof buscarOrc!=='function'){ toast('Função buscarOrc não disponível','erro'); return; } 
-    const o = buscarOrc(id); 
-    if(!o){ toast('Orçamento não encontrado','erro'); return; } 
-    const st = String(o.status||'').toLowerCase();
-    const ok = ['aprovado','aguardando_pagamento','fechado','entregue','venda','concluida','concluída','convertido'];
-    if(!ok.includes(st)){ toast('Gere o XML apenas para orçamentos aprovados/fechados/entregues/concluídos','erro'); return; }
-    if(!Array.isArray(itens)) var itensArr = Array.isArray(o.itens)?o.itens:[]; else var itensArr = itens;
-    for(let i=0;i<itensArr.length;i++){
-      const it=itens[i];
-      const p = it.produtoId && typeof buscarProd==='function' ? buscarProd(it.produtoId) : null;
-      const ncm = String((p&&p.ncm)||it.ncm||'').replace(/\D/g,'');
-      if(ncm.length < 8){ toast('Preencha o NCM dos itens no catálogo antes de gerar o XML NF-e','erro'); return; }
-    }
-    const cfg = cfgNfe(); 
-    const em = (typeof db!=='undefined' && db.emissor) ? db.emissor : {}; 
-    const cli = (typeof buscarCli==='function') ? buscarCli(o.clienteId) : null;
-    if(!em.nome){ toast('Preencha os dados da empresa em Configurações > Dados','erro'); return; } 
-    const cnpjEm = soDigitosXml(em.cnpj||em.doc||em.cpf); 
-    if(cnpjEm.length!==14){ toast('CNPJ do emissor inválido ou não informado (use 14 dígitos)','erro'); return; } 
-    const docCliRaw = cli ? (cli.cnpj||cli.cpf||'') : (o.clienteDoc||''); 
-    const docCli = soDigitosXml(docCliRaw); 
-    if(docCli.length<11){ toast('Informe CPF ou CNPJ do cliente para gerar o XML','erro'); return; } 
-    const isPJ = docCli.length===14; 
-    const itens = Array.isArray(o.itens)?o.itens:[]; 
-    if(!itens.length){ toast('Orçamento sem itens','erro'); return; } 
-    for(let i=0;i<itens.length;i++){ 
-      const it = itens[i]; 
-      const p = (it.produtoId && typeof buscarProd==='function') ? buscarProd(it.produtoId) : null; 
-      const ncm = soDigitosXml(p?p.ncm:it.ncm); 
-      if(ncm.length<8){ toast('NCM não informado no item: '+(it.desc||('Item '+(i+1))),'erro'); return; } 
-      const cfopIt = soDigitosXml(p?p.cfop:it.cfop) || cfg.cfopPadrao; 
-      if(cfopIt.length<4){ toast('CFOP não informado no item: '+(it.desc||('Item '+(i+1))),'erro'); return; } 
-    } 
-    const mont = montarChaveNFe(cfg, em, cnpjEm); 
-    const {chave44, cDV, dh} = mont; 
-    const cUF = ufParaCuf(em.uf); 
-    const mod = cfg.mod||'55'; 
-    const serie = String(cfg.serie||'1'); 
-    const nNF = String(cfg.nNF||'1'); 
-    const natOp = cfg.natOp||'VENDA DE MERCADORIA'; 
-    const tpNF='1'; 
-    const tpAmb = cfg.tpAmb||'2'; 
-    const finNFe='1'; 
-    const indFinal = cfg.indFinal||'1'; 
-    const indPres = cfg.indPres||'1'; 
-    const modFrete = cfg.modFrete||'9'; 
-    const crt = cfg.crt||'1'; 
-    const verProc = cfg.verProc||'SUPORTMAX-CRM'; 
-    const cMunFG = soDigitosXml(em.codMun||''); 
-    if(!cMunFG){ toast('Informe Código do Município (cMun) do emitente em Dados da empresa','erro'); return; } 
-    const cMunDest = soDigitosXml(cli?cli.codMun:o.clienteCodMun)||cMunFG; 
-    const ufEmit = String(em.uf||'BA').toUpperCase(); 
-    const ufDest = String((cli&&cli.uf)||(o.clienteUf)||ufEmit).toUpperCase(); 
-    const idDest = (ufEmit===ufDest)?'1':'2'; 
-    let vProd=0, vDesc=0; 
-    for(let i=0;i<itens.length;i++){ 
-      const it = itens[i]; 
-      const q = Number(it.qtd)||0; 
-      const pu = Number(it.preco)||0; 
-      vProd += q*pu; 
-      vDesc += Number(it.descItem)||0; 
-    } 
-    const descGeral = Number(o.descGeral)||0; 
-    const frete = Number(o.frete)||0; 
-    vDesc += descGeral; 
-    const vNF = Math.max(0, vProd + frete - vDesc); 
-    let detXml=''; 
-    for(let i=0;i<itens.length;i++){ 
-      const it = itens[i]; 
-      const p = (it.produtoId && typeof buscarProd==='function') ? buscarProd(it.produtoId) : null; 
-      const ncm = soDigitosXml(p?p.ncm:it.ncm); 
-      const cfop = soDigitosXml(p?p.cfop:it.cfop) || cfg.cfopPadrao; 
-      const q = Number(it.qtd)||0; 
-      const pu = Number(it.preco)||0; 
-      const vItem = q*pu; 
-      const cProd = String(p?p.codigo:it.codigo||('PROD'+(i+1))).replace(/[^A-Za-z0-9]/g,''); 
-      const xProd = escXml(it.desc||p&&p.nome||'ITEM'); 
-      const uCom = escXml(it.un||p&&p.un||'UN'); 
-      const uTrib = uCom; 
-      const csosn = soDigitosXml(p?p.csosn:it.csosn)||'102'; 
-      const cEAN='SEM GTIN'; 
-      detXml += '<det nItem="'+(i+1)+'"><prod><cProd>'+escXml(cProd)+'</cProd><cEAN>'+cEAN+'</cEAN><xProd>'+xProd+'</xProd><NCM>'+ncm+'</NCM><CFOP>'+cfop+'</CFOP><uCom>'+uCom+'</uCom><qCom>'+q.toFixed(4)+'</qCom><vUnCom>'+pu.toFixed(4)+'</vUnCom><vProd>'+vItem.toFixed(2)+'</vProd><cEANTrib>'+cEAN+'</cEANTrib><uTrib>'+uTrib+'</uTrib><qTrib>'+q.toFixed(4)+'</qTrib><vUnTrib>'+pu.toFixed(4)+'</vUnTrib><indTot>1</indTot></prod><imposto><ICMS><ICMSSN'+csosn+'><orig>0</orig><CSOSN>'+csosn+'</CSOSN></ICMSSN'+csosn+'></ICMS><PIS><PISOutr><CST>49</CST><vBC>0.00</vBC><pPIS>0.00</pPIS><vPIS>0.00</vPIS></PISOutr></PIS><COFINS><COFINSOutr><CST>49</CST><vBC>0.00</vBC><pCOFINS>0.00</pCOFINS><vCOFINS>0.00</vCOFINS></COFINSOutr></COFINS></imposto></det>'; 
-    } 
-    const infCpl = escXml('ORCAMENTO Nº '+(o.numero||'')+' - GERADO PELO CRM SUPORTMAX'); 
-    const emitEndNum = escXml(em.numero||'S/N'); 
-    const emitBairro = escXml(em.bairro||'CENTRO'); 
-    const emitFone = soDigitosXml(em.telefone); 
-    const emitCep = soDigitosXml(em.cep); 
-    const destEndNum = escXml((cli&&cli.numero)||(o.clienteNumero)||'S/N'); 
-    const destBairro = escXml((cli&&cli.bairro)||(o.clienteBairro)||'CENTRO'); 
-    const destFone = soDigitosXml((cli&&cli.telefone)||(o.clienteTelefone)); 
-    const destCep = soDigitosXml((cli&&cli.cep)||(o.clienteCep)); 
-    const xml = '<?xml version="1.0" encoding="UTF-8"?><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe versao="4.00" Id="NFe'+chave44+'"><ide><cUF>'+cUF+'</cUF><cNF>'+mont.cNF+'</cNF><natOp>'+escXml(natOp)+'</natOp><mod>'+mod+'</mod><serie>'+serie+'</serie><nNF>'+nNF+'</nNF><dhEmi>'+dh+'</dhEmi><tpNF>'+tpNF+'</tpNF><idDest>'+idDest+'</idDest><cMunFG>'+cMunFG+'</cMunFG><tpImp>1</tpImp><tpEmis>'+tpEmis+'</tpEmis><cDV>'+cDV+'</cDV><tpAmb>'+tpAmb+'</tpAmb><finNFe>'+finNFe+'</finNFe><indFinal>'+indFinal+'</indFinal><indPres>'+indPres+'</indPres><procEmi>0</procEmi><verProc>'+escXml(verProc)+'</verProc></ide><emit><CNPJ>'+cnpjEm+'</CNPJ><xNome>'+escXml(em.nome)+'</xNome><xFant>'+escXml(em.fantasia||em.nome)+'</xFant><enderEmit><xLgr>'+escXml(em.endereco||'')+'</xLgr><nro>'+emitEndNum+'</nro><xBairro>'+emitBairro+'</xBairro><cMun>'+cMunFG+'</cMun><xMun>'+escXml(em.cidade||'')+'</xMun><UF>'+ufEmit+'</UF><CEP>'+emitCep+'</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>'+emitFone+'</fone></enderEmit><IE>'+soDigitosXml(em.ie||'')+'</IE><CRT>'+crt+'</CRT></emit><dest><'+(isPJ?'CNPJ':'CPF')+'>'+docCli+'</'+(isPJ?'CNPJ':'CPF')+'><xNome>'+escXml(cli?cli.nome:o.clienteNome||'CONSUMIDOR')+'</xNome><enderDest><xLgr>'+escXml((cli&&cli.endereco)||(o.endereco||''))+'</xLgr><nro>'+destEndNum+'</nro><xBairro>'+destBairro+'</xBairro><cMun>'+cMunDest+'</cMun><xMun>'+escXml((cli&&cli.cidade)||(o.clienteCidade)||'')+'</xMun><UF>'+ufDest+'</UF><CEP>'+destCep+'</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>'+destFone+'</fone></enderDest><indIEDest>9</indIEDest></dest>'+detXml+'<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>'+vProd.toFixed(2)+'</vProd><vFrete>'+frete.toFixed(2)+'</vFrete><vSeg>0.00</vSeg><vDesc>'+vDesc.toFixed(2)+'</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS><vOutro>0.00</vOutro><vNF>'+vNF.toFixed(2)+'</vNF></ICMSTot></total><transp><modFrete>'+modFrete+'</modFrete></transp><pag><detPag><indPag>0</indPag><tPag>01</tPag><vPag>'+vNF.toFixed(2)+'</vPag></detPag></pag><infAdic><infCpl>'+infCpl+'</infCpl></infAdic></infNFe></NFe>'; 
-    baixarXmlArquivo('ORC-'+(o.numero||id)+'-NF-e.xml', xml); 
-    toast('XML NF-e gerado (sem assinatura). Pasta: '+(cfg.pasta||''),'sucesso'); 
-  } catch(e){ 
-    console.error(e); 
-    toast('Erro ao gerar XML NF-e: '+(e.message||e),'erro'); 
-  } 
+function centavosXml(v){ return Math.round((Number(v)||0)*100); }
+function fmtCentXml(c){ return (c/100).toFixed(2); }
+function fmtQtdXml(q){
+  let s = (Number(q)||0).toFixed(4);
+  return s;
 }
-
-function baixarXmlArquivo(nome, conteudo){ 
-  try { 
-    const blob = new Blob([conteudo], {type:'text/xml;charset=utf-8;'}); 
-    const url = window.URL.createObjectURL(blob); 
-    const a = document.createElement('a'); 
-    a.href = url; 
-    a.download = nome; 
-    document.body.appendChild(a); 
-    a.click(); 
-    document.body.removeChild(a); 
-    window.URL.revokeObjectURL(url); 
-  } catch(e){ 
-    try { 
-      const data = 'data:text/xml;charset=utf-8,'+encodeURIComponent(conteudo); 
-      const a = document.createElement('a'); 
-      a.href = data; 
-      a.download = nome; 
-      document.body.appendChild(a); 
-      a.click(); 
-      document.body.removeChild(a); 
-    } catch(ex){ console.error(ex); } 
-  } 
+function fmtUnitXml(v){
+  let s = (Number(v)||0).toFixed(10).replace(/0+$/,'').replace(/\.$/,'.00');
+  if(/^\d+$/.test(s)) s += '.00';
+  else if(/^\d+\.\d$/.test(s)) s += '0';
+  return s;
 }
-
+function docValidoXml(doc){
+  const d = soDigitosXml(doc);
+  if(/^(\d)\1+$/.test(d)) return false;
+  if(d.length===11){
+    let soma=0; for(let i=0;i<9;i++) soma += Number(d[i])*(10-i);
+    let dv = (soma*10)%11; if(dv===10) dv=0;
+    if(dv!==Number(d[9])) return false;
+    soma=0; for(let i=0;i<10;i++) soma += Number(d[i])*(11-i);
+    dv = (soma*10)%11; if(dv===10) dv=0;
+    return dv===Number(d[10]);
+  }
+  if(d.length===14){
+    const calc=(tam)=>{ let soma=0, peso=tam-7; for(let i=0;i<tam;i++){ soma += Number(d[i])*peso; peso = peso===2?9:peso-1; } const r=soma%11; return r<2?0:11-r; };
+    return calc(12)===Number(d[12]) && calc(13)===Number(d[13]);
+  }
+  return false;
+}
+function gtinValidoXml(g){
+  const d = soDigitosXml(g);
+  if(![8,12,13,14].includes(d.length)) return false;
+  let soma=0;
+  for(let i=d.length-2, mult=3;i>=0;i--, mult = mult===3?1:3) soma += Number(d[i])*mult;
+  const dv = (10 - (soma%10))%10;
+  return dv===Number(d[d.length-1]);
+}
+function tPagDeFormaXml(forma){
+  const f = String(forma||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  if(!f) return '';
+  if(f.includes('pix')) return '17';
+  if(f.includes('boleto')) return '15';
+  if(f.includes('credito') || f.includes('cartao de credito')) return '03';
+  if(f.includes('debito')) return '04';
+  if(f.includes('dinheiro') || f.includes('especie')) return '01';
+  if(f.includes('transferencia') || f.includes('ted') || f.includes('doc')) return '18';
+  if(f.includes('cheque')) return '02';
+  return '';
+}
+/* Prepara (valida + monta) o XML. Não baixa, não incrementa número.
+   Retorna {ok, faltas[], avisos[], xml, chave, numero, serie, tpAmb,
+            vNFCent, qtdProdutos, servicosExcluidos[], tPag, indPag}. */
+function prepararXmlNFeOrc(o, cli, em, cfg, opcoes){
+  opcoes = opcoes||{};
+  const faltas=[], avisos=[];
+  em = em||{}; cfg = cfg||cfgNfe();
+  const agora = (opcoes.agora && typeof opcoes.agora.getTime==='function') ? opcoes.agora : new Date();
+  /* --- configuração / numeração --- */
+  const serie = parseInt(cfg.serie,10), numero = parseInt(cfg.nNF,10);
+  if(!(serie>=0 && serie<=999)) faltas.push('série da NF-e inválida em Dados (0 a 999)');
+  if(!(numero>=1 && numero<=999999999)) faltas.push('próximo número da NF-e inválido em Dados');
+  if(!['1','2'].includes(String(cfg.tpAmb))) faltas.push('ambiente da NF-e inválido em Dados (1 produção / 2 homologação)');
+  if(!['1','2','4'].includes(String(cfg.crt))) faltas.push('CRT '+cfg.crt+' não é Simples/MEI — este gerador monta imposto do Simples (CSOSN); confirme o regime com o contador');
+  if(!String(cfg.natOp||'').trim()) faltas.push('natureza da operação em Dados');
+  if(!['0','1','2','3','4','9'].includes(String(cfg.modFrete))) faltas.push('modalidade de frete inválida em Dados (0, 1, 2, 3, 4 ou 9 sem frete)');
+  /* --- emitente --- */
+  const cnpjEm = soDigitosXml(em.cnpj||em.doc||'');
+  if(cnpjEm.length!==14 || !docValidoXml(cnpjEm)) faltas.push('CNPJ do emitente válido (14 dígitos) em Dados');
+  if(!String(em.nome||'').trim()) faltas.push('nome/razão social da empresa em Dados');
+  const ieEm = String(em.ie||'').trim();
+  if(!ieEm || /^isento$/i.test(ieEm)) faltas.push('inscrição estadual (IE) da empresa em Dados');
+  if(!String(em.endereco||'').trim()) faltas.push('endereço (logradouro) da empresa em Dados');
+  if(!String(em.numero||'').trim()) faltas.push('número do endereço da empresa em Dados');
+  if(!String(em.bairro||'').trim()) faltas.push('bairro da empresa em Dados');
+  if(!String(em.cidade||'').trim()) faltas.push('cidade da empresa em Dados');
+  const ufEmit = String(em.uf||'').trim().toUpperCase();
+  const cUFEmit = ufParaCuf(ufEmit);
+  if(!cUFEmit) faltas.push('UF da empresa válida em Dados');
+  const cMunFG = soDigitosXml(em.codMun||'');
+  if(cMunFG.length!==7) faltas.push('código IBGE do município da empresa (cMun, 7 dígitos) em Dados');
+  else if(cUFEmit && cMunFG.slice(0,2)!==cUFEmit) faltas.push('cMun da empresa não combina com a UF '+ufEmit+' (deveria começar com '+cUFEmit+')');
+  const cepEmit = soDigitosXml(em.cep||'');
+  if(cepEmit.length!==8) faltas.push('CEP da empresa (8 dígitos) em Dados');
+  /* --- destinatário --- */
+  if(!cli) faltas.push('cliente do orçamento não encontrado no cadastro');
+  const docCli = cli ? soDigitosXml(cli.cnpj||cli.cpf||'') : '';
+  const isPJ = docCli.length===14;
+  if(!docValidoXml(docCli)) faltas.push('CPF/CNPJ válido do cliente no cadastro');
+  const nomeDest = cli ? String((isPJ && cli.empresa) ? cli.empresa : (cli.nome||'')).trim() : '';
+  if(cli && !nomeDest) faltas.push('nome/razão social do cliente no cadastro');
+  if(cli && !String(cli.endereco||'').trim()) faltas.push('endereço (logradouro) do cliente no cadastro');
+  if(cli && !String(cli.numero||'').trim()) faltas.push('número do endereço do cliente no cadastro (campo novo no cadastro do cliente)');
+  if(cli && !String(cli.bairro||'').trim()) faltas.push('bairro do cliente no cadastro (campo novo no cadastro do cliente)');
+  if(cli && !String(cli.municipio||'').trim()) faltas.push('município do cliente no cadastro');
+  const ufDest = cli ? String(cli.uf||'').trim().toUpperCase() : '';
+  const cUFDest = ufParaCuf(ufDest);
+  if(cli && !cUFDest) faltas.push('UF do cliente válida no cadastro');
+  const cepDest = cli ? soDigitosXml(cli.cep||'') : '';
+  if(cli && cepDest.length!==8) faltas.push('CEP do cliente (8 dígitos) no cadastro');
+  let cMunDest = cli ? soDigitosXml(cli.codMun||cli.codigoMunicipio||'') : '';
+  if(cli && cMunDest.length!==7){
+    const mesmoMun = cli && ufDest===ufEmit && String(cli.municipio||'').trim().toLowerCase()===String(em.cidade||'').trim().toLowerCase();
+    if(mesmoMun && cMunFG.length===7){ cMunDest = cMunFG; avisos.push('código IBGE do município do cliente não estava no cadastro; usei o da empresa por ser o mesmo município ('+em.cidade+'/'+ufEmit+').'); }
+    else faltas.push('código IBGE do município do cliente (7 dígitos) no cadastro do cliente — buscar pelo CEP no cadastro preenche sozinho');
+  }else if(cli && cUFDest && cMunDest.slice(0,2)!==cUFDest){
+    faltas.push('código IBGE do município do cliente não combina com a UF '+ufDest+' (deveria começar com '+cUFDest+')');
+  }
+  const ieCli = cli ? String(cli.ie||'').trim() : '';
+  let indIEDest = '9', ieDestTag = '';
+  if(isPJ && ieCli && !/^isento$/i.test(ieCli)){ indIEDest='1'; ieDestTag = ieCli.replace(/[^\dA-Za-z]/g,''); }
+  else if(isPJ && /^isento$/i.test(ieCli)) indIEDest='2';
+  else if(isPJ) avisos.push('cliente PJ sem IE no cadastro: nota sai como não contribuinte (indIEDest 9). Se ele for contribuinte, cadastre a IE dele antes.');
+  /* --- itens: só produto --- */
+  const todos = itensDe(o);
+  const produtos=[], servicos=[];
+  todos.forEach(it=>{
+    const p = it.produtoId && typeof buscarProd==='function' ? buscarProd(it.produtoId) : null;
+    if(ehServicoItem(it,p)) servicos.push(it); else produtos.push({it,p});
+  });
+  if(!todos.length) faltas.push('orçamento sem itens');
+  else if(!produtos.length) faltas.push('orçamento só tem serviço — NF-e é só de produto; serviço vai em NFS-e separada (ficha Enviar pro Sebrae)');
+  if(servicos.length && produtos.length) avisos.push(servicos.length+' item(ns) de serviço fora desta NF-e ('+servicos.map(i=>i.desc||'serviço').join('; ')+') — emita a NFS-e separada.');
+  const idDest = (ufEmit && ufDest && ufEmit!==ufDest) ? '2' : '1';
+  let brutoCent=0, descItensCent=0;
+  const detPartes=[];
+  produtos.forEach(({it,p}, idx)=>{
+    const nome = String(it.desc||(p&&p.nome)||'').trim();
+    const rotulo = nome || ('item '+(idx+1));
+    const qtd = Number(it.qtd)||0, unit = Number(it.unit)||0;
+    if(!nome) faltas.push('descrição do item '+(idx+1));
+    if(!(qtd>0)) faltas.push('quantidade maior que zero em "'+rotulo+'"');
+    if(!(unit>0)) faltas.push('preço maior que zero em "'+rotulo+'"');
+    const ncm = soDigitosXml((p&&p.ncm)||it.ncm||'');
+    if(ncm.length!==8) faltas.push('NCM de 8 dígitos em "'+rotulo+'" (conferência de NCM no Catálogo)');
+    const cfop = soDigitosXml((p&&p.cfop)||it.cfop||'') || soDigitosXml(cfg.cfopPadrao);
+    if(cfop.length!==4) faltas.push('CFOP de 4 dígitos em "'+rotulo+'"');
+    else if(idDest==='1' && cfop[0]!=='5') faltas.push('CFOP '+cfop+' em "'+rotulo+'" é de operação interestadual, mas o cliente é da mesma UF ('+ufDest+') — confira com o contador');
+    else if(idDest==='2' && cfop[0]!=='6') faltas.push('CFOP '+cfop+' em "'+rotulo+'" é de operação interna, mas o cliente é de outra UF ('+ufDest+') — confira com o contador');
+    const csosn = soDigitosXml((p&&p.csosn)||it.csosn||'') || '102';
+    if(!['101','102','103','300','400','500'].includes(csosn)) faltas.push('CSOSN '+csosn+' em "'+rotulo+'" exige campos de ST/crédito que este gerador não monta — confirme o CSOSN com o contador (o comum no Simples é 102)');
+    const origem = String((p&&p.origem!=null?p.origem:(it.origem!=null?it.origem:'0')));
+    if(!/^[0-8]$/.test(origem)) faltas.push('origem da mercadoria (0 a 8) em "'+rotulo+'"');
+    const cest = soDigitosXml((p&&p.cest)||it.cest||'');
+    if(cest && cest.length!==7) faltas.push('CEST de 7 dígitos em "'+rotulo+'" (ou apague o CEST no Catálogo)');
+    const gtin = soDigitosXml((p&&p.gtin)||it.gtin||'');
+    const cEAN = gtin && gtinValidoXml(gtin) ? gtin : 'SEM GTIN';
+    if(gtin && cEAN==='SEM GTIN') avisos.push('GTIN inválido em "'+rotulo+'": saiu como SEM GTIN.');
+    const vProdCent = centavosXml(qtd*unit);
+    const vDescCent = Math.min(vProdCent, centavosXml(itemDescV(it)));
+    brutoCent += vProdCent; descItensCent += vDescCent;
+    const uCom = truncXml(String(it.un||(p&&p.un)||'UN').toUpperCase(), 6) || 'UN';
+    const cProd = truncXml(String((p&&p.codigo)||it.codigo||('PROD'+(idx+1))), 60);
+    let imposto = '<ICMS><ICMSSN'+csosn+'><orig>'+origem+'</orig><CSOSN>'+csosn+'</CSOSN>'
+      + (csosn==='101' ? '<pCredSN>0.00</pCredSN><vCredICMSSN>0.00</vCredICMSSN>' : '')
+      + '</ICMSSN'+csosn+'></ICMS>'
+      + '<PIS><PISOutr><CST>49</CST><vBC>0.00</vBC><pPIS>0.00</pPIS><vPIS>0.00</vPIS></PISOutr></PIS>'
+      + '<COFINS><COFINSOutr><CST>49</CST><vBC>0.00</vBC><pCOFINS>0.00</pCOFINS><vCOFINS>0.00</vCOFINS></COFINSOutr></COFINS>';
+    detPartes.push('<det nItem="'+(idx+1)+'"><prod>'
+      + '<cProd>'+escXml(cProd)+'</cProd><cEAN>'+cEAN+'</cEAN>'
+      + '<xProd>'+escXml(truncXml(nome,120))+'</xProd>'
+      + '<NCM>'+ncm+'</NCM>' + (cest?'<CEST>'+cest+'</CEST>':'')
+      + '<CFOP>'+cfop+'</CFOP>'
+      + '<uCom>'+escXml(uCom)+'</uCom><qCom>'+fmtQtdXml(qtd)+'</qCom><vUnCom>'+fmtUnitXml(unit)+'</vUnCom>'
+      + '<vProd>'+fmtCentXml(vProdCent)+'</vProd>'
+      + '<cEANTrib>'+cEAN+'</cEANTrib><uTrib>'+escXml(uCom)+'</uTrib><qTrib>'+fmtQtdXml(qtd)+'</qTrib><vUnTrib>'+fmtUnitXml(unit)+'</vUnTrib>'
+      + (vDescCent>0?'<vDesc>'+fmtCentXml(vDescCent)+'</vDesc>':'')
+      + '<indTot>1</indTot></prod><imposto>'+imposto+'</imposto></det>');
+  });
+  /* --- totais (só produtos; desconto geral rateado) --- */
+  const freteCent = centavosXml(freteOrc(o));
+  const liquidoProdCent = brutoCent - descItensCent;
+  const baseDescCent = centavosXml(subtotalOrc(o)) + freteCent;
+  const descGeralTotalCent = centavosXml(descGeralV(o));
+  const descGeralNFCent = baseDescCent>0
+    ? Math.round(descGeralTotalCent * (liquidoProdCent+freteCent)/baseDescCent) : 0;
+  const vDescCent = descItensCent + descGeralNFCent;
+  const vNFCent = brutoCent + freteCent - vDescCent;
+  if(produtos.length && vNFCent<=0) faltas.push('total da NF-e zerado ou negativo (confira preços/desconto/frete)');
+  if(faltas.length) return {ok:false, faltas:[...new Set(faltas)], avisos, servicosExcluidos:servicos.map(i=>i.desc||'serviço')};
+  /* --- pagamento --- */
+  let tPag='', xPag='';
+  const bols = (typeof listaBoletos==='function' ? listaBoletos() : [])
+    .filter(b=>b && b.orcamentoId===o.id && b.status!=='cancelado');
+  if(bols.length) tPag='15';
+  if(!tPag){
+    const formas = pagamentosDe(o).map(p=>p.forma).filter(Boolean);
+    if(o.formaPagamento) formas.unshift(o.formaPagamento);
+    for(const f of formas){ tPag = tPagDeFormaXml(f); if(tPag) break; }
+  }
+  if(!tPag){ tPag='99'; xPag='A combinar'; avisos.push('forma de pagamento não identificada no orçamento: saiu como "99 - Outros / A combinar". Confira/ajuste no emissor antes de transmitir.'); }
+  const indPag = (bols.length || o.status==='aguardando_pagamento') ? '1' : '0';
+  /* --- monta XML --- */
+  const mont = montarChaveNFe(cfg, em, cnpjEm, agora, opcoes.cNF);
+  const tpAmb = String(cfg.tpAmb);
+  const nomeDestXml = tpAmb==='2'
+    ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+    : truncXml(nomeDest,60);
+  const foneEmit = soDigitosXml(em.telefone||'');
+  const foneDest = cli ? soDigitosXml(cli.telefone||'') : '';
+  const emailDest = cli ? String(cli.email||'').trim() : '';
+  const infCpl = truncXml('Orcamento '+(o.numero||'')+' - gerado pelo CRM Suport Max para importar no Emissor Sebrae (PC).'
+    + (servicos.length?' Servicos do orcamento fora desta NF-e (NFS-e separada): '+servicos.map(i=>i.desc||'servico').join('; ')+'.':''), 5000);
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<NFe xmlns="http://www.portalfiscal.inf.br/nfe">'
+    + '<infNFe versao="4.00" Id="NFe'+mont.chave44+'">'
+    + '<ide><cUF>'+cUFEmit+'</cUF><cNF>'+mont.cNF+'</cNF>'
+    + '<natOp>'+escXml(truncXml(cfg.natOp,60))+'</natOp><mod>55</mod>'
+    + '<serie>'+serie+'</serie><nNF>'+numero+'</nNF><dhEmi>'+mont.dh+'</dhEmi>'
+    + '<tpNF>1</tpNF><idDest>'+idDest+'</idDest><cMunFG>'+cMunFG+'</cMunFG>'
+    + '<tpImp>1</tpImp><tpEmis>'+escXml(String(cfg.tpEmis||'1'))+'</tpEmis><cDV>'+mont.cDV+'</cDV>'
+    + '<tpAmb>'+tpAmb+'</tpAmb><finNFe>1</finNFe>'
+    + '<indFinal>'+escXml(String(cfg.indFinal||'1'))+'</indFinal><indPres>'+escXml(String(cfg.indPres||'1'))+'</indPres>'
+    + '<procEmi>0</procEmi><verProc>'+escXml(truncXml(cfg.verProc||'SUPORTMAX-CRM',20))+'</verProc></ide>'
+    + '<emit><CNPJ>'+cnpjEm+'</CNPJ><xNome>'+escXml(truncXml(em.nome,60))+'</xNome>'
+    + (String(em.fantasia||'').trim()?'<xFant>'+escXml(truncXml(em.fantasia,60))+'</xFant>':'')
+    + '<enderEmit><xLgr>'+escXml(truncXml(em.endereco,60))+'</xLgr><nro>'+escXml(truncXml(em.numero,60))+'</nro>'
+    + '<xBairro>'+escXml(truncXml(em.bairro,60))+'</xBairro><cMun>'+cMunFG+'</cMun>'
+    + '<xMun>'+escXml(truncXml(em.cidade,60))+'</xMun><UF>'+ufEmit+'</UF><CEP>'+cepEmit+'</CEP>'
+    + '<cPais>1058</cPais><xPais>BRASIL</xPais>'
+    + (foneEmit.length>=10&&foneEmit.length<=11?'<fone>'+foneEmit+'</fone>':'')
+    + '</enderEmit><IE>'+escXml(ieEm.replace(/[^\dA-Za-z]/g,''))+'</IE><CRT>'+escXml(String(cfg.crt))+'</CRT></emit>'
+    + '<dest><'+(isPJ?'CNPJ':'CPF')+'>'+docCli+'</'+(isPJ?'CNPJ':'CPF')+'>'
+    + '<xNome>'+escXml(nomeDestXml)+'</xNome>'
+    + '<enderDest><xLgr>'+escXml(truncXml(cli.endereco,60))+'</xLgr><nro>'+escXml(truncXml(cli.numero,60))+'</nro>'
+    + '<xBairro>'+escXml(truncXml(cli.bairro,60))+'</xBairro><cMun>'+cMunDest+'</cMun>'
+    + '<xMun>'+escXml(truncXml(cli.municipio,60))+'</xMun><UF>'+ufDest+'</UF><CEP>'+cepDest+'</CEP>'
+    + '<cPais>1058</cPais><xPais>BRASIL</xPais>'
+    + (foneDest.length>=10&&foneDest.length<=11?'<fone>'+foneDest+'</fone>':'')
+    + '</enderDest><indIEDest>'+indIEDest+'</indIEDest>'
+    + (ieDestTag?'<IE>'+escXml(ieDestTag)+'</IE>':'')
+    + (emailDest && emailDest.length<=60 && emailDest.includes('@')?'<email>'+escXml(emailDest)+'</email>':'')
+    + '</dest>'
+    + detPartes.join('')
+    + '<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP>'
+    + '<vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet>'
+    + '<vProd>'+fmtCentXml(brutoCent)+'</vProd><vFrete>'+fmtCentXml(freteCent)+'</vFrete><vSeg>0.00</vSeg>'
+    + '<vDesc>'+fmtCentXml(vDescCent)+'</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol>'
+    + '<vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS><vOutro>0.00</vOutro><vNF>'+fmtCentXml(vNFCent)+'</vNF>'
+    + '</ICMSTot></total>'
+    + '<transp><modFrete>'+escXml(String(cfg.modFrete))+'</modFrete></transp>'
+    + '<pag><detPag><indPag>'+indPag+'</indPag><tPag>'+tPag+'</tPag>'
+    + (xPag?'<xPag>'+escXml(xPag)+'</xPag>':'')
+    + '<vPag>'+fmtCentXml(vNFCent)+'</vPag></detPag></pag>'
+    + '<infAdic><infCpl>'+escXml(infCpl)+'</infCpl></infAdic>'
+    + '</infNFe></NFe>\n';
+  return {ok:true, faltas:[], avisos, xml, chave:mont.chave44, numero, serie, tpAmb,
+    vNFCent, qtdProdutos:produtos.length,
+    servicosExcluidos:servicos.map(i=>i.desc||'serviço'), tPag, indPag, nomeDest};
+}
+function baixarXmlArquivo(nome, conteudo){
+  try{
+    const blob = new Blob([conteudo], {type:'text/xml;charset=utf-8;'});
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nome;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>window.URL.revokeObjectURL(url), 4000);
+    return true;
+  }catch(e){
+    try{
+      const a = document.createElement('a');
+      a.href = 'data:text/xml;charset=utf-8,'+encodeURIComponent(conteudo);
+      a.download = nome;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      return true;
+    }catch(ex){ console.error(ex); return false; }
+  }
+}
+/* Fluxo da tela: valida, confirma (número/ambiente/serviço fora),
+   baixa o XML, incrementa a numeração e registra no orçamento. */
+function gerarXmlNFeOrc(id, opcoes){
+  opcoes = opcoes||{};
+  const confirmar = opcoes.confirmar || (msg=>confirm(msg));
+  const avisar = opcoes.avisar || (msg=>alert(msg));
+  const baixarArq = opcoes.baixar || baixarXmlArquivo;
+  if(typeof souAdmin==='function' && !souAdmin()){ toast('Acesso somente do administrador.','erro'); return false; }
+  const o = buscarOrc(id);
+  if(!o){ toast('Orçamento não encontrado.','erro'); return false; }
+  const okStatus = ['aprovado','aguardando_pagamento','fechado','entregue','venda','concluida','concluída','convertido'];
+  if(!okStatus.includes(String(o.status||'').toLowerCase())){
+    toast('Gere o XML apenas para orçamento aprovado ou aguardando pagamento.','erro'); return false;
+  }
+  const cfg = cfgNfe();
+  const prep = prepararXmlNFeOrc(o, buscarCli(o.clienteId), db.emissor||{}, cfg, opcoes);
+  if(!prep.ok){
+    avisar('Não gerei o XML — falta corrigir:\n\n• '+prep.faltas.join('\n• ')
+      +'\n\nCorrija no cadastro do cliente, no Catálogo ou em Dados > NF-e e tente de novo. Nenhum número de nota foi usado.');
+    return false;
+  }
+  const nfAtual = nfDe(o);
+  const linhas = [
+    'Gerar o XML da NF-e (produtos) do orçamento '+(o.numero||'')+' para importar no Emissor Sebrae do PC?',
+    '',
+    'NF-e série '+prep.serie+' nº '+prep.numero+' · '+prep.qtdProdutos+' produto(s) · total R$ '+fmtCentXml(prep.vNFCent).replace('.',','),
+    'Destinatário: '+prep.nomeDest
+  ];
+  if(prep.tpAmb==='2') linhas.push('', '⚠️ ATENÇÃO: ambiente de HOMOLOGAÇÃO — nota de teste, SEM valor fiscal e não vale para entrega. Para nota de verdade, mude para Produção em Dados > NF-e antes de gerar.');
+  if(nfAtual && nfAtual.status==='emitida') linhas.push('', '⚠️ Este orçamento já tem nota registrada como EMITIDA'+(nfAtual.numero?' (nº '+nfAtual.numero+')':'')+'. Gerar outro XML pode duplicar a nota.');
+  else if(nfAtual && nfAtual.xmlChave) linhas.push('', '⚠️ Já foi gerado um XML para este orçamento (série '+(nfAtual.xmlSerie||'?')+' nº '+(nfAtual.xmlNumero||'?')+', ainda sem registro de transmissão). Gerar de novo usa um número novo e o anterior deve ser descartado/inutilizado no emissor se não for usado.');
+  prep.avisos.forEach(a=>linhas.push('', '• '+a));
+  linhas.push('', 'Ao confirmar, o número '+prep.numero+' fica reservado para esta nota e o próximo passa a ser '+(prep.numero+1)+'. Se algo der errado no emissor, ajuste o próximo número em Dados > NF-e.');
+  if(!confirmar(linhas.join('\n'))) return false;
+  const nomeArq = 'NF-e-serie'+prep.serie+'-n'+prep.numero+'-orc-'+String(o.numero||o.id).replace(/[^\w-]/g,'-')+'.xml';
+  if(!baixarArq(nomeArq, prep.xml)){
+    toast('Não foi possível baixar o arquivo XML. Nenhum número foi usado.','erro'); return false;
+  }
+  if(!db.nfe) db.nfe = {};
+  db.nfe.nNF = String(prep.numero+1);
+  const anterior = nfDe(o)||{};
+  o.nf = Object.assign({}, anterior, {
+    precisa:true,
+    status: anterior.status==='emitida' ? 'emitida' : 'pendente',
+    tipo: anterior.tipo || (prep.servicosExcluidos.length ? 'ambas' : 'nfe'),
+    numero: anterior.status==='emitida' && anterior.numero ? anterior.numero : String(prep.numero),
+    serie: String(prep.serie),
+    chave: anterior.status==='emitida' && anterior.chave ? anterior.chave : prep.chave,
+    xmlNumero: String(prep.numero), xmlSerie: String(prep.serie),
+    xmlChave: prep.chave, xmlTpAmb: prep.tpAmb,
+    xmlGeradoEm: agoraDT(), atualizadoEm: agoraDT()
+  });
+  auditar('nota', 'XML NF-e série '+prep.serie+' nº '+prep.numero+' gerado para o orçamento '+(o.numero||'')+' (importar no Emissor Sebrae PC; ambiente '+(prep.tpAmb==='1'?'produção':'homologação')+')');
+  salvar(); render();
+  avisar('Arquivo baixado: '+nomeArq+'\n\n'
+    +'No Emissor Sebrae do PC:\n'
+    +'1. Menu Sistema > Importar Arquivos\n'
+    +'2. Selecione este XML\n'
+    +'3. Confira cliente, itens, impostos e pagamento\n'
+    +'4. Valide, assine e transmita\n\n'
+    +'Depois volte ao CRM e registre a nota como emitida em Enviar pro Sebrae (número/chave já ficam pré-preenchidos).'
+    +(prep.servicosExcluidos.length?'\n\nLembrete: o serviço deste orçamento não entrou nesta NF-e — emita a NFS-e separada.':''));
+  return true;
+}
 
 
 /* =========================================================

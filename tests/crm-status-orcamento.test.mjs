@@ -113,6 +113,6 @@ test('status: gerar OS e marcar NF liberados; follow-up de aprovação não pers
   assert.equal(__api.acompanhamentoOrcPendente(comAcomp), false);
   /* selo de validade some como no aprovado */
   assert.equal(__api.seloValidade(agPgto), '');
-  /* XML UniNFe aceita o novo status */
-  assert.match(app, /const ok = \['aprovado','aguardando_pagamento'/);
+  /* XML NF-e (Emissor Sebrae PC/UniNFe) aceita o novo status */
+  assert.match(app, /const okStatus = \['aprovado','aguardando_pagamento'/);
 });
