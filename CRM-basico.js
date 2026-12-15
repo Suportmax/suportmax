@@ -394,7 +394,13 @@ function normalizar(d){
     o.pagamentos = soObjetos(o.pagamentos);
     return o;
   });
-  d.produtos = soObjetos(d.produtos).map(p=>{ if(!p.id) p.id = uid(); return p; });
+  d.produtos = soObjetos(d.produtos).map(p=>{
+    if(!p.id) p.id = uid();
+    if((p.estoqueMinimo==null || p.estoqueMinimo==='') && p.estoqueMin!=null && p.estoqueMin!=='') p.estoqueMinimo = Number(p.estoqueMin);
+    if(p.estoqueMinimo!=null && p.estoqueMinimo!=='') p.estoqueMin = Number(p.estoqueMinimo);
+    if(p.estoque!=null && p.estoque!=='' && p.estoqueControlado==null) p.estoqueControlado = true;
+    return p;
+  });
   d.fornecedores = soObjetos(d.fornecedores).map(f=>{ if(!f.id) f.id = uid(); return f; });
   d.ordens = soObjetos(d.ordens).map(o=>{
     if(!o.id) o.id = uid();
@@ -580,8 +586,13 @@ function excluirLancamento(id){
 
 
 /* ---------- Estoque ---------- */
-function estoqueDe(p){ return p.estoque==null ? null : Number(p.estoque); }
-function estoqueBaixo(p){ const e=estoqueDe(p); return e!=null && e<=0 ? false : (e!=null && e<= Number(p.estoqueMin||0)); }
+function estoqueDe(p){ return !p || p.estoque==null || p.estoque==='' ? null : Number(p.estoque); }
+function estoqueMinimoDe(p){
+  if(!p) return null;
+  const v = p.estoqueMinimo!=null && p.estoqueMinimo!=='' ? p.estoqueMinimo : p.estoqueMin;
+  return v==null || v==='' ? null : Number(v);
+}
+function estoqueBaixo(p){ const e=estoqueDe(p), m=estoqueMinimoDe(p); return e!=null && e>0 && m!=null && e<=m; }
 function zerado(p){ const e=estoqueDe(p); return e!=null && e<=0; }
 function baixarEstoque(itens){
   /* Baixa estoque dos produtos do catálogo ao aprovar/entregar um orçamento */
@@ -2129,7 +2140,6 @@ document.querySelector('.nav').addEventListener('click', e=>{
   if(!b) return;
   if(b.hasAttribute('data-needs-admin') && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
   if(['dados','catalogo','faturamentos'].includes(b.dataset.view) && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
-  if(b.dataset.act==='produto-novo'){ fecharMenu(); formProduto(null); return; }
   if(b.dataset.act==='produto-importar'){ fecharMenu(); abrirImportacaoNFeProdutos(); return; }
   const alvo = b.dataset.view;
   /* Ao abrir a agenda pelo sino, já mostra os follow-ups de hoje */
@@ -8165,12 +8175,15 @@ function htmlCatalogo(){
   const prods = listaProdutos().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
   const forns = listaFornecedores();
   const comCusto = prods.filter(p=>Number(p.custo)>0).length;
+  const confFiscal = resumoConferenciaFiscal();
   return `
   <div class="grid-stats">
     ${stat('Itens no catálogo', prods.length, '📦')}
     ${stat('Com custo cadastrado', comCusto, '💰')}
     ${stat('Fornecedores', forns.length, '🚚')}
-    ${stat('Produtos sem NCM', produtosSemNCM().length, '🏷️', produtosSemNCM().length>0)}
+    ${stat('Completos p/ NF-e', confFiscal.completos+' de '+confFiscal.total, '🧾', confFiscal.completos<confFiscal.total)}
+    ${stat('Valor em estoque', brl(confFiscal.valorEstoque), '🏬')}
+    ${stat('Estoque não definido', confFiscal.estoqueNaoDefinido, '⚠️', confFiscal.estoqueNaoDefinido>0)}
   </div>
 
   <div class="toolbar">
@@ -8189,7 +8202,7 @@ function htmlCatalogo(){
     <button class="btn danger" id="btnEsvaziarCatalogo" type="button">🗑️ Esvaziar catálogo</button>
     <button class="btn ghost" id="btnImportarNFe">📥 Importar NF-e (XML)</button>
     <button class="btn ghost" id="btnImportarExcel">📊 Importar Excel/CSV</button>
-    <button class="btn ghost" id="btnConferirNCM" type="button">🏷️ Conferir NCM (${produtosSemNCM().length} sem)</button>
+    <button class="btn primary" id="btnConferirNCM" type="button">🏷️ Conferência fiscal e estoque</button>
     <button class="btn ghost" type="button" data-act="sebrae-produtos" title="Planilha de produtos para importar no Emissor Sebrae">🧾 Sebrae: produtos</button>
     <button class="btn ghost" type="button" data-act="sebrae-servicos" title="Planilha de serviços para importar no Emissor Sebrae">🧾 Sebrae: serviços</button>
     <button class="btn primary" id="btnNovoItem">＋ Novo item</button>
@@ -8198,7 +8211,7 @@ function htmlCatalogo(){
   <div class="subtitulo" style="margin:14px 0 8px">📦 Produtos e serviços</div>
   <div class="contagem" id="contCat" aria-live="polite"></div>
   <div class="tabela-wrap" id="catalogoTabelaWrap"><table>
-    <thead><tr><th>Item</th><th>Un.</th><th>Custo</th><th>Preço</th><th>Margem</th><th style="text-align:right">Ações</th></tr></thead>
+    <thead><tr><th>Item</th><th>Un.</th><th>Estoque</th><th>Custo</th><th>Preço</th><th>Margem</th><th style="text-align:right">Ações</th></tr></thead>
     <tbody id="tabelaCat"></tbody>
   </table></div>
 
@@ -8219,7 +8232,7 @@ function ligarCatalogo(){
   const btnImpExcel = document.getElementById('btnImportarExcel');
   if(btnImpExcel && !btnImpExcel.dataset.ligado){ btnImpExcel.dataset.ligado='1'; btnImpExcel.addEventListener('click', abrirImportacaoExcelProdutos); }
   const bE = document.getElementById('btnEsvaziarCatalogo'); if(bE && !bE.dataset.ligado){ bE.dataset.ligado='1'; bE.addEventListener('click', limparCatalogoProdutos); }
-  const bNCM = document.getElementById('btnConferirNCM'); if(bNCM && !bNCM.dataset.ligado){ bNCM.dataset.ligado='1'; bNCM.addEventListener('click', conferirNCM); }
+  const bNCM = document.getElementById('btnConferirNCM'); if(bNCM && !bNCM.dataset.ligado){ bNCM.dataset.ligado='1'; bNCM.addEventListener('click', conferirFiscalEstoque); }
   const bNF = document.getElementById('btnNovoForn'); if(bNF && !bNF.dataset.ligado){ bNF.dataset.ligado='1'; bNF.addEventListener('click', ()=>formFornecedor(null)); }
   const tb = document.getElementById('tabelaCat');
   if(tb && !tb.dataset.delegado){
@@ -8334,6 +8347,7 @@ function renderTabelaCat(){
     return `<tr>
       <td><div class="cat-item"><div style="min-width:0"><div class="nm">${esc(p.nome)}</div>${p.desc?`<div class="mt">${esc(p.desc)}</div>`:''}${p.ncm||p.cest?`<div class="mt">${p.ncm?'NCM '+esc(p.ncm):''}${p.ncm&&p.cest?' · ':''}${p.cest?'CEST '+esc(p.cest):''}</div>`:''}</div></div></td>
       <td><span class="mini">${esc(p.un||'un')}</span></td>
+      <td>${(()=>{ const e=estoqueDe(p), mn=estoqueMinimoDe(p); if(e==null) return '<span class="mini">não definido</span>'; const alerta=e<=0||(mn!=null&&e<=mn); return `<span${alerta?' class="selo vence"':''}>${e}</span>${mn!=null?`<div class="mt">mín. ${mn}</div>`:''}`; })()}</td>
       <td>${Number(p.custo)>0?brl(p.custo):'<span class="mini">—</span>'}</td>
       <td class="vl-total">${brl(p.preco)}</td>
       <td>${m&&m.custo?`${seloMargem(p)}<div class="mt">${brl(m.valor)}</div>`:'<span class="mini">—</span>'}</td>
@@ -8342,7 +8356,7 @@ function renderTabelaCat(){
         <button class="icon-btn del" type="button" title="Excluir" data-cat-rm="${p.id}">🗑️</button>
       </div></td>
     </tr>`;
-  }).join('') : `<tr><td colspan="6"><div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum item corresponde aos filtros.':'Seu catálogo ainda está vazio.'}</div></td></tr>`;
+  }).join('') : `<tr><td colspan="7"><div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum item corresponde aos filtros.':'Seu catálogo ainda está vazio.'}</div></td></tr>`;
   const c = document.getElementById('contCat');
   if(c) c.textContent = `${l.length} de ${listaProdutos().length} item(ns)`;
   if(!tb.dataset.delegado){
@@ -8392,6 +8406,8 @@ function formProduto(id){
               <div class="campo"><label>Preço de venda (R$)</label><input name="preco" type="number" inputmode="decimal" min="0" step="0.01" value="${Number(v.preco)||0}"></div>
               <div class="campo"><label>Unidade</label><select name="un">${UN.map(u=>`<option ${v.un===u?'selected':''}>${u}</option>`).join('')}</select></div>
               <div class="campo"><label>Fornecedor</label><select name="fornecedorId"><option value="">— Nenhum —</option>${listaFornecedores().map(f=>`<option value="${f.id}" ${v.fornecedorId===f.id?'selected':''}>${esc(f.nome)}</option>`).join('')}</select></div>
+              <div class="campo"><label>Estoque atual</label><input name="estoque" type="number" inputmode="decimal" min="0" step="any" value="${estoqueDe(v)==null?'':estoqueDe(v)}" placeholder="Em branco = não definido"></div>
+              <div class="campo"><label>Estoque mínimo</label><input name="estoqueMinimo" type="number" inputmode="decimal" min="0" step="any" value="${estoqueMinimoDe(v)==null?'':estoqueMinimoDe(v)}" placeholder="Alerta de reposição"></div>
               <div class="campo full"><div class="info-resumo" id="resMargem"></div></div>
               <div class="campo full">
                 <label>Foto do item</label>
@@ -8415,7 +8431,7 @@ function formProduto(id){
               <div class="campo"><label>NCM</label><input name="ncm" inputmode="numeric" maxlength="8" value="${esc(v.ncm||'')}" placeholder="8 dígitos" pattern="[0-9]{8}" title="Informe 8 dígitos, se aplicável"></div>
               <div class="campo"><label>CEST</label><input name="cest" inputmode="numeric" maxlength="7" value="${esc(v.cest||'')}" placeholder="7 dígitos" pattern="[0-9]{7}" title="Informe 7 dígitos quando aplicável"></div>
               <div class="campo"><label>CFOP usual</label><input name="cfop" inputmode="numeric" maxlength="4" value="${esc(v.cfop||'')}" placeholder="4 dígitos"></div>
-              <div class="campo"><label>CSOSN usual (MEI)</label><select name="csosn"><option value="">— Definir conforme operação —</option>${['102','300','400','900'].map(x=>`<option value="${x}" ${String(v.csosn||'')===x?'selected':''}>${x}</option>`).join('')}</select></div>
+              <div class="campo"><label>CSOSN usual (MEI)</label><select name="csosn"><option value="">— Definir conforme operação —</option>${['101','102','103','300','400','500','900'].map(x=>`<option value="${x}" ${String(v.csosn||'')===x?'selected':''}>${x}</option>`).join('')}</select></div>
               <div class="campo"><label>Origem da mercadoria</label><select name="origem"><option value="">— Selecione —</option>${[['0','Nacional'],['1','Importação direta'],['2','Importada adquirida no Brasil'],['3','Nacional com conteúdo de importação acima de 40%'],['4','Nacional conforme processo produtivo básico'],['5','Nacional com conteúdo de importação até 40%'],['6','Importação direta sem similar nacional'],['7','Importada adquirida no Brasil sem similar nacional'],['8','Nacional com conteúdo de importação acima de 70%']].map(([x,l])=>`<option value="${x}" ${String(v.origem??'')===x?'selected':''}>${x} — ${l}</option>`).join('')}</select></div>
               <div class="campo"><label>cTribNac (serviços)</label><input name="cTribNac" inputmode="numeric" maxlength="6" value="${esc(v.cTribNac||'')}" placeholder="6 dígitos"></div>
               <div class="campo full mini">Os códigos são sugestões por item; confirme NCM/CEST e CSOSN/CFOP com seu contador e revise conforme a operação.</div>
@@ -8501,8 +8517,12 @@ function formProduto(id){
       ncm:String(f.get('ncm')||'').replace(/\D/g,''), cest:String(f.get('cest')||'').replace(/\D/g,''),
       cfop:String(f.get('cfop')||'').replace(/\D/g,''), csosn:String(f.get('csosn')||''),
       origem:String(f.get('origem')||''), cTribNac:cTribNacPadrao(f.get('un'),f.get('cTribNac')),
-      foto:fotoAtual
+      foto:fotoAtual,
+      estoque:String(f.get('estoque')||'').trim()===''?null:Math.max(0,Number(f.get('estoque'))||0),
+      estoqueMinimo:String(f.get('estoqueMinimo')||'').trim()===''?null:Math.max(0,Number(f.get('estoqueMinimo'))||0)
     };
+    dados.estoqueMin=dados.estoqueMinimo;
+    dados.estoqueControlado=dados.estoque!=null||dados.estoqueMinimo!=null;
     if(p){ Object.assign(p, dados); toast('Item atualizado.'); }
     else{ listaProdutos().push({id:uid(), ...dados}); toast('Item adicionado ao catálogo.'); }
     salvar(); fecharModal(); render();
@@ -11765,7 +11785,7 @@ function aplicarPermissoes(){
   document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
   document.querySelectorAll('[data-needs-admin]').forEach(b=>{
     /* Views admin-only (dados/catalogo/faturamentos) ficam ocultas para comum;
-       só botões de ação (produto-novo/produto-importar) aparecem travados. */
+       só botões de ação (produto-importar) aparecem travados. */
     if(comum && ['dados','catalogo','faturamentos'].includes(b.dataset.view)){ b.style.display='none'; return; }
     b.style.display='';
     b.classList.toggle('nav-item-locked',comum);
@@ -14388,8 +14408,41 @@ function ehServicoItem(item, prod){
 }
 /* Sugestão de NCM por palavra-chave — sempre confirmar com o contador. */
 const REGRAS_NCM = [
+  [/central de alarme|central de choque|cerca eletrica/, '85311090', 'Aparelhos de alarme (confirmar central x acessório)'],
+  [/sensor infravermelho|sensor de presenca|sensor de abertura|sensor magnetico|sensor de impacto|sensor de fumaca|detector de fumaca/, '85311090', 'Sensores de alarme'],
+  [/sirene/, '85318000', 'Sirenes/aparelhos de sinalização acústica (confirmar)'],
+  [/controle remoto|transmissor rf/, '85269200', 'Aparelhos de radiocomando'],
+  [/receptor rf|receptor de controle/, '85176299', 'Receptores de radiocomunicação (confirmar)'],
+  [/fechadura eletromagnetica|eletroima|fecho eletrico/, '83014000', 'Fechaduras/fechos elétricos (confirmar)'],
+  [/fechadura digital|fechadura biometrica|controle de acesso|leitor biometrico|biometria/, '83014000', 'Fechaduras/controle de acesso (confirmar biometria)', {duvidoso:true}],
+  [/motor.*portao|automatizador.*portao|portao deslizante|portao basculante/, '85014019', 'Motores elétricos (confirmar potência/tipo)', {duvidoso:true}],
+  [/placa.*portao|central.*portao|quadro de comando/, '85371090', 'Quadros/painéis de comando elétrico (confirmar)'],
+  [/fotocelula|sensor barreira|barreira infravermelho/, '85311090', 'Sensores fotoelétricos de segurança (confirmar)'],
+  [/botoeira|pulsador/, '85365090', 'Interruptores/pulsadores elétricos'],
+  [/bateria selada|bateria de chumbo|bateria estacionaria/, '85072090', 'Baterias de chumbo (confirmar tensão/capacidade)'],
+  [/bateria de litio|bateria li-ion/, '85076000', 'Baterias de íons de lítio'],
+  [/pilha/, '85061010', 'Pilhas alcalinas (confirmar tipo)'],
+  [/carregador de bateria/, '85044090', 'Carregadores/conversores estáticos'],
+  [/cabo coaxial/, '85442000', 'Cabos coaxiais'],
+  [/cabo manga|cabo pp|cabo flexivel|fio eletrico|cabo de energia/, '85444900', 'Condutores elétricos isolados (confirmar tensão)'],
+  [/conector bnc|conector p4|plug p4|conector de energia/, '85369090', 'Conectores elétricos'],
+  [/eletroduto|canaleta/, '39172300', 'Tubos de PVC (confirmar material)'],
+  [/caixa de passagem|caixa hermetica|caixa plastica/, '39259090', 'Artigos de plástico para construção (confirmar)'],
+  [/parafuso|bucha.*parafuso/, '73181500', 'Parafusos de ferro/aço'],
+  [/abracadeira|presilha/, '39269090', 'Artigos de plástico (confirmar material)'],
+  [/fita isolante/, '39191000', 'Fitas adesivas de plástico'],
+  [/disjuntor/, '85362000', 'Disjuntores'],
+  [/tomada/, '85366990', 'Tomadas elétricas (confirmar inteligente x comum)'],
+  [/interruptor/, '85365090', 'Interruptores elétricos'],
+  [/rele/, '85364100', 'Relés (confirmar tensão)'],
+  [/fonte chaveada|fonte 12v|fonte de camera/, '85044090', 'Fontes de alimentação'],
+  [/conversor de midia|transceiver|modulo sfp|gbic/, '85176299', 'Equipamentos de rede/transmissão (confirmar)'],
+  [/antena/, '85291090', 'Antenas (confirmar tipo)'],
+  [/hdmi.*splitter|splitter|extensor hdmi|conversor hdmi/, '85299090', 'Partes de aparelhos de vídeo (confirmar)', {duvidoso:true}],
+  [/furadeira|parafusadeira/, '84672100', 'Furadeiras elétricas manuais'],
+  [/alicate|chave de fenda|chave philips/, '82032010', 'Ferramentas manuais (confirmar tipo)'],
   [/notebook|chromebook/, '84713012', 'Computadores portáteis'],
-  [/mini pc|computador montado|computador gamer/, '84715010', 'Unidades de processamento digital (confirmar montado x peças)'],
+  [/mini pc|computador montado|computador gamer|desktop/, '84715010', 'Unidades de processamento digital (confirmar montado x peças)', {duvidoso:true}],
   [/monitor/, '85285200', 'Monitores'],
   [/projetor/, '85286200', 'Projetores'],
   [/tela de projecao/, '90106000', 'Telas de projeção'],
@@ -14399,9 +14452,10 @@ const REGRAS_NCM = [
   [/teclado.*mouse|kit teclado/, '84716052', 'Teclados (kit: confirmar item predominante)'],
   [/mouse/, '84716053', 'Mouses'],
   [/teclado/, '84716052', 'Teclados'],
-  [/webcam|camera wi-fi|camera bullet|camera.*cftv/, '85258929', 'Câmeras de televisão/vídeo (confirmar IP x analógica)'],
-  [/kit cftv/, '85258929', 'Kit CFTV (confirmar desmembrar câmera/DVR)'],
-  [/dvr|nvr/, '85219090', 'Aparelhos de gravação de vídeo'],
+  [/kit cftv|kit camera|kit de cameras/, '85258914', 'Kit CFTV (confirmar desmembrar câmera/DVR/cabos)', {duvidoso:true}],
+  [/webcam/, '85258929', 'Câmeras de vídeo (webcam)'],
+  [/camera|cftv/, '85258914', 'Câmeras de televisão/CFTV'],
+  [/dvr|nvr|gravador de video|stand alone/, '85219000', 'Aparelhos de gravação/reprodução de vídeo'],
   [/interfone|videoporteiro/, '85176900', 'Aparelhos de comunicação (confirmar)'],
   [/headset|fone/, '85183000', 'Fones de ouvido'],
   [/caixa de som/, '85182200', 'Alto-falantes em caixa'],
@@ -14450,41 +14504,230 @@ const REGRAS_NCM = [
 ];
 function sugerirNCM(nome){
   const n = semAcento(nome);
-  for(const [re, cod, desc] of REGRAS_NCM){ if(re.test(n)) return {ncm:cod, desc}; }
+  for(const [re, cod, desc, opt] of REGRAS_NCM){ if(re.test(n)) return {ncm:cod, desc, duvidoso:!!(opt&&opt.duvidoso)}; }
+  return null;
+}
+/* CEST (Convênio ICMS 142/2018, Anexo XX e afins): só sugere onde a
+   correspondência NCM->CEST é confiável. Sem correspondência conhecida,
+   retorna null = "sem CEST/não ST conhecido" (não inventar código).
+   CEST na nota não significa, por si só, CSOSN 500: quem decide ST é a
+   operação/UF — confirmar com o contador. */
+const REGRAS_CEST = [
+  [/^84713/, '2102800', 'Computadores portáteis (Anexo XX, item 28)'],
+  [/^84715010/, '2103000', 'Unidades de processamento digital (Anexo XX, item 30)'],
+  [/^84717/, '2103300', 'Unidades de memória (Anexo XX, item 33)'],
+  [/^851711/, '2105200', 'Telefones por fio com auscultador sem fio (Anexo XX)'],
+  [/^85171830/, '2105500', 'Outros aparelhos telefônicos (Anexo XX, item 55)'],
+  [/^85171890/, '2105501', 'Outros aparelhos telefônicos (Anexo XX, item 55.1)'],
+  [/^85176229/, '2108100', 'Centrais telefônicas privadas até 25 ramais (Anexo XX, item 81)'],
+  [/^8517625/, '2105600', 'Aparelhos de rede com fio (Anexo XX, item 56 — confirmar roteador/switch)', true],
+  [/^852190/, '2106100', 'Aparelhos de gravação/reprodução de vídeo (Anexo XX, item 61 — confirmar DVR/NVR)', true],
+  [/^8525891/, '2110700', 'Câmeras de televisão/CFTV (Anexo XX, item 107)'],
+  [/^8525892/, '2106500', 'Câmeras fotográficas digitais e de vídeo (Anexo XX, item 65)'],
+  [/^852852/, '2106800', 'Monitores para computador (Anexo XX, item 68)'],
+  [/^852862/, '2106701', 'Projetores para computador (Anexo XX)'],
+  [/^8528(49|59|69)/, '2106700', 'Monitores/projetores sem receptor de TV (Anexo XX, item 67)'],
+  [/^853952/, '0900500', 'Lâmpadas de LED (Anexo X, item 5)'],
+  [/^84145/, '2108800', 'Ventiladores (Anexo XX, item 88 — confirmar cooler)', true]
+];
+function cestValido(c){ return /^\d{7}$/.test(soDig(c)); }
+function sugerirCEST(ncm){
+  const n = soDig(ncm);
+  if(n.length!==8) return null;
+  for(const [re, cest, desc, duvidoso] of REGRAS_CEST){ if(re.test(n)) return {cest, desc, duvidoso:!!duvidoso}; }
   return null;
 }
 function produtosSemNCM(){
   return listaProdutos().filter(p=>!ehServicoItem(null,p) && !ncmValido(p.ncm));
 }
-function conferirNCM(){
-  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
-  const sem = produtosSemNCM();
-  const total = listaProdutos().filter(p=>!ehServicoItem(null,p)).length;
-  abrirModal(`
-  <div class="modal-h"><h2>🏷️ Conferência de NCM</h2><button type="button" class="x" data-fechar>×</button></div>
-  <div class="modal-b">
-    <p class="mini" style="margin-bottom:12px"><b>${sem.length}</b> de ${total} produto(s) sem NCM válido (8 dígitos). Serviço não precisa de NCM. As sugestões são por palavra-chave — <b>confirme com seu contador</b> antes de aplicar. Nada é alterado sem você marcar e confirmar.</p>
-    ${sem.length?sem.map(p=>{ const sg=sugerirNCM(p.nome); return `<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:13px">
-      <input type="checkbox" data-ncm-id="${p.id}" ${sg?'checked':'disabled'} style="margin-top:3px">
-      <span><b>${esc(p.nome)}</b><br><span class="mini">${sg?`Sugestão: <b>${sg.ncm}</b> — ${esc(sg.desc)}`:'Sem sugestão automática — cadastre manualmente no produto.'}</span></span></label>`;}).join('')
-      :'<div class="vazio"><span class="big">✅</span>Todos os produtos têm NCM válido.</div>'}
-    <div class="btn-linha" style="justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
-      <button type="button" class="btn ghost" data-fechar>Fechar</button>
-      ${sem.length?'<button type="button" class="btn primary" id="btnAplicarNCM">Aplicar NCM marcados</button>':''}
-    </div>
-  </div>`, true);
-  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
-  const btn=document.getElementById('btnAplicarNCM');
-  if(btn) btn.onclick=()=>{
-    const ids=[...modal.querySelectorAll('[data-ncm-id]:checked')].map(x=>x.dataset.ncmId);
-    if(!ids.length) return toast('Nenhum item marcado.','erro');
-    if(!confirm(`Aplicar o NCM sugerido em ${ids.length} produto(s)? Confirme com o contador se tiver dúvida.`)) return;
-    let n=0;
-    ids.forEach(id=>{ const p=buscarProd(id); const sg=p&&sugerirNCM(p.nome); if(p&&sg){ p.ncm=sg.ncm; n++; } });
-    auditar('catalogo', `NCM aplicado em ${n} produto(s) pela conferência assistida`);
-    salvar(); fecharModal(); render(); toast(`NCM aplicado em ${n} produto(s). ✅`,'ok');
+function analiseFiscalProduto(p){
+  const servico = ehServicoItem(null,p);
+  const sg = servico ? null : sugerirNCM(p.nome);
+  const ncmAtual = soDig(p.ncm);
+  const ncmSugerido = ncmValido(ncmAtual) ? ncmAtual : (sg ? sg.ncm : '');
+  const cestAtual = soDig(p.cest);
+  const sgCest = servico ? null : sugerirCEST(ncmSugerido);
+  const cestSugerido = cestValido(cestAtual) ? cestAtual : (sgCest ? sgCest.cest : '');
+  const faltas = [];
+  if(!servico){
+    if(!ncmValido(ncmAtual)) faltas.push('NCM');
+    if(cestAtual && !cestValido(cestAtual)) faltas.push('CEST inválido');
+    else if(!cestAtual && sgCest) faltas.push('CEST');
+    if(soDig(p.cfop).length!==4) faltas.push('CFOP');
+    if(!String(p.csosn||'').trim()) faltas.push('CSOSN');
+    if(p.origem==null || String(p.origem)==='') faltas.push('Origem');
+    if(!String(p.un||'').trim()) faltas.push('Unidade');
+    if(!String(p.codigo||'').trim()) faltas.push('Código');
+  }
+  const estoque = estoqueDe(p), minimo = estoqueMinimoDe(p);
+  return {
+    produto:p, servico, faltas,
+    completoFiscal: !servico && faltas.length===0,
+    duvidoso: !!((sg && sg.duvidoso) || (sgCest && sgCest.duvidoso && !cestValido(cestAtual))),
+    sugestao:{
+      ncm:ncmSugerido, ncmDesc:sg?sg.desc:'',
+      cest:cestSugerido, cestDesc:sgCest?sgCest.desc:'Sem CEST conhecido (não ST) — deixar vazio',
+      cfop:soDig(p.cfop).length===4?soDig(p.cfop):'5102',
+      csosn:String(p.csosn||'').trim()||'102',
+      origem:(p.origem==null||String(p.origem)==='')?'0':String(p.origem),
+      un:String(p.un||'').trim()||'un',
+      codigo:String(p.codigo||'').trim()
+    },
+    estoque, minimo,
+    estoqueStatus: estoque==null ? 'nao-definido' : (estoque<=0 ? 'zerado' : (minimo!=null && estoque<=minimo ? 'baixo' : 'ok')),
+    valorEstoque: estoque!=null && Number(p.custo)>0 ? estoque*Number(p.custo) : 0
   };
 }
+function resumoConferenciaFiscal(){
+  const todos = listaProdutos().map(analiseFiscalProduto);
+  const produtos = todos.filter(a=>!a.servico);
+  return {
+    total:produtos.length,
+    servicos:todos.length-produtos.length,
+    completos:produtos.filter(a=>a.completoFiscal).length,
+    semNCM:produtos.filter(a=>a.faltas.includes('NCM')).length,
+    semCEST:produtos.filter(a=>a.faltas.includes('CEST')||a.faltas.includes('CEST inválido')).length,
+    semCFOP:produtos.filter(a=>a.faltas.includes('CFOP')).length,
+    semCSOSN:produtos.filter(a=>a.faltas.includes('CSOSN')).length,
+    semCodigo:produtos.filter(a=>a.faltas.includes('Código')).length,
+    semCusto:produtos.filter(a=>!(Number(a.produto.custo)>0)).length,
+    semPreco:produtos.filter(a=>!(Number(a.produto.preco)>0)).length,
+    estoqueNaoDefinido:produtos.filter(a=>a.estoqueStatus==='nao-definido').length,
+    zerados:produtos.filter(a=>a.estoqueStatus==='zerado').length,
+    baixos:produtos.filter(a=>a.estoqueStatus==='baixo').length,
+    valorEstoque:produtos.reduce((s,a)=>s+a.valorEstoque,0),
+    analises:produtos
+  };
+}
+function aplicarConferenciaFiscal(selecoes){
+  const erros=[]; const mudancas=[];
+  (selecoes||[]).forEach(sel=>{
+    const p=buscarProd(sel.id); if(!p) return;
+    const aplicar={};
+    const campoDigitos=(campo,valor,tamanhos,rotulo)=>{
+      const v=soDig(valor);
+      if(v==='') return;
+      if(!tamanhos.includes(v.length)){ erros.push(`${p.nome}: ${rotulo} deve ter ${tamanhos.join(' ou ')} dígitos.`); return; }
+      if(soDig(p[campo])!==v) aplicar[campo]=v;
+    };
+    campoDigitos('ncm',sel.ncm,[8],'NCM');
+    campoDigitos('cest',sel.cest,[7],'CEST');
+    campoDigitos('cfop',sel.cfop,[4],'CFOP');
+    if(String(sel.csosn||'').trim() && String(p.csosn||'')!==String(sel.csosn).trim()) aplicar.csosn=String(sel.csosn).trim();
+    if(String(sel.origem??'')!=='' && String(p.origem??'')!==String(sel.origem)) aplicar.origem=String(sel.origem);
+    if(String(sel.un||'').trim() && String(p.un||'')!==String(sel.un).trim()) aplicar.un=String(sel.un).trim();
+    if(String(sel.codigo||'').trim() && String(p.codigo||'')!==String(sel.codigo).trim()) aplicar.codigo=String(sel.codigo).trim();
+    const campoNumero=(campo,valor,rotulo)=>{
+      if(valor==null || String(valor).trim()==='') return;
+      const n=Number(String(valor).replace(',','.'));
+      if(!isFinite(n) || n<0){ erros.push(`${p.nome}: ${rotulo} inválido.`); return; }
+      if(Number(p[campo])!==n || p[campo]==null) aplicar[campo]=n;
+    };
+    campoNumero('estoque',sel.estoque,'Estoque');
+    campoNumero('estoqueMinimo',sel.estoqueMinimo,'Estoque mínimo');
+    campoNumero('custo',sel.custo,'Custo');
+    campoNumero('preco',sel.preco,'Preço');
+    if(Object.keys(aplicar).length) mudancas.push({p,aplicar});
+  });
+  if(!mudancas.length) return {aplicados:0, erros, backup:false};
+  salvarBackupInterno('Antes da conferência fiscal/estoque');
+  mudancas.forEach(({p,aplicar})=>{
+    Object.assign(p,aplicar);
+    if(aplicar.estoqueMinimo!=null) p.estoqueMin=aplicar.estoqueMinimo;
+    if(aplicar.estoque!=null || aplicar.estoqueMinimo!=null) p.estoqueControlado=true;
+  });
+  auditar('catalogo', `Conferência fiscal/estoque aplicada em ${mudancas.length} produto(s): ${mudancas.map(m=>m.p.nome).slice(0,20).join('; ')}`);
+  salvar();
+  return {aplicados:mudancas.length, erros, backup:true};
+}
+function conferirFiscalEstoque(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const r=resumoConferenciaFiscal();
+  const inp=(campo,valor,ph,largura)=>`<input data-campo="${campo}" value="${esc(valor??'')}" placeholder="${ph}" inputmode="decimal" style="width:${largura}px;padding:5px 6px;font-size:12px">`;
+  const linha=a=>{
+    const p=a.produto, s=a.sugestao;
+    const marcado=!a.completoFiscal && !a.duvidoso && !!s.ncm;
+    const seloEstoque=a.estoqueStatus==='nao-definido'?'<span class="selo vence">estoque não definido</span>'
+      :a.estoqueStatus==='zerado'?'<span class="selo vence">zerado</span>'
+      :a.estoqueStatus==='baixo'?'<span class="selo vence">estoque baixo</span>':'<span class="selo ok">estoque ok</span>';
+    return `<div data-conf-linha="${p.id}" data-incompleto="${a.completoFiscal?0:1}" data-estoque="${a.estoqueStatus}" style="padding:10px;border-bottom:1px solid var(--borda)">
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px">
+        <input type="checkbox" data-conf-id="${p.id}" ${marcado?'checked':''} style="margin-top:3px">
+        <span style="flex:1;min-width:0"><b>${esc(p.nome)}</b>
+        ${a.completoFiscal?'<span class="selo ok">completo p/ NF-e</span>':`<span class="selo vence">falta: ${esc(a.faltas.join(', '))}</span>`}
+        ${a.duvidoso?'<span class="selo vence">confirmar com contador</span>':''} ${seloEstoque}
+        <br><span class="mini">${s.ncmDesc?esc(s.ncmDesc)+' · ':''}${esc(s.cestDesc)}</span></span>
+      </label>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0 26px;align-items:end">
+        <label class="mini">NCM<br>${inp('ncm',s.ncm,'8 dígitos',86)}</label>
+        <label class="mini">CEST<br>${inp('cest',s.cest,'7 ou vazio',78)}</label>
+        <label class="mini">CFOP<br>${inp('cfop',s.cfop,'5102',56)}</label>
+        <label class="mini">CSOSN<br>${inp('csosn',s.csosn,'102',52)}</label>
+        <label class="mini">Origem<br>${inp('origem',s.origem,'0',42)}</label>
+        <label class="mini">Un.<br>${inp('un',s.un,'un',46)}</label>
+        <label class="mini">Código<br>${inp('codigo',s.codigo,'SKU',90)}</label>
+        <label class="mini">Estoque<br>${inp('estoque',a.estoque==null?'':a.estoque,'não def.',64)}</label>
+        <label class="mini">Mínimo<br>${inp('estoqueMinimo',a.minimo==null?'':a.minimo,'mín.',56)}</label>
+        <label class="mini">Custo R$<br>${inp('custo',Number(p.custo)>0?p.custo:'','custo',76)}</label>
+        <label class="mini">Preço R$<br>${inp('preco',Number(p.preco)>0?p.preco:'','preço',76)}</label>
+        <button type="button" class="btn ghost sm" data-conf-editar="${p.id}">Editar produto</button>
+      </div>
+    </div>`;
+  };
+  abrirModal(`
+  <div class="modal-h"><h2>🏷️ Conferência fiscal e de estoque</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <p class="mini" style="margin-bottom:10px"><b>${r.completos} de ${r.total}</b> produto(s) completos para NF-e · ${r.semNCM} sem NCM · ${r.semCEST} sem CEST aplicável · ${r.semCFOP} sem CFOP · ${r.semCSOSN} sem CSOSN · ${r.semCodigo} sem código · ${r.semCusto} sem custo · ${r.semPreco} sem preço. Serviços fora da conferência: ${r.servicos}.</p>
+    <p class="mini" style="margin-bottom:10px">Estoque: <b>${brl(r.valorEstoque)}</b> em mercadoria (qtd × custo) · ${r.estoqueNaoDefinido} não definido · ${r.zerados} zerado(s) · ${r.baixos} baixo(s). CEST só é sugerido onde há correspondência na tabela do Convênio ICMS 142/2018; sem correspondência fica vazio (não ST). <b>Confirme NCM/CEST/CSOSN com seu contador</b> — itens duvidosos vêm desmarcados. Nada muda sem você marcar e aplicar; antes de aplicar, um backup interno é criado.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
+      <select id="confFiltro" class="filtro"><option value="incompletos">Só incompletos</option><option value="todos">Todos os produtos</option><option value="estoque">Problema de estoque</option></select>
+      <button type="button" class="btn ghost sm" id="confConfiaveis">Marcar confiáveis</button>
+      <button type="button" class="btn ghost sm" id="confDesmarcar">Desmarcar todos</button>
+      <span class="mini" id="confContagem"></span>
+    </div>
+    <div id="confLista">${r.analises.map(linha).join('') || '<div class="vazio"><span class="big">📦</span>Nenhum produto no catálogo.</div>'}</div>
+    <div class="btn-linha" style="justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      <button type="button" class="btn primary" id="btnAplicarConf">Aplicar marcados</button>
+    </div>
+  </div>`, true);
+  const lista=document.getElementById('confLista');
+  const atualizar=()=>{
+    const f=document.getElementById('confFiltro').value;
+    let visiveis=0;
+    lista.querySelectorAll('[data-conf-linha]').forEach(el=>{
+      const mostrar=f==='todos' || (f==='incompletos' && el.dataset.incompleto==='1') || (f==='estoque' && el.dataset.estoque!=='ok');
+      el.style.display=mostrar?'':'none'; if(mostrar) visiveis++;
+    });
+    const marcados=lista.querySelectorAll('[data-conf-id]:checked').length;
+    document.getElementById('confContagem').textContent=`${visiveis} exibido(s) · ${marcados} marcado(s)`;
+  };
+  document.getElementById('confFiltro').onchange=atualizar;
+  lista.addEventListener('change',atualizar);
+  document.getElementById('confConfiaveis').onclick=()=>{
+    const analises=new Map(r.analises.map(a=>[a.produto.id,a]));
+    lista.querySelectorAll('[data-conf-id]').forEach(c=>{ const a=analises.get(c.dataset.confId); c.checked=!!(a && !a.completoFiscal && !a.duvidoso && a.sugestao.ncm); });
+    atualizar();
+  };
+  document.getElementById('confDesmarcar').onclick=()=>{ lista.querySelectorAll('[data-conf-id]').forEach(c=>c.checked=false); atualizar(); };
+  lista.querySelectorAll('[data-conf-editar]').forEach(b=>b.onclick=()=>{ fecharModal(); formProduto(b.dataset.confEditar); });
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  atualizar();
+  document.getElementById('btnAplicarConf').onclick=()=>{
+    const selecoes=[...lista.querySelectorAll('[data-conf-id]:checked')].map(c=>{
+      const el=c.closest('[data-conf-linha]'); const sel={id:c.dataset.confId};
+      el.querySelectorAll('[data-campo]').forEach(i=>sel[i.dataset.campo]=i.value);
+      return sel;
+    });
+    if(!selecoes.length) return toast('Nenhum produto marcado.','erro');
+    if(!confirm(`Aplicar as alterações em ${selecoes.length} produto(s)? Um backup interno será criado antes.`)) return;
+    const res=aplicarConferenciaFiscal(selecoes);
+    if(res.erros.length) toast('Alguns campos foram recusados: '+res.erros.slice(0,3).join(' '),'erro');
+    if(res.aplicados){ fecharModal(); render(); toast(`Conferência aplicada em ${res.aplicados} produto(s). Backup interno criado antes. ✅`,'ok'); }
+    else if(!res.erros.length) toast('Nada para alterar nos itens marcados.');
+  };
+}
+function conferirNCM(){ conferirFiscalEstoque(); }
 
 /* ---------- Alertas painel ---------- */
 function boletosAlertas(){
@@ -14495,11 +14738,7 @@ function boletosAlertas(){
   };
 }
 function produtosEstoqueBaixo(){
-  return listaProdutos().filter(p=>{
-    if(!p.estoqueControlado) return false;
-    const e=estoqueDe(p); if(e==null) return false;
-    return e <= (Number(p.estoqueMinimo)||0);
-  });
+  return listaProdutos().filter(p=>estoqueBaixo(p) || zerado(p));
 }
 function garantiasAlertas(){
   return listaOrdens().filter(o=>{
