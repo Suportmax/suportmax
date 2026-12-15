@@ -702,14 +702,41 @@ function selecionarDadosLocaisDoUsuario(user){
   aplicarPermissoes();
 }
 
-/* ---------- Nuvem (Supabase): sincroniza celular e computador ---------- */
+/* ---------- Nuvem (Supabase): sincroniza celular e computador ----------
+   Regras desta sincronização:
+   - Envios serializados: nunca dois uploads ao mesmo tempo (edição durante o
+     upload entra na fila e sai logo depois, com o estado mais novo).
+   - Erro transitório não trava: tenta de novo sozinho com espera crescente
+     (5s, 15s, 30s, 60s) e ao voltar online/focar a aba.
+   - Abrir o app sem alteração pendente NÃO envia nada (não gera versão nova
+     que deixaria o outro aparelho desatualizado).
+   - Backups internos (db.backups) ficam só neste aparelho: não vão no upload
+     (os backups da nuvem são separados, na tabela crm_backups). Isso deixa o
+     envio bem mais leve e rápido.
+   - Com o app aberto, verifica a nuvem a cada 30s (só a versão primeiro) e
+     ao focar/voltar para a aba; mudança do outro aparelho é aplicada sem
+     atrapalhar quem está digitando (modal aberto/campo focado adia).
+   - Celular e computador editando ao mesmo tempo: mescla automática de 3 vias
+     (base = última versão sincronizada, guardada em memória). Só pede escolha
+     manual em Dados se a mesclagem falhar. */
 let nuvemLigada = false;       /* fica true quando o login na nuvem deu certo */
 let nuvemPronta = false;       /* evita salvar de volta no primeiro carregamento */
 let nuvemTimer = null;
-let nuvemStatus = 'off';       /* off | offline | pendente | carregando | ok | enviando | erro | conflito */
+let nuvemStatus = 'off';       /* off | offline | pendente | carregando | ok | enviando | erro | conflito | atualizacao */
 let nuvemVersaoRemota = null;
 let nuvemConflito = false;
 let nuvemRevisaoLocal = 0;
+let nuvemEnviando = false;
+let nuvemFilaEnvio = Promise.resolve();
+let nuvemTentativas = 0;
+let nuvemRetryTimer = null;
+let nuvemRetryEsperas = [5000, 15000, 30000, 60000];
+let nuvemPullTimer = null;
+let nuvemPullIntervalo = 30000;
+let nuvemPuxando = false;
+let nuvemRemotoAguardando = null;
+let nuvemBaseSincronizada = null;
+let nuvemListenersLigados = false;
 
 function setNuvemStatus(s){
   nuvemStatus = s;
@@ -722,7 +749,8 @@ function setNuvemStatus(s){
       ok:         {txt:'Sincronizado',            cls:'ok'},
       enviando:   {txt:'Salvando…',               cls:'carregando'},
       erro:       {txt:'Falha na sincronização',   cls:'erro'},
-      conflito:   {txt:'Conflito — escolha os dados', cls:'conflito'}
+      conflito:   {txt:'Conflito — escolha os dados', cls:'conflito'},
+      atualizacao:{txt:'Atualização aguardando',  cls:'pendente'}
     };
     const m = mapa[s] || mapa.off;
     el.textContent = m.txt;
@@ -746,6 +774,143 @@ function nuvemSalvarControle(pendente, atualizadoEm){
     else localStorage.removeItem(localDataKey+'_sync_pendente');
   }catch(e){ console.warn('Não foi possível registrar o estado da sincronização.', e); }
 }
+function nuvemClonar(valor){
+  if(valor===undefined) return undefined;
+  return JSON.parse(JSON.stringify(valor));
+}
+/* O que vai para a nuvem: sem o papel (vem de crm_members) e sem os backups
+   internos, que são cópias completas e inchavam cada envio. A chave backups
+   vai vazia para aparelhos ainda na versão antiga continuarem lendo o formato. */
+function nuvemPayload(origem){
+  const dados = nuvemClonar(origem||db) || {};
+  delete dados.role;
+  dados.backups = [];
+  return dados;
+}
+function nuvemGuardarBase(dados){
+  nuvemBaseSincronizada = dados ? nuvemPayload(dados) : null;
+}
+function nuvemCanonico(valor){
+  if(Array.isArray(valor)) return '['+valor.map(nuvemCanonico).join(',')+']';
+  if(valor && typeof valor==='object'){
+    return '{'+Object.keys(valor).sort().map(k=>JSON.stringify(k)+':'+nuvemCanonico(valor[k])).join(',')+'}';
+  }
+  return JSON.stringify(valor===undefined?null:valor);
+}
+function nuvemIgual(a, b){
+  return nuvemCanonico(a)===nuvemCanonico(b);
+}
+function nuvemDataItem(item){
+  if(!item || typeof item!=='object') return 0;
+  const bruto = item.atualizadoEm || item.atualizado_em || item.em || item.criadoEm || item.data || '';
+  const t = Date.parse(String(bruto).replace(' ', 'T'));
+  return Number.isNaN(t) ? 0 : t;
+}
+/* Mesclagem de 3 vias: base (última versão sincronizada), local e remoto.
+   Edição de um lado só vence; exclusão contra item sem mudança exclui;
+   exclusão contra edição mantém a edição; os dois editaram o mesmo item,
+   vence o mais recente (sem data, mantém o local e registra o conflito). */
+function mesclarTresVias(base, local, remoto){
+  const conflitos = [];
+  const mesclarValor = (b, l, r, caminho) => {
+    if(nuvemIgual(l, r)) return nuvemClonar(l);
+    if(b!==undefined && nuvemIgual(l, b)) return nuvemClonar(r);
+    if(b!==undefined && nuvemIgual(r, b)) return nuvemClonar(l);
+    if(l===undefined) return nuvemClonar(r);
+    if(r===undefined) return nuvemClonar(l);
+    const ehObjeto = v => v && typeof v==='object' && !Array.isArray(v);
+    if(ehObjeto(l) && ehObjeto(r) && (b===undefined || ehObjeto(b))){
+      const saida = {};
+      const chaves = new Set([...Object.keys(b||{}), ...Object.keys(l), ...Object.keys(r)]);
+      chaves.forEach(k=>{
+        if(k==='backups' || k==='role') return;
+        const v = mesclarValor(b?b[k]:undefined, l[k], r[k], caminho?caminho+'.'+k:k);
+        if(v!==undefined) saida[k] = v;
+      });
+      return saida;
+    }
+    if(Array.isArray(l) && Array.isArray(r) && (b===undefined || Array.isArray(b))){
+      return mesclarColecao(Array.isArray(b)?b:[], l, r, caminho);
+    }
+    if(typeof l==='number' && typeof r==='number' && /(^|\.)seq/.test(caminho||'')) return Math.max(l, r);
+    conflitos.push(caminho||'(raiz)');
+    return nuvemClonar(l);
+  };
+  const mesclarColecao = (b, l, r, caminho) => {
+    const comId = lista => lista.every(x=>x && typeof x==='object' && !Array.isArray(x) && x.id!=null && x.id!=='');
+    if(!comId(b) || !comId(l) || !comId(r)){
+      /* Lista sem ids (ex.: textos): junta sem duplicar, nada se perde. */
+      const vistos = new Set();
+      const saida = [];
+      [...l, ...r].forEach(x=>{
+        const chave = nuvemCanonico(x);
+        if(!vistos.has(chave)){ vistos.add(chave); saida.push(nuvemClonar(x)); }
+      });
+      return saida;
+    }
+    const mapaB = new Map(b.map(x=>[String(x.id), x]));
+    const mapaL = new Map(l.map(x=>[String(x.id), x]));
+    const mapaR = new Map(r.map(x=>[String(x.id), x]));
+    const ordem = [];
+    [...l, ...r].forEach(x=>{ const id=String(x.id); if(!ordem.includes(id)) ordem.push(id); });
+    const saida = [];
+    ordem.forEach(id=>{
+      const itemB = mapaB.get(id), itemL = mapaL.get(id), itemR = mapaR.get(id);
+      if(itemL && itemR){
+        if(nuvemIgual(itemL, itemR)){ saida.push(nuvemClonar(itemL)); return; }
+        if(itemB && nuvemIgual(itemL, itemB)){ saida.push(nuvemClonar(itemR)); return; }
+        if(itemB && nuvemIgual(itemR, itemB)){ saida.push(nuvemClonar(itemL)); return; }
+        const dataL = nuvemDataItem(itemL), dataR = nuvemDataItem(itemR);
+        if(dataL && dataR && dataL!==dataR){ saida.push(nuvemClonar(dataL>dataR?itemL:itemR)); return; }
+        conflitos.push((caminho||'colecao')+'#'+id);
+        saida.push(nuvemClonar(itemL));
+        return;
+      }
+      if(itemL){
+        if(!itemB){ saida.push(nuvemClonar(itemL)); return; }        /* criado neste aparelho */
+        if(nuvemIgual(itemL, itemB)) return;                          /* excluído no outro, sem edição aqui */
+        saida.push(nuvemClonar(itemL));                               /* excluído lá, editado aqui: mantém */
+        return;
+      }
+      if(itemR){
+        if(!itemB){ saida.push(nuvemClonar(itemR)); return; }        /* criado no outro aparelho */
+        if(nuvemIgual(itemR, itemB)) return;                          /* excluído aqui, sem edição lá */
+        saida.push(nuvemClonar(itemR));                               /* excluído aqui, editado lá: mantém */
+      }
+    });
+    return saida;
+  };
+  const dados = mesclarValor(base||undefined, local||{}, remoto||{}, '');
+  if(!dados || typeof dados!=='object' || !Array.isArray(dados.clientes)){
+    throw new Error('A mesclagem automática não produziu dados válidos.');
+  }
+  dados.backups = [];
+  delete dados.role;
+  return {dados, conflitos};
+}
+/* Aplica o resultado da mesclagem neste aparelho (preserva backups locais e
+   papel) e deixa marcado como pendente para enviar a versão mesclada. */
+function nuvemAplicarMesclagem(remoto){
+  const {dados, conflitos} = mesclarTresVias(nuvemBaseSincronizada, nuvemPayload(db), nuvemPayload(remoto.dados));
+  const anterior = db;
+  const mesclado = prepararPrimeiroUso(normalizar(dados) || baseVazia());
+  mesclado.backups = Array.isArray(anterior.backups) ? anterior.backups : [];
+  mesclado.role = anterior.role==='admin' ? 'admin' : 'comum';
+  db = mesclado;
+  auditar('sincronizacao', 'Alterações deste aparelho e da nuvem mescladas automaticamente' + (conflitos.length ? ' (itens editados nos dois lados: '+conflitos.slice(0,5).join(', ')+')' : ''));
+  if(!persistirDadosLocal()){
+    db = anterior;
+    throw new Error('Não foi possível guardar a mesclagem neste aparelho.');
+  }
+  nuvemVersaoRemota = remoto.atualizadoEm;
+  nuvemConflito = false;
+  nuvemRevisaoLocal++;
+  nuvemSalvarControle(true, nuvemVersaoRemota);
+  aplicarMarca();
+  aplicarPermissoes();
+  render();
+  return conflitos;
+}
 
 /* Lê os dados e a versão remota para impedir que uma gravação antiga substitua outra. */
 async function nuvemCarregar(){
@@ -764,6 +929,21 @@ async function nuvemCarregar(){
   if(!dados) throw new Error('Os dados recebidos da nuvem não têm um formato válido.');
   return {dados, atualizadoEm:data.atualizado_em||null};
 }
+/* Só a versão (barato): para saber se o outro aparelho mexeu, sem baixar tudo. */
+async function nuvemVersaoAtualRemota(){
+  if(!crmClient) return null;
+  const { data: sess } = await crmClient.auth.getSession();
+  const uid = sess && sess.session && sess.session.user ? sess.session.user.id : null;
+  if(!uid) return null;
+  const { data, error } = await crmClient
+    .from('crm_state')
+    .select('atualizado_em')
+    .eq('user_id', uid)
+    .maybeSingle();
+  if(error) throw error;
+  if(!data) return null;
+  return data.atualizado_em||null;
+}
 
 async function nuvemRegistrarConflito(){
   nuvemConflito = true;
@@ -773,69 +953,230 @@ async function nuvemRegistrarConflito(){
   toast('Outra sessão alterou os dados. Nada foi sobrescrito; abra Dados e escolha como resolver a sincronização.', 'erro');
 }
 
-/* Grava somente se a versão remota ainda for a que foi carregada. */
-async function nuvemSalvarAgora(){
+/* Retry automático com espera crescente; continua tentando a cada 60s
+   enquanto houver pendência, sem travar o uso do sistema. */
+function nuvemAgendarRetry(){
+  if(nuvemRetryTimer) clearTimeout(nuvemRetryTimer);
+  const espera = nuvemRetryEsperas[Math.min(nuvemTentativas, nuvemRetryEsperas.length-1)] || 60000;
+  nuvemRetryTimer = setTimeout(()=>{
+    nuvemRetryTimer = null;
+    if(!nuvemLigada){ iniciarNuvem(); return; }
+    if(nuvemTemPendenteLocal()) nuvemSalvarAgora();
+  }, espera);
+  if(nuvemRetryTimer && nuvemRetryTimer.unref) nuvemRetryTimer.unref();
+}
+function nuvemLimparRetry(){
+  if(nuvemRetryTimer) clearTimeout(nuvemRetryTimer);
+  nuvemRetryTimer = null;
+  nuvemTentativas = 0;
+}
+
+/* Uma tentativa de envio. Se a nuvem mudou no meio (outro aparelho), mescla
+   automaticamente e tenta de novo; só cai na escolha manual se mesclar falhar. */
+async function nuvemEnviarUmaVez(){
   if(!nuvemLigada || !crmClient || nuvemConflito) return false;
   if(!navigator.onLine){
     nuvemSalvarControle(true, nuvemUltimaVersaoLocal());
     setNuvemStatus('offline');
     return false;
   }
-  try{
-    const { data: sess } = await crmClient.auth.getSession();
-    const uid = sess && sess.session && sess.session.user ? sess.session.user.id : null;
-    if(!uid) throw new Error('Sessão do usuário não encontrada.');
-    const revisao = nuvemRevisaoLocal;
-    const atualizadoEm = new Date().toISOString();
-    const dados=JSON.parse(JSON.stringify(db));
-    delete dados.role;
-    const registro = {dados, atualizado_em:atualizadoEm};
-    setNuvemStatus('enviando');
-    let resultado;
-    if(nuvemVersaoRemota){
-      resultado = await crmClient.from('crm_state')
-        .update(registro)
-        .eq('user_id', uid)
-        .eq('atualizado_em', nuvemVersaoRemota)
-        .select('atualizado_em')
-        .maybeSingle();
-      if(resultado.error) throw resultado.error;
-      if(!resultado.data){
-        await nuvemRegistrarConflito();
-        return false;
+  /* Nada pendente e nada mudou desde a última sincronização: não envia à toa. */
+  if(!nuvemTemPendenteLocal() && nuvemBaseSincronizada && nuvemIgual(nuvemPayload(db), nuvemBaseSincronizada)){
+    setNuvemStatus('ok');
+    return true;
+  }
+  for(let tentativaMesclagem=0; tentativaMesclagem<3; tentativaMesclagem++){
+    try{
+      const { data: sess } = await crmClient.auth.getSession();
+      const uid = sess && sess.session && sess.session.user ? sess.session.user.id : null;
+      if(!uid) throw new Error('Sessão do usuário não encontrada.');
+      const revisao = nuvemRevisaoLocal;
+      const atualizadoEm = new Date().toISOString();
+      const dados = nuvemPayload(db);
+      const registro = {dados, atualizado_em:atualizadoEm};
+      setNuvemStatus('enviando');
+      let resultado;
+      if(nuvemVersaoRemota){
+        resultado = await crmClient.from('crm_state')
+          .update(registro)
+          .eq('user_id', uid)
+          .eq('atualizado_em', nuvemVersaoRemota)
+          .select('atualizado_em')
+          .maybeSingle();
+        if(resultado.error) throw resultado.error;
+      }else{
+        resultado = await crmClient.from('crm_state')
+          .insert({user_id:uid, ...registro})
+          .select('atualizado_em')
+          .maybeSingle();
+        if(resultado.error && resultado.error.code!=='23505') throw resultado.error;
+        if(resultado.error) resultado = {data:null, error:null};
       }
-    }else{
-      resultado = await crmClient.from('crm_state')
-        .insert({user_id:uid, ...registro})
-        .select('atualizado_em')
-        .maybeSingle();
-      if(resultado.error){
-        if(resultado.error.code==='23505'){
+      if(!resultado.data){
+        /* A versão remota mudou: outro aparelho salvou. Mescla e tenta de novo. */
+        const remoto = await nuvemCarregar();
+        if(!remoto) throw new Error('A nuvem não confirmou a gravação dos dados.');
+        try{
+          nuvemAplicarMesclagem(remoto);
+          toast('☁️ Alterações dos dois aparelhos mescladas automaticamente.', 'ok');
+        }catch(eMesclagem){
+          console.warn('Mesclagem automática falhou; pedindo escolha manual.', eMesclagem);
           await nuvemRegistrarConflito();
           return false;
         }
-        throw resultado.error;
+        continue;
       }
-      if(!resultado.data) throw new Error('A nuvem não confirmou a gravação dos dados.');
+      nuvemVersaoRemota = resultado.data.atualizado_em||atualizadoEm;
+      nuvemGuardarBase(dados);
+      nuvemLimparRetry();
+      const aindaPendente = revisao!==nuvemRevisaoLocal;
+      nuvemSalvarControle(aindaPendente, nuvemVersaoRemota);
+      setNuvemStatus(aindaPendente ? 'pendente' : 'ok');
+      if(aindaPendente) nuvemSalvarAgendado();
+      return true;
+    }catch(e){
+      console.warn('Nuvem: falha ao salvar', e);
+      nuvemSalvarControle(true, nuvemUltimaVersaoLocal());
+      nuvemTentativas++;
+      /* Nas primeiras tentativas mostra só "pendente" (está tentando de novo
+         sozinho); "Falha" só depois de esgotar as esperas curtas. */
+      setNuvemStatus(nuvemTentativas>=nuvemRetryEsperas.length ? 'erro' : 'pendente');
+      nuvemAgendarRetry();
+      return false;
     }
-    nuvemVersaoRemota = resultado.data.atualizado_em||atualizadoEm;
-    const aindaPendente = revisao!==nuvemRevisaoLocal;
-    nuvemSalvarControle(aindaPendente, nuvemVersaoRemota);
-    setNuvemStatus('ok');
-    if(aindaPendente) nuvemSalvarAgendado();
-    return true;
-  }catch(e){
-    console.warn('Nuvem: falha ao salvar', e);
-    setNuvemStatus('erro');
-    return false;
   }
+  await nuvemRegistrarConflito();
+  return false;
+}
+
+/* Fila de envios: um de cada vez, na ordem. Quem chama durante um upload
+   espera a vez e envia o estado mais novo — sem conflito falso. */
+function nuvemSalvarAgora(){
+  const tarefa = nuvemFilaEnvio.then(async ()=>{
+    nuvemEnviando = true;
+    try{ return await nuvemEnviarUmaVez(); }
+    finally{ nuvemEnviando = false; }
+  });
+  nuvemFilaEnvio = tarefa.then(()=>undefined, ()=>undefined);
+  return tarefa;
 }
 
 /* Agenda o envio para a nuvem (junta várias alterações seguidas) */
 function nuvemSalvarAgendado(){
   if(!nuvemLigada || nuvemConflito) return;
   if(nuvemTimer) clearTimeout(nuvemTimer);
-  nuvemTimer = setTimeout(()=>{ nuvemSalvarAgora(); }, 900);
+  nuvemTimer = setTimeout(()=>{ nuvemTimer=null; nuvemSalvarAgora(); }, 900);
+  if(nuvemTimer && nuvemTimer.unref) nuvemTimer.unref();
+}
+
+/* Não interrompe quem está digitando: modal aberto ou campo focado adia a
+   aplicação do que veio do outro aparelho, sem perder a atualização. */
+function nuvemUsuarioOcupado(){
+  try{
+    if(document.querySelector('#overlay.open, #overlay2.open')) return true;
+    const ativo = document.activeElement;
+    if(ativo && /^(INPUT|TEXTAREA|SELECT)$/.test(ativo.tagName||'') && !ativo.readOnly) return true;
+    if(ativo && ativo.isContentEditable) return true;
+  }catch(e){}
+  return false;
+}
+async function nuvemAplicarRemotoAguardando(){
+  if(!nuvemRemotoAguardando || nuvemUsuarioOcupado()) return false;
+  const remoto = nuvemRemotoAguardando;
+  nuvemRemotoAguardando = null;
+  if(remoto.atualizadoEm===nuvemVersaoRemota && !nuvemTemPendenteLocal()){
+    setNuvemStatus('ok');
+    return true;
+  }
+  if(nuvemTemPendenteLocal()){
+    try{
+      nuvemAplicarMesclagem(remoto);
+      toast('☁️ Alterações dos dois aparelhos mescladas automaticamente.', 'ok');
+      nuvemSalvarAgendado();
+      return true;
+    }catch(e){
+      console.warn('Mesclagem automática falhou; pedindo escolha manual.', e);
+      nuvemVersaoRemota = remoto.atualizadoEm;
+      await nuvemRegistrarConflito();
+      return false;
+    }
+  }
+  if(aplicarDadosRemotos(remoto)){
+    setNuvemStatus('ok');
+    return true;
+  }
+  setNuvemStatus('erro');
+  return false;
+}
+/* Pull: traz o que o outro aparelho salvou, sem precisar fechar e abrir. */
+async function nuvemVerificarRemoto(){
+  if(!nuvemLigada || !nuvemPronta || !crmClient || nuvemConflito || nuvemPuxando || nuvemEnviando) return false;
+  if(!navigator.onLine) return false;
+  nuvemPuxando = true;
+  try{
+    if(nuvemRemotoAguardando){
+      await nuvemAplicarRemotoAguardando();
+      return true;
+    }
+    const versaoAtual = await nuvemVersaoAtualRemota();
+    if(versaoAtual===nuvemVersaoRemota){
+      if(nuvemTemPendenteLocal()) nuvemSalvarAgora();
+      return true;
+    }
+    const remoto = await nuvemCarregar();
+    if(!remoto){
+      /* Linha remota sumiu: reenvia o que há aqui se houver pendência. */
+      nuvemVersaoRemota = null;
+      if(nuvemTemPendenteLocal()) nuvemSalvarAgora();
+      return true;
+    }
+    if(nuvemUsuarioOcupado()){
+      nuvemRemotoAguardando = remoto;
+      if(!nuvemTemPendenteLocal()) setNuvemStatus('atualizacao');
+      return true;
+    }
+    nuvemRemotoAguardando = remoto;
+    return await nuvemAplicarRemotoAguardando();
+  }catch(e){
+    /* Falha transitória de leitura não vira "Falha" na tela se está tudo
+       sincronizado; a próxima verificação tenta de novo. */
+    console.warn('Nuvem: falha ao verificar atualizações', e);
+    return false;
+  }finally{
+    nuvemPuxando = false;
+  }
+}
+function nuvemIniciarVigilancia(){
+  if(nuvemPullTimer) clearInterval(nuvemPullTimer);
+  nuvemPullTimer = setInterval(()=>{ nuvemVerificarRemoto(); }, nuvemPullIntervalo);
+  if(nuvemPullTimer && nuvemPullTimer.unref) nuvemPullTimer.unref();
+  if(nuvemListenersLigados) return;
+  nuvemListenersLigados = true;
+  const aoVoltar = ()=>{
+    if(!nuvemLigada || !nuvemPronta) return;
+    nuvemLimparRetry();
+    if(nuvemTemPendenteLocal()) nuvemSalvarAgora();
+    nuvemVerificarRemoto();
+  };
+  if(typeof window!=='undefined' && window.addEventListener){
+    window.addEventListener('online', aoVoltar);
+    window.addEventListener('focus', aoVoltar);
+  }
+  if(typeof document!=='undefined' && document.addEventListener){
+    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) aoVoltar(); });
+    document.addEventListener('focusout', ()=>{ setTimeout(()=>{ nuvemAplicarRemotoAguardando(); }, 300); });
+  }
+}
+function nuvemPararVigilancia(){
+  if(nuvemPullTimer) clearInterval(nuvemPullTimer);
+  nuvemPullTimer = null;
+  if(nuvemTimer) clearTimeout(nuvemTimer);
+  nuvemTimer = null;
+  nuvemLimparRetry();
+  nuvemRemotoAguardando = null;
+  nuvemBaseSincronizada = null;
+  nuvemEnviando = false;
+  nuvemPuxando = false;
 }
 
 function persistirDadosLocal(){
@@ -869,6 +1210,7 @@ function salvar(){
   if(crmClient){
     nuvemSalvarControle(true, nuvemUltimaVersaoLocal());
     if(!navigator.onLine) setNuvemStatus('offline');
+    else if(nuvemConflito) setNuvemStatus('conflito');
     else if(nuvemLigada && nuvemPronta) setNuvemStatus('pendente');
   }
   if(nuvemLigada && nuvemPronta){
@@ -889,8 +1231,8 @@ function backupDiarioAuto(){
   const ult = db.backups[0];
   if(ult) ult.auto = true;
   if(db.backups.length > 6) db.backups = db.backups.slice(0,6);
+  /* Backup interno é só deste aparelho: não agenda envio para a nuvem. */
   try{ localStorage.setItem(localDataKey, JSON.stringify(db)); }catch(e){}
-  if(nuvemLigada && nuvemPronta) nuvemSalvarAgendado();
 }
 
 async function carregarBackupsNuvem(){
@@ -1001,14 +1343,24 @@ async function restaurarBackupNuvem(id){
 
 function aplicarDadosRemotos(remoto){
   const anterior = db;
-  db = prepararPrimeiroUso(normalizar(remoto && remoto.dados) || baseVazia());
-  db.role = 'comum';
+  const novo = prepararPrimeiroUso(normalizar(remoto && remoto.dados) || baseVazia());
+  /* Backups internos são deste aparelho: preserva os locais. Se aqui não há
+     nenhum e a nuvem ainda tinha (aparelho antigo enviava junto), adota uma
+     vez — daqui pra frente eles não voltam para a nuvem. */
+  const backupsLocais = Array.isArray(anterior.backups) ? anterior.backups : [];
+  const backupsRemotos = Array.isArray(novo.backups) ? novo.backups : [];
+  novo.backups = (backupsLocais.length ? backupsLocais : backupsRemotos).slice(0, 10);
+  /* Papel vem de crm_members, não dos dados: preserva o já confirmado. */
+  novo.role = anterior.role==='admin' ? 'admin' : 'comum';
+  db = novo;
   if(!persistirDadosLocal()){
     db = anterior;
     return false;
   }
   nuvemVersaoRemota = remoto.atualizadoEm;
   nuvemConflito = false;
+  nuvemRemotoAguardando = null;
+  nuvemGuardarBase(db);
   nuvemSalvarControle(false, nuvemVersaoRemota);
   aplicarMarca();
   aplicarPermissoes();
@@ -1016,7 +1368,8 @@ function aplicarDadosRemotos(remoto){
   return true;
 }
 
-/* Carrega a nuvem sem descartar alterações locais que ainda não foram sincronizadas. */
+/* Carrega a nuvem sem descartar alterações locais que ainda não foram sincronizadas.
+   Sem pendência local, não envia nada de volta ao abrir. */
 async function iniciarNuvem(){
   if(!crmClient) return;
   setNuvemStatus('carregando');
@@ -1031,29 +1384,48 @@ async function iniciarNuvem(){
       toast('Sincronização ainda não ativada: rode o arquivo crm-schema.sql no SQL Editor do Supabase (cria a tabela crm_state) e entre novamente.', 'erro');
     } else {
       toast('Não foi possível conectar à nuvem agora. Você continua trabalhando e os dados serão sincronizados quando a conexão voltar.', 'erro');
+      nuvemTentativas++;
+      nuvemAgendarRetry();
     }
     return;
   }
   const pendente = nuvemTemPendenteLocal();
   const ultimaVersao = nuvemUltimaVersaoLocal();
   if(remoto && pendente && remoto.atualizadoEm!==ultimaVersao){
-    nuvemVersaoRemota = remoto.atualizadoEm;
+    /* Mexeu aqui e no outro aparelho: tenta mesclar antes de pedir escolha. */
     nuvemLigada = true;
     nuvemPronta = true;
-    nuvemConflito = true;
-    setNuvemStatus('conflito');
-    toast('Há alterações diferentes neste aparelho e na nuvem. Nada foi sobrescrito; abra Dados para escolher qual versão manter.', 'erro');
+    try{
+      nuvemAplicarMesclagem(remoto);
+      toast('☁️ Alterações dos dois aparelhos mescladas automaticamente.', 'ok');
+      nuvemIniciarVigilancia();
+      await nuvemSalvarAgora();
+    }catch(e){
+      console.warn('Mesclagem automática na abertura falhou; pedindo escolha manual.', e);
+      nuvemVersaoRemota = remoto.atualizadoEm;
+      nuvemConflito = true;
+      setNuvemStatus('conflito');
+      toast('Há alterações diferentes neste aparelho e na nuvem. Nada foi sobrescrito; abra Dados para escolher qual versão manter.', 'erro');
+    }
     return;
   }
   if(remoto && !pendente){
     if(!aplicarDadosRemotos(remoto)){ setNuvemStatus('erro'); return; }
+    nuvemLigada = true;
+    nuvemPronta = true;
+    setNuvemStatus('ok');
+    nuvemIniciarVigilancia();
     toast('☁️ Dados sincronizados da nuvem.', 'ok');
-  }else{
-    nuvemVersaoRemota = remoto ? remoto.atualizadoEm : null;
+    return;
   }
+  nuvemVersaoRemota = remoto ? remoto.atualizadoEm : null;
+  if(remoto) nuvemGuardarBase(remoto.dados);
   nuvemLigada = true;
   nuvemPronta = true;
-  await nuvemSalvarAgora();
+  nuvemIniciarVigilancia();
+  /* Só envia na abertura se há pendência ou se ainda não existe linha remota. */
+  if(pendente || !remoto) await nuvemSalvarAgora();
+  else setNuvemStatus('ok');
 }
 
 /* ---------- Utilidades ---------- */
@@ -10687,11 +11059,21 @@ async function sincronizarNuvemManual(){
     const ultimaVersao = nuvemUltimaVersaoLocal();
     nuvemLigada = true;
     nuvemPronta = true;
+    nuvemLimparRetry();
+    nuvemIniciarVigilancia();
     if(remoto && pendente && remoto.atualizadoEm!==ultimaVersao){
+      /* Primeiro tenta mesclar os dois lados; escolha manual só se falhar. */
+      try{
+        nuvemAplicarMesclagem(remoto);
+        if(await nuvemSalvarAgora()) toast('☁️ Alterações dos dois aparelhos mescladas e sincronizadas.', 'ok');
+        return;
+      }catch(e){
+        console.warn('Mesclagem automática falhou; pedindo escolha manual.', e);
+      }
       nuvemVersaoRemota = remoto.atualizadoEm;
       nuvemConflito = true;
       setNuvemStatus('conflito');
-      const manterLocal = confirm('Existem alterações diferentes neste aparelho e na nuvem.\\n\\nOK: manter os dados deste aparelho e atualizar a nuvem.\\nCancelar: baixar um backup local e usar os dados da nuvem neste aparelho.');
+      const manterLocal = confirm('Existem alterações diferentes neste aparelho e na nuvem.\n\nOK: manter os dados deste aparelho e atualizar a nuvem.\nCancelar: baixar um backup local e usar os dados da nuvem neste aparelho.');
       if(manterLocal){
         nuvemConflito = false;
         nuvemSalvarControle(true, nuvemVersaoRemota);
@@ -10707,6 +11089,11 @@ async function sincronizarNuvemManual(){
     }
     nuvemConflito = false;
     if(remoto && !pendente){
+      if(remoto.atualizadoEm===nuvemVersaoRemota && nuvemBaseSincronizada){
+        setNuvemStatus('ok');
+        toast('☁️ Já está sincronizado.', 'ok');
+        return;
+      }
       if(aplicarDadosRemotos(remoto)){
         setNuvemStatus('ok');
         toast('☁️ Dados atualizados da nuvem.', 'ok');
@@ -10714,6 +11101,7 @@ async function sincronizarNuvemManual(){
       return;
     }
     nuvemVersaoRemota = remoto ? remoto.atualizadoEm : null;
+    if(remoto && !nuvemBaseSincronizada) nuvemGuardarBase(remoto.dados);
     if(await nuvemSalvarAgora()) toast('☁️ Dados enviados para a nuvem.', 'ok');
   }catch(e){
     console.warn('Falha na sincronização manual.', e);
@@ -11223,8 +11611,7 @@ function mostrarLogin(msg, tipo){
   if(msg) setLoginStatus(msg, tipo);
 }
 function limparSessaoLocal(){
-  if(nuvemTimer) clearTimeout(nuvemTimer);
-  nuvemTimer = null;
+  nuvemPararVigilancia();
   nuvemLigada = false;
   nuvemPronta = false;
   nuvemConflito = false;
