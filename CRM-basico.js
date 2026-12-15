@@ -274,7 +274,7 @@ function aplicarFotosCatalogoEm(base){
 function aplicarFotosCatalogo(){ return aplicarFotosCatalogoEm(db); }
 let db = carregar();
 let view = 'painel';
-let filtro = {busca:'', status:'todos', ordenar:'nome'};
+let filtro = {busca:'', status:'todos', ordenar:'nome', tipo:'todos', cadastro:'todos', contrato:'todos', situacao:'todos', origem:'todos'};
 let filtroOrc = {busca:'', status:'todos', nf:'todos', venc:'todos', aba:'ativos'};
 let filtroOS = {busca:'', status:'todos', fornecedor:'', rapido:'todas'};
 let filtroCat = {busca:'', margem:'todos', ordem:'nome'};
@@ -389,6 +389,10 @@ function normalizar(d){
     if(typeof c.nome!=='string') c.nome = c.nome==null?'':String(c.nome);
     c.contatos = soObjetos(c.contatos);
     c.visitas = soObjetos(c.visitas);
+    c.tags = Array.isArray(c.tags) ? c.tags.map(t=>String(t).trim()).filter(Boolean)
+      : (typeof c.tags==='string' && c.tags.trim() ? c.tags.split(',').map(t=>t.trim()).filter(Boolean) : []);
+    if(typeof c.tipoCliente!=='string') c.tipoCliente = '';
+    if(typeof c.aniversario!=='string') c.aniversario = '';
     if(c.followup && (typeof c.followup!=='object' || Array.isArray(c.followup))) c.followup = null;
     return c;
   });
@@ -2808,46 +2812,333 @@ function filtrarOpcoesCliente(input, sel, dica){
           : 'Nenhum cliente encontrado.' + (document.getElementById('btnCliRapido') ? ' Use "＋ Cadastrar cliente" para criar um novo.' : ''));
   }
 }
-function listaFiltrada(){
-  const q = filtro.busca.trim().toLowerCase();
-  let l = db.clientes.filter(c=>{
-    const okS = filtro.status==='todos' || c.status===filtro.status;
-    if(!okS) return false;
-    if(!q) return true;
-    return [c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj,c.notas,c.origem].some(v=>String(v||'').toLowerCase().includes(q));
+
+/* CLIENTES-CORE-INICIO — resumo, NF-e, filtros, duplicados e mescla (testável) */
+const TIPOS_CLIENTE = ['Residencial','Empresa','Condomínio','Loja','Indústria','Órgão público','Outro'];
+function digCli(v){ return String(v==null?'':v).replace(/\D/g,''); }
+function cpfValidoCli(v){
+  const d = digCli(v); if(d.length!==11 || /^(\d)\1{10}$/.test(d)) return false;
+  for(const t of [9,10]){ let soma=0; for(let i=0;i<t;i++) soma += Number(d[i])*(t+1-i);
+    if(((soma*10)%11)%10 !== Number(d[t])) return false; }
+  return true;
+}
+function cnpjValidoCli(v){
+  const d = digCli(v); if(d.length!==14 || /^(\d)\1{13}$/.test(d)) return false;
+  const calc = base => { let soma=0, peso=base-7;
+    for(let i=0;i<base;i++){ soma += Number(d[i])*peso--; if(peso<2) peso=9; }
+    const r = soma%11; return r<2 ? 0 : 11-r; };
+  return calc(12)===Number(d[12]) && calc(13)===Number(d[13]);
+}
+function tipoPessoaCliente(c){
+  if(!c) return '';
+  if(digCli(c.cnpj).length===14) return 'PJ';
+  if(digCli(c.cpf).length===11) return 'PF';
+  if(String(c.empresa||'').trim()) return 'PJ';
+  return '';
+}
+function tagsCliente(c){
+  if(!c) return [];
+  if(Array.isArray(c.tags)) return c.tags.map(t=>String(t).trim()).filter(Boolean);
+  return String(c.tags||'').split(',').map(t=>t.trim()).filter(Boolean);
+}
+const UFS_CLI = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+function faltasNfeCliente(c){
+  const f = []; if(!c) return ['cliente'];
+  const cpf = digCli(c.cpf), cnpj = digCli(c.cnpj);
+  if(!cpf && !cnpj) f.push('CPF/CNPJ');
+  else if(cnpj && !cnpjValidoCli(cnpj)) f.push('CNPJ válido');
+  else if(!cnpj && cpf && !cpfValidoCli(cpf)) f.push('CPF válido');
+  if(!String(c.endereco||'').trim()) f.push('endereço');
+  if(!String(c.numero||'').trim()) f.push('número');
+  if(!String(c.bairro||'').trim()) f.push('bairro');
+  if(!String(c.municipio||'').trim()) f.push('município');
+  const uf = String(c.uf||'').trim().toUpperCase();
+  if(!uf) f.push('UF'); else if(!UFS_CLI.includes(uf)) f.push('UF válida');
+  if(digCli(c.cep).length!==8) f.push('CEP');
+  if(digCli(c.codMun).length!==7) f.push('cód. IBGE do município');
+  if(cnpj && !String(c.ie||'').trim()) f.push('IE (ou ISENTO)');
+  return f;
+}
+function clienteProntoNfe(c){ return faltasNfeCliente(c).length===0; }
+function contratosCliente(id){ return (db.contratos||[]).filter(x=>x.clienteId===id); }
+function contratosAtivosCliente(id){ return contratosCliente(id).filter(contratoAtivo); }
+function boletosCliente(id){ return (db.boletos||[]).filter(b=>b.clienteId===id); }
+function inadimplenciaCliente(c, incluirFinanceiro){
+  if(!incluirFinanceiro || !c) return {qtd:0, total:0, oculto:true};
+  const venc = boletosCliente(c.id).filter(b=>statusBoleto(b)==='vencido');
+  return {qtd:venc.length, total:venc.reduce((s,b)=>s+(Number(b.valor)||0),0), oculto:false};
+}
+function semContato30Cliente(c){
+  const u = ultimoContato(c);
+  if(!u) return true;
+  const d = diasAte(String(u).slice(0,10));
+  return d!=null && d<=-30;
+}
+function estadoFollowupCliente(c){
+  const data = c && c.followup && c.followup.data;
+  if(!data) return null;
+  const d = diasAte(data);
+  if(d==null) return null;
+  return d<0 ? 'vencido' : (d===0 ? 'hoje' : 'futuro');
+}
+function resumoClientes(incluirFinanceiro){
+  const lista = db.clientes||[];
+  const mes = hojeISO().slice(0,7);
+  const porEtapa = {};
+  STAGES.forEach(s=>{ porEtapa[s.id]=0; });
+  lista.forEach(c=>{ const st = stageNormal(c.status||'novo'); porEtapa[st]=(porEtapa[st]||0)+1; });
+  const inad = lista.map(c=>inadimplenciaCliente(c, incluirFinanceiro)).filter(x=>x.qtd>0);
+  return {
+    total: lista.length,
+    porEtapa,
+    ativosFunil: lista.filter(c=>!['fechado','perdido'].includes(stageNormal(c.status||'novo'))).length,
+    novosMes: lista.filter(c=>String(c.criadoEm||'').slice(0,7)===mes).length,
+    comContrato: lista.filter(c=>contratosAtivosCliente(c.id).length>0).length,
+    incompletosNfe: lista.filter(c=>!clienteProntoNfe(c)).length,
+    prontosNfe: lista.filter(c=>clienteProntoNfe(c)).length,
+    inadimplentes: incluirFinanceiro ? inad.length : 0,
+    valorInadimplente: incluirFinanceiro ? inad.reduce((s,x)=>s+x.total,0) : 0,
+    semContato30: lista.filter(semContato30Cliente).length,
+    followupVencido: lista.filter(c=>estadoFollowupCliente(c)==='vencido').length,
+    followupHoje: lista.filter(c=>estadoFollowupCliente(c)==='hoje').length,
+    pf: lista.filter(c=>tipoPessoaCliente(c)==='PF').length,
+    pj: lista.filter(c=>tipoPessoaCliente(c)==='PJ').length,
+    duplicados: duplicadosClientes().length
+  };
+}
+function textoBuscaCliente(c){
+  return [c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj,digCli(c.cpf),digCli(c.cnpj),digCli(c.telefone),
+    c.notas,c.origem,c.tipoCliente,tagsCliente(c).join(' '),c.endereco,c.numero,c.bairro,c.municipio,c.uf,c.cep]
+    .map(v=>String(v||'').toLowerCase()).join(' ');
+}
+function clienteCombinaFiltro(c, f, incluirFinanceiro){
+  f = f||{};
+  if(f.status && f.status!=='todos' && stageNormal(c.status||'novo')!==f.status) return false;
+  if(f.tipo && f.tipo!=='todos' && tipoPessoaCliente(c)!==f.tipo) return false;
+  if(f.cadastro==='completo' && !clienteProntoNfe(c)) return false;
+  if(f.cadastro==='incompleto' && clienteProntoNfe(c)) return false;
+  if(f.contrato==='com' && !contratosAtivosCliente(c.id).length) return false;
+  if(f.contrato==='sem' && contratosAtivosCliente(c.id).length) return false;
+  if(f.origem && f.origem!=='todos' && String(c.origem||'')!==f.origem) return false;
+  if(f.situacao==='inadimplente' && !(incluirFinanceiro && inadimplenciaCliente(c,true).qtd>0)) return false;
+  if(f.situacao==='sem-contato' && !semContato30Cliente(c)) return false;
+  if(f.situacao==='followup-vencido' && estadoFollowupCliente(c)!=='vencido') return false;
+  if(f.situacao==='followup-hoje' && estadoFollowupCliente(c)!=='hoje') return false;
+  const q = String(f.busca||'').trim().toLowerCase();
+  if(q){ const texto=textoBuscaCliente(c), dig=digCli(q);
+    if(!texto.includes(q) && !(dig.length>=3 && texto.includes(dig))) return false; }
+  return true;
+}
+function normalizarNomeCli(nome){
+  return String(nome||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/\b(ltda|me|epp|eireli|sa|s\/a)\b/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+}
+function distanciaNomeCli(a,b){
+  const m=a.length, n=b.length; if(Math.abs(m-n)>2) return 99;
+  let ant=Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){ const cur=[i];
+    for(let j=1;j<=n;j++) cur[j]=Math.min(ant[j]+1, cur[j-1]+1, ant[j-1]+(a[i-1]===b[j-1]?0:1));
+    ant=cur; }
+  return ant[n];
+}
+function nomeParecidoCliente(a,b){
+  const na=normalizarNomeCli(a), nb=normalizarNomeCli(b);
+  if(!na || !nb) return false;
+  if(na===nb) return true;
+  const ta=na.split(' ').filter(t=>t.length>2), tb=nb.split(' ').filter(t=>t.length>2);
+  if(ta.length>=2 && tb.length>=2 && ta.every(t=>tb.includes(t))) return true;
+  if(tb.length>=2 && ta.length>=2 && tb.every(t=>ta.includes(t))) return true;
+  return na.length>=8 && nb.length>=8 && distanciaNomeCli(na,nb)<=2;
+}
+function duplicadosClientes(){
+  const lista=db.clientes||[], pares=[], vistos=new Set();
+  for(let i=0;i<lista.length;i++) for(let j=i+1;j<lista.length;j++){
+    const a=lista[i], b=lista[j], motivos=[];
+    const docA=digCli(a.cnpj)||digCli(a.cpf), docB=digCli(b.cnpj)||digCli(b.cpf);
+    if(docA && docA===docB) motivos.push('mesmo CPF/CNPJ');
+    const telA=digCli(a.telefone).slice(-11), telB=digCli(b.telefone).slice(-11);
+    if(telA.length>=10 && telA===telB) motivos.push('mesmo telefone');
+    const emA=String(a.email||'').trim().toLowerCase(), emB=String(b.email||'').trim().toLowerCase();
+    if(emA && emA===emB) motivos.push('mesmo e-mail');
+    if(nomeParecidoCliente(a.nome,b.nome)) motivos.push('nome muito parecido');
+    if(!motivos.length) continue;
+    const chave=[a.id,b.id].sort().join('|');
+    if(vistos.has(chave)) continue; vistos.add(chave);
+    pares.push({a,b,motivos});
+  }
+  return pares;
+}
+function completudeCliente(c){
+  if(!c) return 0;
+  return ['nome','empresa','telefone','email','cpf','cnpj','ie','cep','endereco','numero','bairro','municipio','uf','codMun','origem','tipoCliente','notas']
+    .filter(k=>String(c[k]||'').trim()).length + ((c.contatos||[]).length?2:0) + (tagsCliente(c).length?1:0);
+}
+function vinculosCliente(id){
+  const orcamentos=(db.orcamentos||[]).filter(o=>o.clienteId===id);
+  const ordens=(db.ordens||[]).filter(o=>o.clienteId===id);
+  const contratos=contratosCliente(id);
+  const contratosServico=(db.contratosServico||[]).filter(x=>x.clienteId===id);
+  const boletos=boletosCliente(id);
+  const somaBoleto=st=>boletos.filter(b=>statusBoleto(b)===st).reduce((s,b)=>s+(Number(b.valor)||0),0);
+  return { orcamentos, ordens, contratos, contratosServico, boletos,
+    totalOrcamentos: orcamentos.reduce((s,o)=>s+totalOrc(o),0),
+    aprovado: orcamentos.filter(orcAprovadoOuAguardandoPagamento).reduce((s,o)=>s+totalOrc(o),0),
+    recebido: orcamentos.reduce((s,o)=>s+pagoOrc(o),0),
+    emAberto: orcamentos.filter(orcAprovadoOuAguardandoPagamento).reduce((s,o)=>s+abertoOrc(o),0),
+    totalOrdens: ordens.reduce((s,o)=>s+totalOS(o),0),
+    mensalContratos: contratos.filter(contratoAtivo).reduce((s,x)=>s+valorMensalContrato(x),0),
+    boletoAberto: somaBoleto('aberto')+somaBoleto('vence-hoje'),
+    boletoVencido: somaBoleto('vencido'),
+    boletoPago: somaBoleto('pago') };
+}
+function mesclarClientes(manterId, removerId){
+  const manter=(db.clientes||[]).find(c=>c.id===manterId);
+  const remover=(db.clientes||[]).find(c=>c.id===removerId);
+  if(!manter || !remover || manter===remover) return {ok:false, motivo:'cliente não encontrado'};
+  const campos=['empresa','telefone','email','cpf','cnpj','ie','cep','endereco','numero','bairro','municipio','uf','codMun','origem','tipoCliente','aniversario'];
+  campos.forEach(k=>{ if(!String(manter[k]||'').trim() && String(remover[k]||'').trim()) manter[k]=remover[k]; });
+  if(remover.notas && String(remover.notas).trim() && !String(manter.notas||'').includes(String(remover.notas).trim()))
+    manter.notas=[String(manter.notas||'').trim(), String(remover.notas).trim()].filter(Boolean).join('\n');
+  manter.tags=[...new Set([...tagsCliente(manter), ...tagsCliente(remover)])];
+  const unir=(atual, novos)=>{ const lista=Array.isArray(atual)?atual.slice():[];
+    (Array.isArray(novos)?novos:[]).forEach(item=>{
+      const chave=item.id || ((item.data||'')+'|'+(item.resumo||item.nota||''));
+      if(!lista.some(x=>(x.id||((x.data||'')+'|'+(x.resumo||x.nota||'')))===chave)) lista.push(item); });
+    return lista; };
+  manter.contatos=unir(manter.contatos, remover.contatos);
+  manter.visitas=unir(manter.visitas, remover.visitas);
+  if(!manter.followup && remover.followup) manter.followup=remover.followup;
+  if(remover.criadoEm && (!manter.criadoEm || String(remover.criadoEm)<String(manter.criadoEm))) manter.criadoEm=remover.criadoEm;
+  let reapontados=0;
+  ['orcamentos','ordens','contratos','contratosServico','boletos','tarefas','lancamentos'].forEach(colecao=>{
+    (db[colecao]||[]).forEach(reg=>{
+      if(reg && reg.clienteId===removerId){ reg.clienteId=manterId;
+        if('clienteNome' in reg) reg.clienteNome=manter.nome;
+        reapontados++; }
+    });
   });
+  db.clientes=db.clientes.filter(c=>c.id!==removerId);
+  manter.atualizadoEm=agoraDT();
+  if(typeof auditar==='function') auditar('cliente', 'Duplicado mesclado: "'+(remover.nome||'')+'" incorporado a "'+(manter.nome||'')+'" ('+reapontados+' vínculo(s) reapontado(s))');
+  return {ok:true, manter, removido:remover, reapontados};
+}
+/* CLIENTES-CORE-FIM */
+
+function listaFiltrada(){
+  const admin = souAdmin();
+  let l = db.clientes.filter(c=>clienteCombinaFiltro(c, filtro, admin));
   if(filtro.ordenar==='recentes') l.sort((a,b)=>(b.criadoEm||'').localeCompare(a.criadoEm||''));
-  else if(filtro.ordenar==='nome') l.sort((a,b)=>ordenarPorNome(a,b));
   else if(filtro.ordenar==='contato') l.sort((a,b)=>String(ultimoContato(b)||'').localeCompare(String(ultimoContato(a)||'')));
   else if(filtro.ordenar==='followup') l.sort((a,b)=>String(a.followup&&a.followup.data||'9999').localeCompare(String(b.followup&&b.followup.data||'9999')));
+  else if(filtro.ordenar==='valor') l.sort((a,b)=>resumoOrcCliente(b.id).aprov-resumoOrcCliente(a.id).aprov || ordenarPorNome(a,b));
+  else if(filtro.ordenar==='cidade') l.sort((a,b)=>String(a.municipio||'').localeCompare(String(b.municipio||''),'pt-BR') || ordenarPorNome(a,b));
+  else l.sort(ordenarPorNome);
   return l;
 }
 
-function htmlClientes(){
+function selosClienteHTML(c, admin){
+  const selos=[];
+  const tipo=tipoPessoaCliente(c);
+  if(tipo) selos.push(`<span class="selo info">${tipo}</span>`);
+  if(c.tipoCliente) selos.push(`<span class="selo">${esc(c.tipoCliente)}</span>`);
+  selos.push(clienteProntoNfe(c)
+    ? '<span class="selo ok" title="Cadastro completo para NF-e">🧾 NF-e pronta</span>'
+    : `<span class="selo vence" title="Falta: ${esc(faltasNfeCliente(c).join(', '))}">⚠️ NF-e incompleta</span>`);
+  if(contratosAtivosCliente(c.id).length) selos.push('<span class="selo ok">🔁 contrato ativo</span>');
+  if(admin){ const inad=inadimplenciaCliente(c,true);
+    if(inad.qtd) selos.push(`<span class="selo vencido">🚨 ${inad.qtd} boleto(s) vencido(s) · ${brl(inad.total)}</span>`); }
+  tagsCliente(c).slice(0,4).forEach(t=>selos.push(`<span class="selo info">#${esc(t)}</span>`));
+  return selos.join(' ');
+}
+function acoesClienteHTML(c, completo){
   return `
+    <button class="icon-btn" title="Abrir ficha do cliente" data-act="cli-ficha" data-id="${c.id}">👤</button>
+    <button class="icon-btn" title="Falar no WhatsApp" data-act="cli-zap" data-id="${c.id}">💬</button>
+    <button class="icon-btn" title="Usar modelo de mensagem" data-act="cli-modelo" data-id="${c.id}">📝</button>
+    ${completo?`<button class="icon-btn" title="Novo orçamento" data-act="cli-orc" data-id="${c.id}">🧾</button>
+    <button class="icon-btn" title="Nova ordem de serviço" data-act="cli-os" data-id="${c.id}">🛠️</button>
+    <button class="icon-btn" title="Novo contrato mensal" data-act="cli-contrato" data-id="${c.id}">🔁</button>
+    <button class="icon-btn" title="Agendar visita" data-act="cli-visita" data-id="${c.id}">📍</button>`:''}
+    <button class="icon-btn" title="Registrar contato" data-act="historico" data-id="${c.id}">🗒️</button>
+    <button class="icon-btn" title="Editar" data-act="editar" data-id="${c.id}">✏️</button>
+    <button class="icon-btn del" title="Excluir" data-act="excluir" data-id="${c.id}">🗑️</button>`;
+}
+function htmlClientes(){
+  const admin = souAdmin();
+  const r = resumoClientes(admin);
+  const origens = [...new Set([...ORIGENS, ...db.clientes.map(c=>String(c.origem||'').trim()).filter(Boolean)])];
+  const etapaTopo = STAGES.filter(s=>s.id!=='perdido').map(s=>`${s.icone} ${s.label}: ${r.porEtapa[s.id]||0}`).join(' · ');
+  return `
+  <div class="grid-stats">
+    ${stat('Clientes', r.total, '👥')}
+    ${stat('No funil (ativos)', r.ativosFunil, '🎯')}
+    ${stat('Novos no mês', r.novosMes, '✨')}
+    ${stat('Com contrato ativo', r.comContrato, '🔁')}
+    ${stat('NF-e incompleta', r.incompletosNfe, '🧾', r.incompletosNfe>0)}
+    ${admin ? stat('Inadimplentes', r.inadimplentes + (r.valorInadimplente?' · '+brl(r.valorInadimplente):''), '🚨', r.inadimplentes>0)
+            : stat('Prontos p/ NF-e', r.prontosNfe, '✅')}
+    ${stat('Sem contato 30+ dias', r.semContato30, '📭', r.semContato30>0)}
+    ${stat('Follow-up vencido/hoje', r.followupVencido+' / '+r.followupHoje, '⏰', (r.followupVencido+r.followupHoje)>0)}
+  </div>
+  <div class="mini" style="margin:-10px 0 14px">${etapaTopo} · PF: ${r.pf} · PJ: ${r.pj}</div>
   <div class="toolbar">
-    <div class="busca"><input id="busca" placeholder="Buscar por nome, empresa, telefone, e-mail, CPF/CNPJ..." value="${esc(filtro.busca)}"></div>
-    <select class="filtro" id="fStatus">
-      <option value="todos">Todos os status</option>
-      ${STAGES.map(s=>`<option value="${s.id}" ${filtro.status===s.id?'selected':''}>${s.label}</option>`).join('')}
+    <div class="busca"><input id="busca" placeholder="Buscar nome, empresa, telefone, e-mail, CPF/CNPJ, cidade, bairro, tag..." value="${esc(filtro.busca)}"></div>
+    <button class="btn primary" id="btnNovo2">＋ Novo cliente</button>
+    <button class="btn ghost" id="btnConfCli" title="Clientes com cadastro incompleto para NF-e">🧾 Conferência NF-e${r.incompletosNfe?' ('+r.incompletosNfe+')':''}</button>
+    <button class="btn ghost" id="btnDupCli" title="Possíveis cadastros duplicados">👥 Duplicados${r.duplicados?' ('+r.duplicados+')':''}</button>
+    ${admin?'<button class="btn ghost" id="btnSebraeCli" title="Exportar clientes para o Emissor Sebrae">⬇️ Sebrae: clientes</button>':''}
+  </div>
+  <div class="toolbar">
+    <select class="filtro" id="fStatus" title="Etapa do funil">
+      <option value="todos">Todas as etapas</option>
+      ${STAGES.map(s=>`<option value="${s.id}" ${filtro.status===s.id?'selected':''}>${s.icone} ${s.label} (${r.porEtapa[s.id]||0})</option>`).join('')}
     </select>
-    <select class="filtro" id="fOrd">
+    <select class="filtro" id="fTipoCli" title="Tipo de pessoa">
+      <option value="todos" ${filtro.tipo==='todos'?'selected':''}>PF e PJ</option>
+      <option value="PF" ${filtro.tipo==='PF'?'selected':''}>👤 Pessoa física (${r.pf})</option>
+      <option value="PJ" ${filtro.tipo==='PJ'?'selected':''}>🏢 Pessoa jurídica (${r.pj})</option>
+    </select>
+    <select class="filtro" id="fCadastroCli" title="Cadastro para NF-e">
+      <option value="todos" ${filtro.cadastro==='todos'?'selected':''}>Cadastro: todos</option>
+      <option value="completo" ${filtro.cadastro==='completo'?'selected':''}>🧾 Prontos p/ NF-e (${r.prontosNfe})</option>
+      <option value="incompleto" ${filtro.cadastro==='incompleto'?'selected':''}>⚠️ Incompletos p/ NF-e (${r.incompletosNfe})</option>
+    </select>
+    <select class="filtro" id="fContratoCli" title="Contrato mensal">
+      <option value="todos" ${filtro.contrato==='todos'?'selected':''}>Contrato: todos</option>
+      <option value="com" ${filtro.contrato==='com'?'selected':''}>🔁 Com contrato ativo (${r.comContrato})</option>
+      <option value="sem" ${filtro.contrato==='sem'?'selected':''}>Sem contrato ativo</option>
+    </select>
+    <select class="filtro" id="fSituacaoCli" title="Situação">
+      <option value="todos" ${filtro.situacao==='todos'?'selected':''}>Situação: todas</option>
+      ${admin?`<option value="inadimplente" ${filtro.situacao==='inadimplente'?'selected':''}>🚨 Inadimplentes (${r.inadimplentes})</option>`:''}
+      <option value="sem-contato" ${filtro.situacao==='sem-contato'?'selected':''}>📭 Sem contato 30+ dias (${r.semContato30})</option>
+      <option value="followup-vencido" ${filtro.situacao==='followup-vencido'?'selected':''}>⏰ Follow-up vencido (${r.followupVencido})</option>
+      <option value="followup-hoje" ${filtro.situacao==='followup-hoje'?'selected':''}>📅 Follow-up hoje (${r.followupHoje})</option>
+    </select>
+    <select class="filtro" id="fOrigemCli" title="Origem">
+      <option value="todos" ${filtro.origem==='todos'?'selected':''}>Origem: todas</option>
+      ${origens.map(o=>`<option value="${esc(o)}" ${filtro.origem===o?'selected':''}>${esc(o)}</option>`).join('')}
+    </select>
+    <select class="filtro" id="fOrd" title="Ordenar">
       <option value="nome" ${filtro.ordenar==='nome'?'selected':''}>Nome (A–Z)</option>
       <option value="recentes" ${filtro.ordenar==='recentes'?'selected':''}>Mais recentes</option>
       <option value="contato" ${filtro.ordenar==='contato'?'selected':''}>Último contato</option>
       <option value="followup" ${filtro.ordenar==='followup'?'selected':''}>Próximo follow-up</option>
+      <option value="valor" ${filtro.ordenar==='valor'?'selected':''}>Maior valor aprovado</option>
+      <option value="cidade" ${filtro.ordenar==='cidade'?'selected':''}>Cidade</option>
     </select>
-    <button class="btn primary" id="btnNovo2">＋ Novo cliente</button>
   </div>
   <div class="contagem" id="contagem"></div>
-  <div class="tabela-wrap"><table>
-    <thead><tr><th>Cliente</th><th>Contato</th><th>Status</th><th>Em orçamentos</th><th>Último contato</th><th>Próximo follow-up</th><th style="text-align:right">Ações</th></tr></thead>
+  <div class="cli-cards" id="cardsClientes"></div>
+  <div class="tabela-wrap tabela-clientes"><table>
+    <thead><tr><th>Cliente</th><th>Contato</th><th>Etapa</th><th>Em orçamentos</th><th>Último contato</th><th>Próximo follow-up</th><th style="text-align:right">Ações</th></tr></thead>
     <tbody id="tabelaClientes"></tbody>
   </table></div>`;
 }
 
 function tabelaHTML(){
   const l = listaFiltrada();
+  const admin = souAdmin();
   if(!db.clientes.length){
     return `<tr><td colspan="7"><div class="vazio"><span class="big">👥</span>Nenhum cliente cadastrado ainda.<br>Clique em <b>＋ Novo cliente</b> para começar.</div></td></tr>`;
   }
@@ -2858,11 +3149,14 @@ function tabelaHTML(){
     const fu = c.followup && c.followup.data;
     const d = fu ? diasAte(c.followup.data) : null;
     const ro = resumoOrcCliente(c.id);
+    const cidade = [c.municipio, c.uf].filter(Boolean).join('/');
     return `<tr>
       <td>
         <div style="display:flex;gap:10px;align-items:center">
-          <div class="avatar">${iniciais(c.nome)}</div>
-          <div><div class="nm">${esc(c.nome)}</div><div class="mt">${esc(c.empresa||'Sem empresa')}${c.origem?' · '+esc(c.origem):''}</div></div>
+          <button type="button" class="avatar" data-act="cli-ficha" data-id="${c.id}" title="Abrir ficha" style="border:0;cursor:pointer">${iniciais(c.nome)}</button>
+          <div style="min-width:0"><button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${c.id}" style="font-size:14px;text-align:left">${esc(c.nome)}</button>
+          <div class="mt">${esc(c.empresa||'Sem empresa')}${c.origem?' · '+esc(c.origem):''}${cidade?' · 📍 '+esc(cidade):''}</div>
+          <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">${selosClienteHTML(c, admin)}</div></div>
         </div>
       </td>
       <td>
@@ -2874,33 +3168,65 @@ function tabelaHTML(){
       <td>${ro.qtd
         ? `<div class="vl-total">${brl(ro.total)}</div><div class="mt">${ro.qtd} orçamento(s)${ro.aprov>0?` · aprov. ${brl(ro.aprov)}`:''}</div>`
         : '<span class="mt">—</span>'}</td>
-      <td>${semContatoTexto(c)}</td>
+      <td>${semContatoTexto(c)}${semContato30Cliente(c)?'<div class="mt">📭 30+ dias</div>':''}</td>
       <td>${fu ? `<span class="${d<0?'atrasado':''}">${fmtData(c.followup.data)} <span class="mt">(${rotuloPrazo(c.followup.data)})</span></span>` : '<span class="mt">—</span>'}</td>
-      <td>
-          <div class="acoes">
-          <button class="icon-btn" title="Falar no WhatsApp" data-act="cli-zap" data-id="${c.id}">💬</button>
-          <button class="icon-btn" title="Usar modelo de mensagem" data-act="cli-modelo" data-id="${c.id}">📝</button>
-          <button class="icon-btn" title="Registrar contato" data-act="historico" data-id="${c.id}">🗒️</button>
-          <button class="icon-btn" title="Editar" data-act="editar" data-id="${c.id}">✏️</button>
-          <button class="icon-btn del" title="Excluir" data-act="excluir" data-id="${c.id}">🗑️</button>
-        </div>
-      </td>
+      <td><div class="acoes">${acoesClienteHTML(c, false)}</div></td>
     </tr>`;
+  }).join('');
+}
+function cardsClientesHTML(){
+  const l = listaFiltrada();
+  const admin = souAdmin();
+  if(!db.clientes.length) return `<div class="vazio"><span class="big">👥</span>Nenhum cliente cadastrado ainda.</div>`;
+  if(!l.length) return `<div class="vazio"><span class="big">🔍</span>Nenhum cliente encontrado para essa busca/filtro.</div>`;
+  return l.map(c=>{
+    const ro = resumoOrcCliente(c.id);
+    const fu = c.followup && c.followup.data;
+    const cidade = [c.municipio, c.uf].filter(Boolean).join('/');
+    return `<div class="contr-card cli-card">
+      <div class="cc-top">
+        <button type="button" class="avatar" data-act="cli-ficha" data-id="${c.id}" title="Abrir ficha" style="border:0;cursor:pointer;flex:0 0 auto">${iniciais(c.nome)}</button>
+        <div style="flex:1;min-width:0">
+          <button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${c.id}" style="font-size:15px;text-align:left">${esc(c.nome)}</button>
+          <div class="mt">${esc(c.empresa||'Sem empresa')}${cidade?' · 📍 '+esc(cidade):''}</div>
+          <div class="mt">${esc(c.telefone||'sem telefone')}${c.email?' · '+esc(c.email):''}</div>
+        </div>
+        ${ro.qtd?`<div class="cc-valor">${brl(ro.aprov||ro.total)}<div class="cc-periodo">${ro.qtd} orçamento(s)</div></div>`:''}
+      </div>
+      <div class="cc-meta">${badgeStatus(c.status)} ${selosClienteHTML(c, admin)}
+        ${fu?`<span class="selo ${diasAte(fu)<0?'vencido':'info'}">⏰ ${fmtData(fu)}</span>`:''}</div>
+      <div class="cc-acoes">
+        <button class="btn ghost sm" data-act="cli-ficha" data-id="${c.id}">👤 Ficha</button>
+        <button class="btn ghost sm" data-act="cli-zap" data-id="${c.id}">💬 WhatsApp</button>
+        <button class="btn ghost sm" data-act="cli-orc" data-id="${c.id}">🧾 Orçamento</button>
+        <button class="btn ghost sm" data-act="cli-os" data-id="${c.id}">🛠️ OS</button>
+        <button class="btn ghost sm" data-act="historico" data-id="${c.id}">🗒️ Contato</button>
+        <button class="btn ghost sm" data-act="editar" data-id="${c.id}">✏️ Editar</button>
+      </div>
+    </div>`;
   }).join('');
 }
 
 function ligarClientes(){
   const busca = document.getElementById('busca');
   busca.addEventListener('input', ()=>{ filtro.busca = busca.value; atualizarTabela(); });
-  document.getElementById('fStatus').addEventListener('change', e=>{ filtro.status = e.target.value; atualizarTabela(); });
-  document.getElementById('fOrd').addEventListener('change', e=>{ filtro.ordenar = e.target.value; atualizarTabela(); });
+  const liga=(id,campo)=>{ const el=document.getElementById(id);
+    if(el) el.addEventListener('change', e=>{ filtro[campo]=e.target.value; atualizarTabela(); }); };
+  liga('fStatus','status'); liga('fOrd','ordenar'); liga('fTipoCli','tipo');
+  liga('fCadastroCli','cadastro'); liga('fContratoCli','contrato');
+  liga('fSituacaoCli','situacao'); liga('fOrigemCli','origem');
   document.getElementById('btnNovo2').addEventListener('click', ()=>formCliente(null));
+  const bc=document.getElementById('btnConfCli'); if(bc) bc.addEventListener('click', conferenciaClientesNfe);
+  const bd=document.getElementById('btnDupCli'); if(bd) bd.addEventListener('click', duplicadosClientesModal);
+  const bs=document.getElementById('btnSebraeCli'); if(bs) bs.addEventListener('click', ()=>exportarSebrae('clientes'));
   atualizarTabela();
 }
 function atualizarTabela(){
-  document.getElementById('tabelaClientes').innerHTML = tabelaHTML();
-  const n = listaFiltrada().length;
-  document.getElementById('contagem').textContent = `${n} de ${db.clientes.length} cliente${db.clientes.length===1?'':'s'} exibido${n===1?'':'s'}`;
+  const tb=document.getElementById('tabelaClientes'); if(tb) tb.innerHTML = tabelaHTML();
+  const cards=document.getElementById('cardsClientes'); if(cards) cards.innerHTML = cardsClientesHTML();
+  const el=document.getElementById('contagem');
+  if(el){ const n = listaFiltrada().length;
+    el.textContent = `${n} de ${db.clientes.length} cliente${db.clientes.length===1?'':'s'} exibido${n===1?'':'s'}`; }
 }
 
 /* Clique global na área de conteúdo */
@@ -2964,6 +3290,12 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='os-comprovante') verComprovanteOS(id);
   else if(btn.dataset.act==='os-editar') formOrdem(id);
   else if(btn.dataset.act==='os-excluir') excluirOrdem(id);
+  else if(btn.dataset.act==='cli-ficha') fichaCliente(id);
+  else if(btn.dataset.act==='cli-orc') formOrcamento(null, id);
+  else if(btn.dataset.act==='cli-os') formOrdem(null, id);
+  else if(btn.dataset.act==='cli-contrato') formContrato(null, id);
+  else if(btn.dataset.act==='cli-visita') formAgendarVisita(id);
+  else if(btn.dataset.act==='cli-fup') formAgendarFollowup(null, id);
   else if(btn.dataset.act==='cli-zap') enviarClienteZap(id);
   else if(btn.dataset.act==='cli-fup-zap') enviarFollowupZap(id, true);
   else if(btn.dataset.act==='agenda-novo') formAgendarFollowup();
@@ -3161,6 +3493,193 @@ function excluirCliente(id){
   salvar(); render(); toast('Cliente excluído.');
 }
 
+
+/* =========================================================
+   FICHA 360 DO CLIENTE + CONFERÊNCIA NF-e + DUPLICADOS
+   ========================================================= */
+function enderecoClienteTexto(c){
+  const partes=[c.endereco, c.numero, c.bairro, [c.municipio,c.uf].filter(Boolean).join('/'), c.cep].filter(x=>String(x||'').trim());
+  return partes.join(', ');
+}
+function fichaCliente(id){
+  const c=buscarCli(id); if(!c) return;
+  const admin=souAdmin();
+  const v=vinculosCliente(id);
+  const faltas=faltasNfeCliente(c);
+  const doc=docCliente(c);
+  const contatos=(c.contatos||[]).slice().sort((a,b)=>String(b.data||'').localeCompare(String(a.data||''))).slice(0,8);
+  const linha=(titulo, itens, vazio, renderItem)=>`
+    <div class="ficha-sec"><h4>${titulo} <span class="mini">(${itens.length})</span></h4>
+    ${itens.length ? itens.slice(0,8).map(renderItem).join('') + (itens.length>8?`<div class="mini">… e mais ${itens.length-8}. Veja na tela própria.</div>`:'')
+      : `<div class="mini">${vazio}</div>`}</div>`;
+  abrirModal(`
+    <div class="modal-h"><h2>👤 ${esc(c.nome)}</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+        <div class="avatar" style="width:52px;height:52px;font-size:19px">${iniciais(c.nome)}</div>
+        <div style="flex:1;min-width:220px">
+          <div class="nm" style="font-size:17px">${esc(c.empresa||c.nome)}</div>
+          <div class="mt">${esc(c.telefone||'sem telefone')}${c.email?' · '+esc(c.email):''}</div>
+          <div class="mt">${doc?doc.rotulo+': '+esc(doc.valor):'sem CPF/CNPJ'}${c.ie?' · IE: '+esc(c.ie):''}</div>
+          <div class="mt">${esc(enderecoClienteTexto(c)||'sem endereço cadastrado')}</div>
+          <div style="margin-top:7px;display:flex;flex-wrap:wrap;gap:5px">${badgeStatus(c.status)} ${selosClienteHTML(c, admin)}</div>
+        </div>
+      </div>
+      <div class="cc-acoes" style="margin:14px 0">
+        <button class="btn ghost sm" data-ficha="zap">💬 WhatsApp</button>
+        <button class="btn ghost sm" data-ficha="modelo">📝 Modelo</button>
+        <button class="btn ghost sm" data-ficha="orc">🧾 Novo orçamento</button>
+        <button class="btn ghost sm" data-ficha="os">🛠️ Nova OS</button>
+        <button class="btn ghost sm" data-ficha="contrato">🔁 Novo contrato</button>
+        <button class="btn ghost sm" data-ficha="visita">📍 Agendar visita</button>
+        <button class="btn ghost sm" data-ficha="fup">⏰ Follow-up</button>
+        <button class="btn ghost sm" data-ficha="historico">🗒️ Registrar contato</button>
+        <button class="btn primary sm" data-ficha="editar">✏️ Editar cadastro</button>
+      </div>
+      ${faltas.length?`<div class="card alerta-card" style="margin-bottom:14px"><div class="card-b">
+        <b>⚠️ Cadastro incompleto para NF-e</b>
+        <div class="mini" style="margin:5px 0 9px">Falta: ${esc(faltas.join(', '))}. Complete para a nota sair sem rejeição.</div>
+        <button class="btn primary sm" data-ficha="editar">Completar cadastro</button></div></div>`
+        :'<div class="mini" style="margin-bottom:14px">✅ Cadastro completo para emissão de NF-e.</div>'}
+      <div class="grid-stats" style="margin-bottom:14px">
+        ${stat('Aprovado em orçamentos', brl(v.aprovado), '🧾')}
+        ${stat('Recebido', brl(v.recebido), '💵')}
+        ${stat('Em aberto', brl(v.emAberto), '⏳', v.emAberto>0)}
+        ${stat('Contratos ativos/mês', brl(v.mensalContratos), '🔁')}
+        ${admin?stat('Boletos vencidos', brl(v.boletoVencido), '🚨', v.boletoVencido>0):stat('Ordens de serviço', v.ordens.length, '🛠️')}
+      </div>
+      <div class="mini" style="margin-bottom:12px">
+        Cliente desde ${c.criadoEm?fmtData(String(c.criadoEm).slice(0,10)):'—'}
+        ${c.origem?' · origem: '+esc(c.origem):''}${c.tipoCliente?' · tipo: '+esc(c.tipoCliente):''}
+        ${c.aniversario?' · 🎂 '+fmtData(c.aniversario):''}
+        ${c.followup&&c.followup.data?' · próximo follow-up: '+fmtData(c.followup.data)+(c.followup.nota?' — '+esc(c.followup.nota):''):''}
+        ${c.notas?'<br>📝 '+esc(c.notas):''}
+      </div>
+      <div class="ficha-grid">
+        ${linha('🧾 Orçamentos', v.orcamentos, 'Nenhum orçamento ainda.', o=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(o.numero||'Orçamento')}</div>
+          <div class="mt">${o.data?fmtData(o.data):''} · ${brl(totalOrc(o))}</div></div>
+          <div class="end">${badgeOrc(o.status)}<button class="btn ghost sm" data-ficha-item="orc" data-id="${o.id}">Abrir</button></div></div>`)}
+        ${linha('🛠️ Ordens de serviço', v.ordens, 'Nenhuma OS ainda.', o=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(o.numero||'OS')}</div>
+          <div class="mt">${esc(o.descricao||'')} · ${brl(totalOS(o))}</div></div>
+          <div class="end"><span class="selo info">${esc(statusOS(o.status).label)}</span><button class="btn ghost sm" data-ficha-item="os" data-id="${o.id}">Abrir</button></div></div>`)}
+        ${linha('🔁 Contratos mensais', v.contratos, 'Nenhum contrato mensal.', x=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(x.descricao||'Contrato mensal')}</div>
+          <div class="mt">${brl(valorMensalContrato(x))}/mês${x.proximoVenc?' · vence '+fmtData(x.proximoVenc):''}</div></div>
+          <div class="end">${statusContratoSelo(x.status)}<button class="btn ghost sm" data-ficha-item="contrato" data-id="${x.id}">Abrir</button></div></div>`)}
+        ${linha('📄 Contratos de serviço', v.contratosServico, 'Nenhum contrato de serviço.', x=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(x.numero||'Contrato')}</div>
+          <div class="mt">${esc(x.descricao||x.titulo||'')}</div></div>
+          <div class="end"><button class="btn ghost sm" data-ficha-item="ct" data-id="${x.id}">Abrir</button></div></div>`)}
+        ${admin?linha('🧾 Boletos (Inter)', v.boletos, 'Nenhum boleto vinculado.', b=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${brl(b.valor)}${b.descricao?' · '+esc(b.descricao):''}</div>
+          <div class="mt">vencimento ${b.vencimento?fmtData(b.vencimento):'—'}${b.nossoNumero?' · nosso nº '+esc(b.nossoNumero):''}</div></div>
+          <div class="end">${seloBoleto(b)}<button class="btn ghost sm" data-ficha-item="boleto" data-id="${b.id}">Abrir</button></div></div>`):''}
+        ${linha('🗒️ Últimos contatos', contatos, 'Nenhum contato registrado.', t=>`
+          <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(t.tipo||'Contato')}</div>
+          <div class="mt">${esc(t.resumo||'Sem observação.')}</div></div>
+          <div class="end"><span class="mt">${t.data?fmtDT(t.data):''}</span></div></div>`)}
+      </div>
+    </div>
+    <div class="modal-f"><button type="button" class="btn ghost" data-fechar>Fechar</button></div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  modal.querySelectorAll('[data-ficha]').forEach(b=>b.onclick=()=>{
+    const a=b.dataset.ficha; fecharModal();
+    if(a==='zap') enviarClienteZap(id);
+    else if(a==='modelo') menuMensagens({cliente:c.nome, data:fmtData(hojeISO()), whats:()=>telZap(c.telefone)});
+    else if(a==='orc') formOrcamento(null, id);
+    else if(a==='os') formOrdem(null, id);
+    else if(a==='contrato') formContrato(null, id);
+    else if(a==='visita') formAgendarVisita(id);
+    else if(a==='fup') formAgendarFollowup(null, id);
+    else if(a==='historico') formHistorico(id);
+    else if(a==='editar') formCliente(id);
+  });
+  modal.querySelectorAll('[data-ficha-item]').forEach(b=>b.onclick=()=>{
+    const tipo=b.dataset.fichaItem, itemId=b.dataset.id; fecharModal();
+    if(tipo==='orc') verOrc(itemId);
+    else if(tipo==='os') verOrdem(itemId);
+    else if(tipo==='contrato') formContrato(itemId);
+    else if(tipo==='ct') verContrato(itemId);
+    else if(tipo==='boleto' && souAdmin()) formBoleto(itemId);
+  });
+}
+function conferenciaClientesNfe(){
+  const incompletos=db.clientes.filter(c=>!clienteProntoNfe(c))
+    .sort((a,b)=>faltasNfeCliente(b).length-faltasNfeCliente(a).length || ordenarPorNome(a,b));
+  const prontos=db.clientes.length-incompletos.length;
+  abrirModal(`
+    <div class="modal-h"><h2>🧾 Conferência de clientes para NF-e</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:12px"><b>${prontos}</b> cliente(s) prontos e <b>${incompletos.length}</b> incompletos.
+      Complete CPF/CNPJ, endereço, número, bairro, município/UF/CEP, código IBGE e IE (PJ) para a NF-e não ser rejeitada.
+      No cadastro, buscar pelo CEP ou CNPJ preenche boa parte sozinho.</p>
+      ${incompletos.length?incompletos.map(c=>`
+        <div class="linha-lista">
+          <div class="avatar">${iniciais(c.nome)}</div>
+          <div style="flex:1;min-width:0"><div class="nm">${esc(c.nome)}${c.empresa?' · '+esc(c.empresa):''}</div>
+          <div class="mt">Falta: ${esc(faltasNfeCliente(c).join(', '))}</div></div>
+          <button class="btn primary sm" data-completar="${c.id}">Completar</button>
+        </div>`).join('')
+        :'<div class="vazio"><span class="big">✅</span>Todos os clientes estão completos para NF-e.</div>'}
+    </div>
+    <div class="modal-f">
+      ${souAdmin()?'<button type="button" class="btn ghost" id="confSebraeCli">⬇️ Exportar p/ Sebrae</button>':''}
+      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+    </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  modal.querySelectorAll('[data-completar]').forEach(b=>b.onclick=()=>{ fecharModal(); formCliente(b.dataset.completar); });
+  const bs=document.getElementById('confSebraeCli');
+  if(bs) bs.onclick=()=>exportarSebrae('clientes');
+}
+function resumoDuplicadoHTML(c){
+  const v=vinculosCliente(c.id);
+  return `<div style="flex:1;min-width:200px;border:1px solid var(--borda);border-radius:10px;padding:10px">
+    <div class="nm">${esc(c.nome)}</div>
+    <div class="mt">${esc(c.empresa||'Sem empresa')} · ${esc(c.telefone||'sem telefone')}</div>
+    <div class="mt">${docCliente(c)?docCliente(c).rotulo+' '+esc(docCliente(c).valor):'sem documento'} · ${esc([c.municipio,c.uf].filter(Boolean).join('/')||'sem cidade')}</div>
+    <div class="mt">${v.orcamentos.length} orçamento(s) · ${v.ordens.length} OS · ${v.contratos.length} contrato(s) · ${(c.contatos||[]).length} contato(s)</div>
+    <div class="mt">${clienteProntoNfe(c)?'✅ NF-e pronta':'⚠️ falta '+esc(faltasNfeCliente(c).join(', '))}</div>
+  </div>`;
+}
+function duplicadosClientesModal(){
+  const pares=duplicadosClientes();
+  abrirModal(`
+    <div class="modal-h"><h2>👥 Possíveis clientes duplicados</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:12px">Confira cada par. Ao mesclar, o cadastro mantido recebe os dados que faltam, o histórico de contatos/visitas é unido e
+      orçamentos, OS, contratos e boletos passam para ele. Um <b>backup interno</b> é criado antes. Nada é apagado sem você confirmar.</p>
+      ${pares.length?pares.map((par,i)=>`
+        <div class="card" style="margin-bottom:12px"><div class="card-b">
+          <div style="margin-bottom:9px"><span class="selo vence">⚠️ ${esc(par.motivos.join(' · '))}</span></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">${resumoDuplicadoHTML(par.a)}${resumoDuplicadoHTML(par.b)}</div>
+          <div class="cc-acoes" style="margin-top:10px">
+            <button class="btn primary sm" data-mesclar="${par.a.id}|${par.b.id}">Manter “${esc(par.a.nome)}” e mesclar</button>
+            <button class="btn ghost sm" data-mesclar="${par.b.id}|${par.a.id}">Manter “${esc(par.b.nome)}” e mesclar</button>
+            <button class="btn ghost sm" data-verdup="${par.a.id}">Ver ficha A</button>
+            <button class="btn ghost sm" data-verdup="${par.b.id}">Ver ficha B</button>
+          </div>
+        </div></div>`).join('')
+        :'<div class="vazio"><span class="big">✅</span>Nenhum duplicado encontrado por documento, telefone, e-mail ou nome parecido.</div>'}
+    </div>
+    <div class="modal-f"><button type="button" class="btn ghost" data-fechar>Fechar</button></div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  modal.querySelectorAll('[data-verdup]').forEach(b=>b.onclick=()=>fichaCliente(b.dataset.verdup));
+  modal.querySelectorAll('[data-mesclar]').forEach(b=>b.onclick=()=>{
+    const [manterId, removerId]=b.dataset.mesclar.split('|');
+    const manter=buscarCli(manterId), remover=buscarCli(removerId);
+    if(!manter||!remover) return;
+    if(!confirm(`Mesclar os cadastros?\n\nManter: ${manter.nome}\nIncorporar e remover: ${remover.nome}\n\nHistórico e vínculos serão unidos no cadastro mantido. Um backup interno será criado antes.`)) return;
+    salvarBackupInterno('Antes de mesclar cliente duplicado');
+    const r=mesclarClientes(manterId, removerId);
+    if(!r.ok){ toast('Não foi possível mesclar: '+r.motivo,'erro'); return; }
+    salvar(); render();
+    toast(`✅ Cadastros mesclados em “${manter.nome}” (${r.reapontados} vínculo(s) reapontado(s)). Backup em Dados.`,'ok');
+    duplicadosClientesModal();
+  });
+}
+
 /* =========================================================
    FORMULÁRIO DE CLIENTE
    ========================================================= */
@@ -3218,6 +3737,14 @@ function formCliente(id, etapaPre){
               ${ORIGENS.map(o=>`<option ${v.origem===o?'selected':''}>${o}</option>`).join('')}
             </select>
           </div>
+          <div class="campo"><label>Tipo de cliente</label>
+            <select name="tipoCliente">
+              <option value="">— Não informado —</option>
+              ${TIPOS_CLIENTE.map(t=>`<option ${v.tipoCliente===t?'selected':''}>${t}</option>`).join('')}
+            </select>
+          </div>
+          <div class="campo"><label>Tags <span class="mini">(separadas por vírgula)</span></label><input name="tags" maxlength="160" value="${esc(tagsCliente(v).join(', '))}" placeholder="Ex.: CFTV, condomínio, VIP"></div>
+          <div class="campo"><label>Aniversário <span class="mini">(opcional)</span></label><input type="date" name="aniversario" value="${esc(v.aniversario||'')}"></div>
           <div class="campo"><label>Etapa do funil</label>
             <select name="status">${STAGES.map(s=>`<option value="${s.id}" ${v.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select>
           </div>
@@ -3356,10 +3883,19 @@ function formCliente(id, etapaPre){
       uf: String(f.get('uf')||'').trim().toUpperCase(),
       codMun: String(f.get('codMun')||'').replace(/\D/g,'').slice(0,7),
       origem: String(f.get('origem')||''),
+      tipoCliente: String(f.get('tipoCliente')||''),
+      tags: String(f.get('tags')||'').split(',').map(t=>t.trim()).filter(Boolean),
+      aniversario: String(f.get('aniversario')||''),
       status: String(f.get('status')||'novo'),
       notas: String(f.get('notas')||'').trim(),
       followup: null
     };
+    const avisosDoc=[];
+    if(dados.cpf && !cpfValidoCli(dados.cpf)) avisosDoc.push('CPF parece inválido');
+    if(dados.cnpj && !cnpjValidoCli(dados.cnpj)) avisosDoc.push('CNPJ parece inválido');
+    if(dados.cep && digCli(dados.cep).length!==8) avisosDoc.push('CEP deve ter 8 dígitos');
+    if(dados.codMun && dados.codMun.length!==7) avisosDoc.push('cód. IBGE deve ter 7 dígitos');
+    if(avisosDoc.length && !confirm('Confira: '+avisosDoc.join('; ')+'.\nSalvar mesmo assim?')) return;
     const fd = String(f.get('fup_data')||'');
     if(fd){
       dados.followup = {
@@ -4603,7 +5139,7 @@ function agendaEscolherData(id){
     toast(`Follow-up reagendado para ${fmtData(nova)}.`);
   };
 }
-function formAgendarFollowup(dataPre){
+function formAgendarFollowup(dataPre, clientePreId){
   const clientes = db.clientes.slice().sort(ordenarPorNome);
   if(!clientes.length){ toast('Cadastre um cliente primeiro.','erro'); return; }
   abrirModal(`
@@ -4612,7 +5148,7 @@ function formAgendarFollowup(dataPre){
         <div class="campo full"><label>Cliente * <span class="req">*</span></label>
           <select name="clienteId" required>
             <option value="">— Selecione —</option>
-            ${clientes.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.empresa?' — '+esc(c.empresa):''}</option>`).join('')}
+            ${clientes.map(c=>`<option value="${c.id}" ${clientePreId===c.id?'selected':''}>${esc(c.nome)}${c.empresa?' — '+esc(c.empresa):''}</option>`).join('')}
           </select></div>
         <div class="campo"><label>Data</label><input type="date" name="data" value="${dataPre||proximos7dias()}" required></div>
         <div class="campo"><label>Prioridade</label>
@@ -5009,11 +5545,11 @@ function itemOrcHTML(it){
 }
 
 /* ---------- Formulário de orçamento ---------- */
-function formOrcamento(id){
+function formOrcamento(id, clientePreId){
   const o = id ? buscarOrc(id) : null;
   if(id && !o) return;
   const v = o ? JSON.parse(JSON.stringify(o)) : {
-    id:null, numero:'', clienteId:'', clienteNome:'', data:hojeISO(),
+    id:null, numero:'', clienteId:clientePreId||'', clienteNome:'', data:hojeISO(),
     validade:'', status:'rascunho', desconto:0, frete:0, obs:'', itens:[]
   };
   if(!Array.isArray(v.itens) || !v.itens.length) v.itens = [novoItemOrc()];
@@ -6903,11 +7439,12 @@ function exportarSebrae(tipo){
     if(!lista.length){ toast('Nenhum cliente cadastrado para exportar.','erro'); return; }
     baixarCSV('sebrae-clientes-'+hojeISO()+'.csv',
       ['Nome/Razão social','Nome fantasia/Empresa','CPF/CNPJ','Inscrição estadual','Endereço','Município','UF','CEP','Telefone','E-mail','Ativo'],
-      lista.map(c=>[c.nome||'', c.empresa||'', soDig(c.cnpj||c.cpf||''), c.ie||'', c.endereco||'',
+      lista.map(c=>[c.nome||'', c.empresa||'', soDig(c.cnpj||c.cpf||''), c.ie||'',
+        [c.endereco, c.numero, c.bairro].filter(x=>String(x||'').trim()).join(', '),
         c.municipio||'', String(c.uf||'').toUpperCase(), soDig(c.cep||''), c.telefone||'', c.email||'', 'Sim']));
-    const semDoc = lista.filter(c=>!soDig(c.cnpj||c.cpf||'')).length;
+    const semDoc = lista.filter(c=>!clienteProntoNfe(c)).length;
     auditar('sebrae', 'Planilha de clientes exportada para o Emissor Sebrae ('+lista.length+' itens)');
-    toast('Planilha de clientes baixada ('+lista.length+' clientes'+(semDoc?'; ⚠️ '+semDoc+' sem CPF/CNPJ':'')+').','ok');
+    toast('Planilha de clientes baixada ('+lista.length+' clientes'+(semDoc?'; ⚠️ '+semDoc+' incompleto(s) p/ NF-e — veja Clientes › Conferência NF-e':'')+').','ok');
   }
 }
 /* Dados normalizados da nota a partir de orçamento ou OS */
@@ -7412,12 +7949,12 @@ function atualizarTabelaOS(){
   if(c) c.textContent = `${listaOSFiltrada().length} de ${listaOrdens().length} ordem(ns)`;
 }
 
-function formOrdem(id){
+function formOrdem(id, clientePreId){
   const os = id ? buscarOrdem(id) : null;
   if(id && !os) return;
   const idOSForm=os?os.id:uid();
   const v = os ? JSON.parse(JSON.stringify(os)) : {
-    id:null, numero:'', clienteId:'', clienteNome:'', orcamentoId:'', data:hojeISO(),
+    id:null, numero:'', clienteId:clientePreId||'', clienteNome:'', orcamentoId:'', data:hojeISO(),
     status:'aberta', valor:0, descricao:'', responsavel:'', fornecedorId:'', prazo:'', obs:'', checklist:[], itens:[]
   };
   if(!Array.isArray(v.checklist)) v.checklist = [];
@@ -10621,11 +11158,11 @@ function formReciboMensalContrato(id){
     imprimirDoc(html);
   });
 }
-function formContrato(id){
+function formContrato(id, clientePreId){
   const c = id ? (db.contratos||[]).find(x=>x.id===id) : null;
   if(id && !c) return;
   const v = c ? normalizarContrato(JSON.parse(JSON.stringify(c)))
-    : {id:null, clienteId:'', clienteNome:'', descricao:'Manutenção mensal', valor:'', inicio:hojeISO(),
+    : {id:null, clienteId:clientePreId||'', clienteNome:'', descricao:'Manutenção mensal', valor:'', inicio:hojeISO(),
        proximoVenc:'', fimVigencia:'', diaVenc:10, cicloMeses:1, reajustePct:0, proximoReajuste:'',
        formaPagamento:'Boleto', renovacaoAutomatica:false, status:'ativo', obs:''};
   const diasOpts=[...Array(28)].map((_,i)=>i+1);

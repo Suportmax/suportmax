@@ -1797,3 +1797,17 @@ body.tema-escuro .estoque-input{background:#0d1728;color:#e2e8f0}
   .cont-linha .end{margin-left:32px;align-items:flex-start;text-align:left}
   .cont-linha .end span{justify-content:flex-start!important}
 }
+
+/* ---------- Clientes: cards (mobile), ficha 360 ---------- */
+.cli-cards{display:none;flex-direction:column;gap:12px;margin-bottom:16px}
+.cli-card .nm{font-weight:700}
+.ficha-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.ficha-sec{border:1px solid var(--borda);border-radius:12px;padding:12px 14px;background:var(--painel);min-width:0}
+.ficha-sec h4{margin:0 0 8px;font-size:13.5px}
+.ficha-sec .linha-lista{padding:8px 4px}
+body.tema-escuro .ficha-sec{background:#0d1728}
+@media (max-width:760px){
+  .cli-cards{display:flex}
+  .tabela-clientes{display:none}
+  .ficha-grid{grid-template-columns:1fr}
+}
