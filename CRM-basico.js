@@ -2330,6 +2330,7 @@ document.getElementById('view').addEventListener('click', e=>{
     toast(`Orçamento ${o.numero||''} devolvido para a lista de orçamentos.`);
   }
   else if(btn.dataset.act==='os-ver') verOrdem(id);
+  else if(btn.dataset.act==='os-pdf-zap') enviarPdfOSZap(id);
   else if(btn.dataset.act==='os-venda') converterOSemVenda(id);
   else if(btn.dataset.act==='os-comprovante') verComprovanteOS(id);
   else if(btn.dataset.act==='os-editar') formOrdem(id);
@@ -5132,6 +5133,7 @@ function gerarPdfOrc(o){
 
   pdf.setProperties({title:`Orçamento ${o.numero||''}`});
   const em = db.emissor || emissorVazio();
+  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',margem,y,46,46*248/600); y += 46*248/600 + 3; }catch(e){ console.warn('Logo nao desenhado no PDF.',e); }
   const cli = buscarCli(o.clienteId) || {};
   escrever(em.nome||MARCA_NOME,{tamanho:13,negrito:true});
   [em.endereco,em.telefone&&`Tel.: ${em.telefone}`,em.email,em.doc].filter(Boolean).forEach((d)=>escrever(d,{tamanho:8}));
@@ -5277,6 +5279,117 @@ function enviarPdfOrcZap(id){
   if(janela) janela.opener = null;
   toast('PDF baixado. Anexe o arquivo à conversa no WhatsApp antes de enviar.');
 }
+
+/* ===== PDF da ordem de serviço (com logo) para WhatsApp ===== */
+function gerarPdfOS(os){
+  const JsPDF = window.jspdf && window.jspdf.jsPDF;
+  if(!JsPDF) throw new Error('O gerador de PDF não foi carregado. Verifique sua conexão e tente novamente.');
+  const pdf = new JsPDF({unit:'mm',format:'a4'});
+  const margem = 14, largura = pdf.internal.pageSize.getWidth(), altura = pdf.internal.pageSize.getHeight();
+  const larguraConteudo = largura - margem*2, limite = altura - margem;
+  let y = margem;
+  function garantir(espaco){ if(y+espaco>limite){ pdf.addPage(); y=margem; pdf.setFont('helvetica','bold'); pdf.setFontSize(10); pdf.text(`Ordem de serviço ${os.numero||''} — continuação`,margem,y); y+=8; } }
+  function escrever(texto,opcoes){
+    const c=opcoes||{}, tam=c.tamanho||9, alt=c.alturaLinha||4.5;
+    pdf.setFont('helvetica',c.negrito?'bold':'normal'); pdf.setFontSize(tam);
+    pdf.splitTextToSize(String(texto||''),c.largura||larguraConteudo).forEach(l=>{ garantir(alt); pdf.text(l,c.x===undefined?margem:c.x,y,c.alinhamento?{align:c.alinhamento}:undefined); y+=alt; });
+    if(c.espacoDepois) y+=c.espacoDepois;
+  }
+  function secao(t){ garantir(11); y+=2; pdf.setFont('helvetica','bold'); pdf.setFontSize(10); pdf.text(t,margem,y); y+=6; }
+  function linha(){ garantir(5); pdf.setDrawColor(203,213,225); pdf.line(margem,y,largura-margem,y); y+=5; }
+  pdf.setProperties({title:`Ordem de serviço ${os.numero||''}`});
+  const em = db.emissor || emissorVazio();
+  const cli = buscarCli(os.clienteId) || {};
+  try{ pdf.addImage(LOGO_DATA_URI,'JPEG',margem,y,46,46*248/600); y += 46*248/600 + 3; }catch(e){ console.warn('Logo nao desenhado no PDF.',e); }
+  escrever(em.nome||MARCA_NOME,{tamanho:13,negrito:true});
+  [em.endereco,em.telefone&&`Tel.: ${em.telefone}`,em.email,em.doc].filter(Boolean).forEach(d=>escrever(d,{tamanho:8}));
+  y+=2;
+  escrever('ORDEM DE SERVIÇO',{tamanho:17,negrito:true});
+  const st=(STATUS_OS.find(s=>s.id===os.status)||{}).label||os.status||'';
+  escrever(`Nº ${os.numero||'—'}   Abertura: ${fmtData(os.data)}${os.prazo?`   Prazo: ${fmtData(os.prazo)}`:''}${st?`   Status: ${st}`:''}`,{tamanho:9});
+  linha();
+  secao('DADOS DO CLIENTE');
+  escrever(cli.nome||nomeClienteOrdem(os),{negrito:true});
+  if(cli.empresa) escrever(`Empresa: ${cli.empresa}`);
+  const documento = docCliente(cli);
+  if(documento) escrever(`${documento.rotulo}: ${documento.valor}`);
+  if(cli.telefone) escrever(`Telefone: ${cli.telefone}`);
+  if(cli.email) escrever(`E-mail: ${cli.email}`);
+  if(os.responsavel) escrever(`Responsável: ${os.responsavel}`);
+  y+=3;
+  const itens = itensOS(os);
+  if(itens.length){
+    secao('ITENS / SERVIÇOS');
+    const colQtd=margem+118, colUnit=margem+150, colTotal=largura-margem;
+    pdf.setFont('helvetica','bold'); pdf.setFontSize(8);
+    pdf.text('DESCRIÇÃO',margem,y); pdf.text('QTDE',colQtd,y,{align:'right'});
+    pdf.text('VLR UNIT.',colUnit,y,{align:'right'}); pdf.text('VLR TOTAL',colTotal,y,{align:'right'});
+    y+=5; linha();
+    itens.forEach(item=>{
+      const dv=itemDescV(item);
+      const desc=`${item.desc||'—'}${dv>0?` (desconto: - ${brl(dv)})`:''}`;
+      pdf.setFont('helvetica','normal'); pdf.setFontSize(8);
+      const linhas=pdf.splitTextToSize(desc,104);
+      garantir(5);
+      pdf.text(linhas[0],margem,y);
+      pdf.text(String(Number(item.qtd)||0),colQtd,y,{align:'right'});
+      pdf.text(brl(item.unit),colUnit,y,{align:'right'});
+      pdf.text(brl(itemTotal(item)),colTotal,y,{align:'right'});
+      y+=4.5;
+      linhas.slice(1).forEach(l=>{ garantir(4.5); pdf.text(l,margem,y); y+=4.5; });
+      y+=1;
+    });
+    linha();
+  }
+  if(os.descricao){ secao('SERVIÇO'); escrever(os.descricao,{tamanho:9}); }
+  const pr=osProgresso(os);
+  if(pr.total){ secao(`CHECKLIST (${pr.feito}/${pr.total})`); (os.checklist||[]).forEach(i=>escrever(`${i.feito?'[x]':'[ ]'} ${i.tarefa}`,{tamanho:9})); }
+  if(os.obs){ secao('OBSERVAÇÕES'); escrever(os.obs,{tamanho:9}); }
+  y+=2;
+  if(itens.length){ garantir(5); pdf.setFont('helvetica','normal'); pdf.setFontSize(9); pdf.text('Subtotal dos itens',margem,y); pdf.text(brl(subtotalOS(os)),largura-margem,y,{align:'right'}); y+=5; }
+  if(valorServicoOS(os)>0){ garantir(5); pdf.setFont('helvetica','normal'); pdf.setFontSize(9); pdf.text(itens.length?'Serviço avulso':'Valor do serviço',margem,y); pdf.text(brl(valorServicoOS(os)),largura-margem,y,{align:'right'}); y+=5; }
+  garantir(8); pdf.setFont('helvetica','bold'); pdf.setFontSize(12);
+  pdf.text('TOTAL DA OS',margem,y); pdf.text(brl(totalOS(os)),largura-margem,y,{align:'right'}); y+=9;
+  if(vendaDaOS(os)) escrever(`Vendida em ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${os.venda.forma}`:''}${os.venda.numero?` · pedido nº ${os.venda.numero}`:''}`,{tamanho:9,espacoDepois:4});
+  escrever(os.assinaturaCliente?`Assinado pelo cliente${os.assinaturaData?` em ${fmtData(os.assinaturaData)}`:''}.`:'Assinatura do cliente: ____________________________________',{tamanho:9});
+  escrever('Responsável técnico: ____________________________________',{tamanho:9,espacoDepois:4});
+  [em.telefone,em.email,em.site].filter(Boolean).forEach(d=>escrever(d,{tamanho:8}));
+  return pdf;
+}
+function enviarPdfOSZap(id){
+  const os = buscarOrdem(id); if(!os) return;
+  const nome = `ordem-de-servico-${String(os.numero||os.id||'documento').replace(/[^\w-]/g,'-')}.pdf`;
+  let blob, arquivo;
+  try{
+    blob = gerarPdfOS(os).output('blob');
+    if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
+  }catch(e){
+    console.error('Erro ao gerar PDF da OS:',e);
+    toast(e&&e.message?e.message:'Não foi possível gerar o PDF da ordem de serviço.','erro');
+    return;
+  }
+  if(arquivo && navigator.share && navigator.canShare){
+    let pode=false;
+    try{ pode=navigator.canShare({files:[arquivo]}); }catch(e){ console.error('Erro ao verificar compartilhamento de PDF:',e); }
+    if(pode){
+      try{
+        return navigator.share({files:[arquivo],title:`Ordem de serviço ${os.numero||''}`,text:`Segue a ordem de serviço ${os.numero||''} no valor de ${brl(totalOS(os))}.`})
+          .then(()=>toast('PDF compartilhado. Selecione o WhatsApp para enviar.'))
+          .catch(e=>{ if(e&&e.name==='AbortError') return; console.error('Erro ao compartilhar PDF da OS:',e); toast(e&&e.message?`Não foi possível compartilhar o PDF: ${e.message}`:'Não foi possível compartilhar o PDF.','erro'); });
+      }catch(e){ console.error('Erro ao compartilhar PDF da OS:',e); toast('Não foi possível compartilhar o PDF.','erro'); }
+      return;
+    }
+  }
+  baixarBlob(blob,nome);
+  const cli = buscarCli(os.clienteId);
+  let tel = String((cli&&cli.telefone)||'').replace(/\D/g,'');
+  if(tel && tel.length<=11) tel='55'+tel;
+  const msg = `Olá! Segue a ordem de serviço *${os.numero||''}* no valor de *${brl(totalOS(os))}*.`;
+  const janela = window.open((tel?`https://wa.me/${tel}?text=`:'https://wa.me/?text=')+encodeURIComponent(msg),'_blank');
+  if(janela) janela.opener=null;
+  toast('PDF baixado. Anexe o arquivo à conversa no WhatsApp antes de enviar.');
+}
+
 function excluirOrc(id){
   const o = buscarOrc(id); if(!o) return;
   if(!confirm(`Excluir o orçamento ${o.numero}? Essa ação não pode ser desfeita.`)) return;
@@ -5796,6 +5909,7 @@ function tabelaOSHTML(){
           ? `<button class="icon-btn" title="Ver comprovante da venda" data-act="os-comprovante" data-id="${os.id}">🧾</button>`
           : `<button class="icon-btn" title="Converter em venda" data-act="os-venda" data-id="${os.id}">💰</button>`}
         ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="os-sebrae" data-id="${os.id}">🧾</button>`:''}
+        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF da OS no WhatsApp" data-act="os-pdf-zap" data-id="${os.id}">📄</button>
         <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${os.id}">👁️</button>
         <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${os.id}">✏️</button>
         <button class="icon-btn del" title="Excluir" data-act="os-excluir" data-id="${os.id}">🗑️</button>
@@ -5826,6 +5940,7 @@ function cardsOSHTML(){
       <label class="mobile-record-status"><span>Status</span><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" data-act="os-status" data-id="${id}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
       <div class="mobile-record-actions">
         <button class="btn sm primary" data-act="os-ver" data-id="${id}">👁️ Visualizar</button>
+        <button class="btn sm ghost" data-act="os-pdf-zap" data-id="${id}">📄 PDF no WhatsApp</button>
         <button class="btn sm ghost" data-act="os-editar" data-id="${id}">✏️ Editar</button>
         ${venda
           ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
@@ -6377,6 +6492,7 @@ async function verOrdem(id){
         : `<button type="button" class="btn primary" id="btnVendaOS">💰 Converter em venda</button>`}
       ${(typeof souAdmin==='function'&&souAdmin())?`<button type="button" class="btn ghost" id="btnSebraeOS">🧾 Enviar pro Sebrae</button>`:''}
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      <button type="button" class="btn ok" id="btnPdfZapOS">📄 Enviar PDF no WhatsApp</button>
       <button type="button" class="btn primary" id="btnPrintOS">🖨️ Imprimir</button>
     </div>`, true);
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
@@ -6388,6 +6504,7 @@ async function verOrdem(id){
   const btnSebraeOS = document.getElementById('btnSebraeOS');
   if(btnSebraeOS) btnSebraeOS.onclick = ()=>{ fecharModal(); formNotaFiscalOS(id); };
   document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(documento);
+  document.getElementById('btnPdfZapOS').onclick = ()=>enviarPdfOSZap(id);
 }
 async function excluirOrdem(id){
   const os = buscarOrdem(id); if(!os) return;
