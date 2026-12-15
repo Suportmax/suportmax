@@ -33,6 +33,7 @@ const TITULOS = {
   ordens:['Ordens de serviço','Acompanhe a execução dos serviços aprovados'],
   financeiro:['Financeiro','Contas a receber, pagamentos e fluxo de caixa'],
   faturamentos:['Faturamentos','Boletos emitidos no Inter Empresas — acesso somente do administrador'],
+  estoque:['Estoque completo','Produtos, quantidades e dados fiscais (NCM/CEST) para emissão correta de NF-e — somente administrador'],
   contratos:['Contratos e recorrência','Mensalidades, renovações e contratos ativos'],
   contratosServico:['Contratos de serviço','Documentos prontos para o cliente assinar e a venda fechar'],
   mensagens:['Mensagens','Modelos de texto prontos para WhatsApp e e-mail'],
@@ -44,6 +45,8 @@ const TITULOS = {
   dados:['Dados','Backup, importação e configurações']
 };
 
+/* Views somente do administrador: usuário comum não vê no menu nem acessa. */
+const VIEWS_ADMIN = ['dados','catalogo','faturamentos','estoque'];
 const STATUS_ORC = [
   {id:'rascunho', label:'Rascunho', cor:'#64748b'},
   {id:'enviado',  label:'Enviado',  cor:'#2563eb'},
@@ -275,6 +278,7 @@ let filtro = {busca:'', status:'todos', ordenar:'nome'};
 let filtroOrc = {busca:'', status:'todos', nf:'todos', venc:'todos', aba:'ativos'};
 let filtroOS = {busca:'', status:'todos', fornecedor:'', rapido:'todas'};
 let filtroCat = {busca:'', margem:'todos', ordem:'nome'};
+let filtroEstoque = {busca:'', filtro:'todos', fornecedor:'', ordem:'nome'};
 let filtroAgenda = {busca:'', periodo:'todos', prioridade:'todas', ordenar:'data', modo:'lista'};
 let filtroFunil = {busca:'', origem:'todas', prio:'todas', fup:'todos', ordem:'fup', esfriando:false, etapa:'', colapsados:{}, metaEditar:false, refModo:'hoje', refAno:new Date().getFullYear(), refMes:new Date().getMonth()+1};
 let calRef = null; /* mês exibido na visão de calendário (Date do 1º dia do mês) */
@@ -594,19 +598,26 @@ function estoqueMinimoDe(p){
 }
 function estoqueBaixo(p){ const e=estoqueDe(p), m=estoqueMinimoDe(p); return e!=null && e>0 && m!=null && e<=m; }
 function zerado(p){ const e=estoqueDe(p); return e!=null && e<=0; }
+/* Histórico de movimentação por produto (entrada/saída/ajuste), últimas 50. */
+function registrarHistoricoEstoque(p, tipo, de, para, motivo){
+  if(!p) return;
+  if(!Array.isArray(p.historicoEstoque)) p.historicoEstoque = [];
+  p.historicoEstoque.unshift({id:uid(), em:agoraDT(), tipo:tipo||'ajuste', de:(de==null?null:Number(de)), para:(para==null?null:Number(para)), motivo:String(motivo||'').slice(0,120)});
+  if(p.historicoEstoque.length>50) p.historicoEstoque.length = 50;
+}
 function baixarEstoque(itens){
   /* Baixa estoque dos produtos do catálogo ao aprovar/entregar um orçamento */
   (itens||[]).forEach(it=>{
     if(!it || it.tipo==='servico') return;
     const p = buscarProd(it.produtoId);
-    if(p && p.estoque!=null) p.estoque = Math.max(0, Number(p.estoque) - (Number(it.qtd)||0));
+    if(p && p.estoque!=null){ const antes=Number(p.estoque); p.estoque = Math.max(0, antes - (Number(it.qtd)||0)); if(p.estoque!==antes) registrarHistoricoEstoque(p,'saida',antes,p.estoque,'Baixa por venda/OS'); }
   });
 }
 function reporEstoque(itens){
   (itens||[]).forEach(it=>{
     if(!it || it.tipo==='servico') return;
     const p = buscarProd(it.produtoId);
-    if(p && p.estoque!=null) p.estoque = Number(p.estoque) + (Number(it.qtd)||0);
+    if(p && p.estoque!=null){ const antes=Number(p.estoque); p.estoque = antes + (Number(it.qtd)||0); if(p.estoque!==antes) registrarHistoricoEstoque(p,'entrada',antes,p.estoque,'Reposição por cancelamento/estorno'); }
   });
 }
 
@@ -2139,7 +2150,7 @@ document.querySelector('.nav').addEventListener('click', e=>{
   const b = e.target.closest('.nav-item');
   if(!b) return;
   if(b.hasAttribute('data-needs-admin') && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
-  if(['dados','catalogo','faturamentos'].includes(b.dataset.view) && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
+  if(VIEWS_ADMIN.includes(b.dataset.view) && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
   if(b.dataset.act==='produto-importar'){ fecharMenu(); abrirImportacaoNFeProdutos(); return; }
   const alvo = b.dataset.view;
   /* Ao abrir a agenda pelo sino, já mostra os follow-ups de hoje */
@@ -2223,7 +2234,7 @@ try{
 }catch(e){}
 
 function render(){
-  if(!souAdmin() && (view==='dados' || view==='catalogo' || view==='faturamentos')) view='painel';
+  if(!souAdmin() && VIEWS_ADMIN.includes(view)) view='painel';
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.view===view));
   document.querySelectorAll('.mobile-bottom-nav-item[data-view]').forEach(b=>{
     const ativo=b.dataset.view===view;
@@ -2256,6 +2267,8 @@ function render(){
 
   const pillBol = document.getElementById('pillBol');
   if(pillBol){ const nBol = souAdmin() ? listaBoletos().filter(b=>statusBoleto(b)==='vencido').length : 0; pillBol.style.display = nBol ? '' : 'none'; pillBol.textContent = nBol; }
+  const pillEst = document.getElementById('pillEstoque');
+  if(pillEst){ const nEst = souAdmin() ? produtosEstoqueBaixo().length : 0; pillEst.style.display = nEst ? '' : 'none'; pillEst.textContent = nEst; }
   const nCont = contratosVencendo(15).length;
   const pillContrato = document.getElementById('pillContrato');
   if(pillContrato){ pillContrato.style.display = nCont ? '' : 'none'; pillContrato.textContent = nCont; }
@@ -2269,6 +2282,9 @@ function render(){
     btnNovo.onclick = ()=>formOrdem(null);
   }else if(view==='catalogo'){
     btnNovo.textContent = '＋ Novo item';
+    btnNovo.onclick = ()=>formProduto(null);
+  }else if(view==='estoque'){
+    btnNovo.textContent = '＋ Novo produto';
     btnNovo.onclick = ()=>formProduto(null);
   }else if(view==='faturamentos'){
     btnNovo.textContent = '＋ Novo boleto';
@@ -2319,6 +2335,7 @@ function render(){
   else if(view==='agenda'){ el.innerHTML = htmlAgenda(); ligarAgenda(); }
   else if(view==='tarefas'){ el.innerHTML = htmlTarefas(); ligarTarefas(); }
   else if(view==='compras'){ el.innerHTML = htmlRequisicoesCompra(); ligarRequisicoesCompra(); }
+  else if(view==='estoque'){ el.innerHTML = htmlEstoque(); ligarEstoque(); }
   else if(view==='catalogo'){ el.innerHTML = htmlCatalogo(); ligarCatalogo(); }
   else if(view==='dados'){ el.innerHTML = htmlDados(); ligarDados(); }
   /* mantém os indicadores de nuvem em dia após redesenhar a tela */
@@ -2523,7 +2540,7 @@ function resumoMensalCard(){
       ${(osVencidas>0||osVencerHoje>0||estoqueBaixo.length)?`<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
         ${osVencidas>0?`<button class="btn sm danger" data-go="ordens"><span style="font-weight:800">🚨 ${osVencidas}</span> OS vencida(s)</button>`:''}
         ${osVencerHoje>0?`<button class="btn sm ghost" style="background:#fffbeb;border-color:#fde68a" data-go="ordens"><span style="font-weight:800;color:#b45309">⏰ ${osVencerHoje}</span> OS vencem hoje</button>`:''}
-        ${estoqueBaixo.length?`<button class="btn sm ghost" style="background:#fef2f2;border-color:#fecaca" data-go="catalogo"><span style="font-weight:800;color:#b91c1c">📦 ${estoqueBaixo.length}</span> produto(s) com estoque baixo</button>`:''}
+        ${estoqueBaixo.length?`<button class="btn sm ghost" style="background:#fef2f2;border-color:#fecaca" data-go="estoque"><span style="font-weight:800;color:#b91c1c">📦 ${estoqueBaixo.length}</span> produto(s) com estoque baixo</button>`:''}
       </div>`:''}
       ${meta>0?`<div style="margin-top:14px">
         <div style="display:flex;justify-content:space-between;font-size:12.6px;margin-bottom:5px">
@@ -8202,7 +8219,7 @@ function htmlCatalogo(){
     <button class="btn danger" id="btnEsvaziarCatalogo" type="button">🗑️ Esvaziar catálogo</button>
     <button class="btn ghost" id="btnImportarNFe">📥 Importar NF-e (XML)</button>
     <button class="btn ghost" id="btnImportarExcel">📊 Importar Excel/CSV</button>
-    <button class="btn primary" id="btnConferirNCM" type="button">🏷️ Conferência fiscal e estoque</button>
+    <button class="btn primary" id="btnConferirNCM" type="button">🏬 Estoque completo (NF-e)</button>
     <button class="btn ghost" type="button" data-act="sebrae-produtos" title="Planilha de produtos para importar no Emissor Sebrae">🧾 Sebrae: produtos</button>
     <button class="btn ghost" type="button" data-act="sebrae-servicos" title="Planilha de serviços para importar no Emissor Sebrae">🧾 Sebrae: serviços</button>
     <button class="btn primary" id="btnNovoItem">＋ Novo item</button>
@@ -8232,7 +8249,7 @@ function ligarCatalogo(){
   const btnImpExcel = document.getElementById('btnImportarExcel');
   if(btnImpExcel && !btnImpExcel.dataset.ligado){ btnImpExcel.dataset.ligado='1'; btnImpExcel.addEventListener('click', abrirImportacaoExcelProdutos); }
   const bE = document.getElementById('btnEsvaziarCatalogo'); if(bE && !bE.dataset.ligado){ bE.dataset.ligado='1'; bE.addEventListener('click', limparCatalogoProdutos); }
-  const bNCM = document.getElementById('btnConferirNCM'); if(bNCM && !bNCM.dataset.ligado){ bNCM.dataset.ligado='1'; bNCM.addEventListener('click', conferirFiscalEstoque); }
+  const bNCM = document.getElementById('btnConferirNCM'); if(bNCM && !bNCM.dataset.ligado){ bNCM.dataset.ligado='1'; bNCM.addEventListener('click', ()=>{ view='estoque'; render(); }); }
   const bNF = document.getElementById('btnNovoForn'); if(bNF && !bNF.dataset.ligado){ bNF.dataset.ligado='1'; bNF.addEventListener('click', ()=>formFornecedor(null)); }
   const tb = document.getElementById('tabelaCat');
   if(tb && !tb.dataset.delegado){
@@ -11782,17 +11799,17 @@ function souAdmin(){ return papelConfirmado && db.role === 'admin'; }
 function aplicarPermissoes(){
   const comum = !souAdmin();
   /* Contas "comum" não veem dados da empresa, fornecedores/custos nem apagar tudo */
-  document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
+  document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"], [data-view="estoque"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
   document.querySelectorAll('[data-needs-admin]').forEach(b=>{
-    /* Views admin-only (dados/catalogo/faturamentos) ficam ocultas para comum;
+    /* Views admin-only (VIEWS_ADMIN) ficam ocultas para comum;
        só botões de ação (produto-importar) aparecem travados. */
-    if(comum && ['dados','catalogo','faturamentos'].includes(b.dataset.view)){ b.style.display='none'; return; }
+    if(comum && VIEWS_ADMIN.includes(b.dataset.view)){ b.style.display='none'; return; }
     b.style.display='';
     b.classList.toggle('nav-item-locked',comum);
     b.setAttribute('aria-disabled',String(comum));
     b.title=comum?'Disponivel somente para perfil Administrador; confira crm_members no Supabase.':'';
   });
-  if(comum && (view==='dados' || view==='catalogo')) view = 'painel';
+  if(comum && VIEWS_ADMIN.includes(view)) view = 'painel';
 }
 function membroValidadoOffline(user){
   if(!user || navigator.onLine) return false;
@@ -14452,10 +14469,10 @@ const REGRAS_NCM = [
   [/teclado.*mouse|kit teclado/, '84716052', 'Teclados (kit: confirmar item predominante)'],
   [/mouse/, '84716053', 'Mouses'],
   [/teclado/, '84716052', 'Teclados'],
+  [/dvr|nvr|gravador de video|stand alone/, '85219000', 'Aparelhos de gravação/reprodução de vídeo'],
   [/kit cftv|kit camera|kit de cameras/, '85258914', 'Kit CFTV (confirmar desmembrar câmera/DVR/cabos)', {duvidoso:true}],
   [/webcam/, '85258929', 'Câmeras de vídeo (webcam)'],
   [/camera|cftv/, '85258914', 'Câmeras de televisão/CFTV'],
-  [/dvr|nvr|gravador de video|stand alone/, '85219000', 'Aparelhos de gravação/reprodução de vídeo'],
   [/interfone|videoporteiro/, '85176900', 'Aparelhos de comunicação (confirmar)'],
   [/headset|fone/, '85183000', 'Fones de ouvido'],
   [/caixa de som/, '85182200', 'Alto-falantes em caixa'],
@@ -14531,6 +14548,14 @@ const REGRAS_CEST = [
   [/^84145/, '2108800', 'Ventiladores (Anexo XX, item 88 — confirmar cooler)', true]
 ];
 function cestValido(c){ return /^\d{7}$/.test(soDig(c)); }
+const CSOSN_VALIDOS = ['101','102','103','201','202','203','300','400','500','900'];
+function gtinValido(g){
+  const d = soDig(g);
+  if(![8,12,13,14].includes(d.length)) return false;
+  let soma=0;
+  for(let i=d.length-2, mult=3;i>=0;i--, mult = mult===3?1:3) soma += Number(d[i])*mult;
+  return ((10 - (soma%10))%10)===Number(d[d.length-1]);
+}
 function sugerirCEST(ncm){
   const n = soDig(ncm);
   if(n.length!==8) return null;
@@ -14554,10 +14579,11 @@ function analiseFiscalProduto(p){
     if(cestAtual && !cestValido(cestAtual)) faltas.push('CEST inválido');
     else if(!cestAtual && sgCest) faltas.push('CEST');
     if(soDig(p.cfop).length!==4) faltas.push('CFOP');
-    if(!String(p.csosn||'').trim()) faltas.push('CSOSN');
-    if(p.origem==null || String(p.origem)==='') faltas.push('Origem');
+    if(!CSOSN_VALIDOS.includes(String(p.csosn||'').trim())) faltas.push('CSOSN');
+    if(!/^[0-8]$/.test(String(p.origem==null?'':p.origem).trim())) faltas.push('Origem');
     if(!String(p.un||'').trim()) faltas.push('Unidade');
     if(!String(p.codigo||'').trim()) faltas.push('Código');
+    if(String(p.gtin||'').trim() && !gtinValido(p.gtin)) faltas.push('GTIN inválido');
   }
   const estoque = estoqueDe(p), minimo = estoqueMinimoDe(p);
   return {
@@ -14575,7 +14601,8 @@ function analiseFiscalProduto(p){
     },
     estoque, minimo,
     estoqueStatus: estoque==null ? 'nao-definido' : (estoque<=0 ? 'zerado' : (minimo!=null && estoque<=minimo ? 'baixo' : 'ok')),
-    valorEstoque: estoque!=null && Number(p.custo)>0 ? estoque*Number(p.custo) : 0
+    valorEstoque: estoque!=null && Number(p.custo)>0 ? estoque*Number(p.custo) : 0,
+    valorVenda: estoque!=null && Number(p.preco)>0 ? estoque*Number(p.preco) : 0
   };
 }
 function resumoConferenciaFiscal(){
@@ -14585,6 +14612,7 @@ function resumoConferenciaFiscal(){
     total:produtos.length,
     servicos:todos.length-produtos.length,
     completos:produtos.filter(a=>a.completoFiscal).length,
+    incompletos:produtos.filter(a=>!a.completoFiscal).length,
     semNCM:produtos.filter(a=>a.faltas.includes('NCM')).length,
     semCEST:produtos.filter(a=>a.faltas.includes('CEST')||a.faltas.includes('CEST inválido')).length,
     semCFOP:produtos.filter(a=>a.faltas.includes('CFOP')).length,
@@ -14596,6 +14624,7 @@ function resumoConferenciaFiscal(){
     zerados:produtos.filter(a=>a.estoqueStatus==='zerado').length,
     baixos:produtos.filter(a=>a.estoqueStatus==='baixo').length,
     valorEstoque:produtos.reduce((s,a)=>s+a.valorEstoque,0),
+    valorVenda:produtos.reduce((s,a)=>s+a.valorVenda,0),
     analises:produtos
   };
 }
@@ -14613,8 +14642,18 @@ function aplicarConferenciaFiscal(selecoes){
     campoDigitos('ncm',sel.ncm,[8],'NCM');
     campoDigitos('cest',sel.cest,[7],'CEST');
     campoDigitos('cfop',sel.cfop,[4],'CFOP');
-    if(String(sel.csosn||'').trim() && String(p.csosn||'')!==String(sel.csosn).trim()) aplicar.csosn=String(sel.csosn).trim();
-    if(String(sel.origem??'')!=='' && String(p.origem??'')!==String(sel.origem)) aplicar.origem=String(sel.origem);
+    if(sel.gtin!=null && String(sel.gtin).trim()!==''){
+      if(!gtinValido(sel.gtin)) erros.push(`${p.nome}: GTIN/EAN inválido (dígito verificador).`);
+      else if(soDig(p.gtin)!==soDig(sel.gtin)) aplicar.gtin=soDig(sel.gtin);
+    }
+    if(String(sel.csosn||'').trim()){
+      if(!CSOSN_VALIDOS.includes(String(sel.csosn).trim())) erros.push(`${p.nome}: CSOSN inválido.`);
+      else if(String(p.csosn||'')!==String(sel.csosn).trim()) aplicar.csosn=String(sel.csosn).trim();
+    }
+    if(String(sel.origem??'')!==''){
+      if(!/^[0-8]$/.test(String(sel.origem).trim())) erros.push(`${p.nome}: Origem deve ser de 0 a 8.`);
+      else if(String(p.origem??'')!==String(sel.origem)) aplicar.origem=String(sel.origem);
+    }
     if(String(sel.un||'').trim() && String(p.un||'')!==String(sel.un).trim()) aplicar.un=String(sel.un).trim();
     if(String(sel.codigo||'').trim() && String(p.codigo||'')!==String(sel.codigo).trim()) aplicar.codigo=String(sel.codigo).trim();
     const campoNumero=(campo,valor,rotulo)=>{
@@ -14632,7 +14671,9 @@ function aplicarConferenciaFiscal(selecoes){
   if(!mudancas.length) return {aplicados:0, erros, backup:false};
   salvarBackupInterno('Antes da conferência fiscal/estoque');
   mudancas.forEach(({p,aplicar})=>{
+    const estoqueAntes = estoqueDe(p);
     Object.assign(p,aplicar);
+    if(aplicar.estoque!=null && aplicar.estoque!==estoqueAntes) registrarHistoricoEstoque(p,'ajuste',estoqueAntes,aplicar.estoque,'Conferência fiscal/estoque');
     if(aplicar.estoqueMinimo!=null) p.estoqueMin=aplicar.estoqueMinimo;
     if(aplicar.estoque!=null || aplicar.estoqueMinimo!=null) p.estoqueControlado=true;
   });
@@ -14728,6 +14769,316 @@ function conferirFiscalEstoque(){
   };
 }
 function conferirNCM(){ conferirFiscalEstoque(); }
+
+/* =========================================================
+   ESTOQUE COMPLETO (view no menu GESTÃO, somente admin)
+   Cadastrar e manipular todos os dados do produto para a
+   emissão correta da NF-e: estoque, custo/preço e fiscal
+   (NCM/CEST/CFOP/CSOSN/origem/GTIN). Reaproveita a análise
+   e a aplicação em massa da conferência fiscal (v90).
+   ========================================================= */
+function listaEstoqueFiltrada(){
+  const q = semAcento(filtroEstoque.busca||'').trim();
+  const itens = resumoConferenciaFiscal().analises.filter(a=>{
+    const p=a.produto;
+    const forn = p.fornecedorId ? buscarForn(p.fornecedorId) : null;
+    if(q && ![p.nome,p.codigo,p.gtin,p.ncm,forn&&forn.nome].some(v=>semAcento(v).includes(q))) return false;
+    if(filtroEstoque.filtro==='incompletos' && a.completoFiscal) return false;
+    if(filtroEstoque.filtro==='completos' && !a.completoFiscal) return false;
+    if(filtroEstoque.filtro==='baixo' && !['baixo','zerado'].includes(a.estoqueStatus)) return false;
+    if(filtroEstoque.filtro==='nao-definido' && a.estoqueStatus!=='nao-definido') return false;
+    if(filtroEstoque.fornecedor==='sem' && p.fornecedorId) return false;
+    if(filtroEstoque.fornecedor && filtroEstoque.fornecedor!=='sem' && p.fornecedorId!==filtroEstoque.fornecedor) return false;
+    return true;
+  });
+  const modo=filtroEstoque.ordem||'nome';
+  return itens.sort((x,y)=>{
+    if(modo==='estoqueAsc') return (x.estoque==null?Infinity:x.estoque)-(y.estoque==null?Infinity:y.estoque);
+    if(modo==='estoqueDesc') return (y.estoque==null?-1:y.estoque)-(x.estoque==null?-1:x.estoque);
+    if(modo==='valorDesc') return y.valorEstoque-x.valorEstoque;
+    if(modo==='precoDesc') return (Number(y.produto.preco)||0)-(Number(x.produto.preco)||0);
+    return String(x.produto.nome).localeCompare(String(y.produto.nome),'pt-BR');
+  });
+}
+/* Edição inline de um campo do produto, com validação fiscal.
+   Retorna {ok:true} ou {ok:false, erro}. Não apaga outros campos;
+   estoque em branco volta a "não definido" (null), nunca zero. */
+function atualizarProdutoEstoque(id, campo, valor){
+  const p = buscarProd(id);
+  if(!p) return {ok:false, erro:'Produto não encontrado.'};
+  const v = String(valor==null?'':valor).trim();
+  const numero=(rotulo)=>{
+    if(v==='') return {valor:null};
+    const n=Number(v.includes(',')?v.replace(/\./g,'').replace(',','.'):v);
+    if(!isFinite(n) || n<0) return {erro:rotulo+' deve ser um número maior ou igual a zero.'};
+    return {valor:n};
+  };
+  let novo;
+  if(campo==='ncm'){ novo=soDig(v); if(novo && novo.length!==8) return {ok:false, erro:'NCM deve ter 8 dígitos (ou ficar vazio).'}; }
+  else if(campo==='cest'){ novo=soDig(v); if(novo && novo.length!==7) return {ok:false, erro:'CEST deve ter 7 dígitos (ou ficar vazio, se não for ST).'}; }
+  else if(campo==='cfop'){ novo=soDig(v); if(novo && novo.length!==4) return {ok:false, erro:'CFOP deve ter 4 dígitos (ou ficar vazio).'}; }
+  else if(campo==='csosn'){ novo=v; if(novo && !CSOSN_VALIDOS.includes(novo)) return {ok:false, erro:'CSOSN inválido. Use um destes: '+CSOSN_VALIDOS.join(', ')+'.'}; }
+  else if(campo==='origem'){ novo=v; if(novo && !/^[0-8]$/.test(novo)) return {ok:false, erro:'Origem deve ser um dígito de 0 a 8 (ou ficar vazia).'}; }
+  else if(campo==='gtin'){ novo=soDig(v); if(novo && !gtinValido(novo)) return {ok:false, erro:'GTIN/EAN inválido (dígito verificador não confere). Deixe vazio para sair como SEM GTIN.'}; }
+  else if(campo==='estoque' || campo==='estoqueMinimo'){
+    const r=numero(campo==='estoque'?'Estoque':'Estoque mínimo'); if(r.erro) return {ok:false, erro:r.erro};
+    novo=r.valor;
+  }
+  else if(campo==='custo' || campo==='preco'){
+    const r=numero(campo==='custo'?'Custo':'Preço'); if(r.erro) return {ok:false, erro:r.erro};
+    novo=r.valor==null?0:r.valor;
+  }
+  else if(['codigo','un','fornecedorId'].includes(campo)){ novo=v; }
+  else return {ok:false, erro:'Campo não editável nesta tela.'};
+  const antes = campo==='estoque' ? estoqueDe(p) : p[campo];
+  p[campo]=novo;
+  if(campo==='estoqueMinimo') p.estoqueMin=novo;
+  if(campo==='estoque' || campo==='estoqueMinimo') p.estoqueControlado = estoqueDe(p)!=null || estoqueMinimoDe(p)!=null;
+  if(campo==='estoque' && novo!==antes) registrarHistoricoEstoque(p,'ajuste',antes,novo,'Edição no Estoque completo');
+  auditar('estoque', `Produto "${p.nome}": ${campo} alterado de "${antes==null?'':antes}" para "${novo==null?'':novo}"`);
+  salvar();
+  return {ok:true};
+}
+/* Entrada/saída/ajuste de quantidade com motivo e histórico. */
+function ajustarEstoqueProduto(id, tipo, quantidade, motivo){
+  const p = buscarProd(id);
+  if(!p) return {ok:false, erro:'Produto não encontrado.'};
+  const qs=String(quantidade==null?'':quantidade).trim(); const q = Number(qs.includes(',')?qs.replace(/\./g,'').replace(',','.'):qs);
+  if(!isFinite(q) || q<0) return {ok:false, erro:'Quantidade inválida.'};
+  if((tipo==='entrada' || tipo==='saida') && q<=0) return {ok:false, erro:'Informe uma quantidade maior que zero.'};
+  const antes = estoqueDe(p);
+  let depois;
+  if(tipo==='entrada') depois = (antes==null?0:antes) + q;
+  else if(tipo==='saida'){
+    if(antes==null) return {ok:false, erro:'Estoque ainda não definido: faça um ajuste ou uma entrada primeiro.'};
+    if(q>antes) return {ok:false, erro:`Saída maior que o estoque atual (${antes}).`};
+    depois = antes - q;
+  }
+  else if(tipo==='ajuste') depois = q;
+  else return {ok:false, erro:'Tipo de movimentação inválido.'};
+  p.estoque = depois;
+  p.estoqueControlado = true;
+  registrarHistoricoEstoque(p, tipo, antes, depois, motivo || (tipo==='entrada'?'Entrada manual':tipo==='saida'?'Saída manual':'Ajuste manual'));
+  auditar('estoque', `Produto "${p.nome}": ${tipo} de estoque ${antes==null?'não definido':antes} → ${depois}${motivo?' ('+motivo+')':''}`);
+  salvar();
+  return {ok:true, antes, depois};
+}
+function htmlEstoque(){
+  const r = resumoConferenciaFiscal();
+  const forns = listaFornecedores().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  return `
+  <div class="grid-stats">
+    ${stat('Produtos (sem serviços)', r.total, '📦')}
+    ${stat('Completos p/ NF-e', r.completos+' de '+r.total, '🧾', r.incompletos>0)}
+    ${stat('Incompletos p/ NF-e', r.incompletos, '⚠️', r.incompletos>0)}
+    ${stat('Estoque baixo/zerado', r.baixos+r.zerados, '📉', (r.baixos+r.zerados)>0)}
+    ${stat('Estoque não definido', r.estoqueNaoDefinido, '❓', r.estoqueNaoDefinido>0)}
+    ${stat('Valor em estoque (custo)', brl(r.valorEstoque), '🏬')}
+    ${stat('Valor potencial de venda', brl(r.valorVenda), '💰')}
+    ${stat('Serviços (fora do estoque)', r.servicos, '🛠️')}
+  </div>
+  <div class="toolbar">
+    <div class="busca"><input id="buscaEst" type="search" placeholder="Buscar produto, código, GTIN, NCM ou fornecedor..." value="${esc(filtroEstoque.busca)}" aria-label="Buscar no estoque"></div>
+    <select class="filtro" id="fEstFiltro" aria-label="Filtrar produtos">
+      <option value="todos" ${filtroEstoque.filtro==='todos'?'selected':''}>Todos os produtos</option>
+      <option value="incompletos" ${filtroEstoque.filtro==='incompletos'?'selected':''}>Incompletos para NF-e</option>
+      <option value="completos" ${filtroEstoque.filtro==='completos'?'selected':''}>Completos para NF-e</option>
+      <option value="baixo" ${filtroEstoque.filtro==='baixo'?'selected':''}>Estoque baixo ou zerado</option>
+      <option value="nao-definido" ${filtroEstoque.filtro==='nao-definido'?'selected':''}>Sem estoque definido</option>
+    </select>
+    <select class="filtro" id="fEstForn" aria-label="Filtrar por fornecedor">
+      <option value="" ${!filtroEstoque.fornecedor?'selected':''}>Todos os fornecedores</option>
+      <option value="sem" ${filtroEstoque.fornecedor==='sem'?'selected':''}>Sem fornecedor</option>
+      ${forns.map(f=>`<option value="${f.id}" ${filtroEstoque.fornecedor===f.id?'selected':''}>🚚 ${esc(f.nome)}</option>`).join('')}
+    </select>
+    <select class="filtro" id="fEstOrdem" aria-label="Ordenar produtos">
+      <option value="nome" ${filtroEstoque.ordem==='nome'?'selected':''}>Ordem alfabética</option>
+      <option value="estoqueAsc" ${filtroEstoque.ordem==='estoqueAsc'?'selected':''}>Menor estoque</option>
+      <option value="estoqueDesc" ${filtroEstoque.ordem==='estoqueDesc'?'selected':''}>Maior estoque</option>
+      <option value="valorDesc" ${filtroEstoque.ordem==='valorDesc'?'selected':''}>Maior valor em estoque</option>
+      <option value="precoDesc" ${filtroEstoque.ordem==='precoDesc'?'selected':''}>Maior preço</option>
+    </select>
+    <button class="btn primary" id="btnEstNovo" type="button">＋ Novo produto</button>
+    <button class="btn ghost" id="btnEstImportarXml" type="button">📥 Importar NF-e (XML)</button>
+    <button class="btn ghost" id="btnEstImportarExcel" type="button">📊 Importar Excel/CSV</button>
+    <button class="btn ghost" type="button" data-act="sebrae-produtos" title="Planilha de produtos com NCM/CEST para importar no Emissor Sebrae">🧾 Sebrae: produtos</button>
+  </div>
+  <div class="toolbar" style="align-items:center">
+    <div style="flex:1;min-width:220px"><b>Completar dados fiscais em massa</b>
+      <div class="mini">Marque os produtos e aplique as sugestões de NCM/CEST/CFOP/CSOSN/origem/unidade. CEST só onde há correspondência na tabela oficial (senão fica vazio, “sem CEST/não ST”). Itens “confirmar com contador” vêm desmarcados. Um backup interno é criado antes de aplicar.</div></div>
+    <button class="btn ghost" id="btnEstConfiaveis" type="button">Marcar confiáveis</button>
+    <button class="btn ghost" id="btnEstDesmarcar" type="button">Desmarcar</button>
+    <button class="btn primary" id="btnEstAplicar" type="button">✨ Aplicar sugestões nos marcados</button>
+  </div>
+  <div class="contagem" id="contEst" aria-live="polite"></div>
+  <div class="tabela-wrap estoque-wrap"><table class="estoque-tabela">
+    <thead><tr>
+      <th title="Marcar para completar em massa">✓</th><th>Produto</th><th>Código</th><th>GTIN/EAN</th><th>Un.</th>
+      <th>Estoque</th><th>Mín.</th><th>Custo R$</th><th>Preço R$</th>
+      <th>NCM</th><th>CEST</th><th>CFOP</th><th>CSOSN</th><th>Orig.</th><th>Fornecedor</th><th style="text-align:right">Ações</th>
+    </tr></thead>
+    <tbody id="tabelaEst"></tbody>
+  </table></div>
+  <div class="nota-rodape" style="margin-top:16px">
+    Edite qualquer campo direto na tabela: a alteração é validada e salva na hora (sincroniza com o outro aparelho).
+    Estoque em branco = <b>não definido</b> (não é zero). Use <b>⇄</b> para entrada/saída/ajuste com motivo e <b>🕘</b> para ver o histórico.
+    Serviços não entram no estoque nem na NF-e de produto.
+  </div>`;
+}
+function linhaEstoqueHTML(a){
+  const p=a.produto, s=a.sugestao;
+  const fornOpts = `<option value="">— Nenhum —</option>`+listaFornecedores().slice()
+    .sort((x,y)=>String(x.nome).localeCompare(String(y.nome),'pt-BR'))
+    .map(f=>`<option value="${f.id}" ${p.fornecedorId===f.id?'selected':''}>${esc(f.nome)}</option>`).join('');
+  const inp=(campo,valor,ph,extra)=>`<input class="estoque-input" data-est-campo="${campo}" data-est-id="${p.id}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${campo} de ${esc(p.nome)}">`;
+  const marcado = !a.completoFiscal && !a.duvidoso && !!s.ncm;
+  const seloFiscal = a.completoFiscal
+    ? '<span class="selo ok">completo p/ NF-e</span>'
+    : `<span class="selo vence">falta: ${esc(a.faltas.join(', '))}</span>`;
+  const seloEstoque = a.estoqueStatus==='nao-definido' ? '<span class="selo vence">estoque não definido</span>'
+    : a.estoqueStatus==='zerado' ? '<span class="selo vence">zerado</span>'
+    : a.estoqueStatus==='baixo' ? '<span class="selo vence">estoque baixo</span>' : '';
+  return `<tr data-est-linha="${p.id}">
+    <td><input type="checkbox" data-est-check="${p.id}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"></td>
+    <td class="estoque-produto"><div class="nm">${esc(p.nome)}</div>
+      <div class="mt">${seloFiscal} ${a.duvidoso?'<span class="selo vence">confirmar com contador</span>':''} ${seloEstoque}</div>
+      ${!a.completoFiscal && s.ncm?`<div class="mt">Sugestão: NCM ${esc(s.ncm)}${s.cest?' · CEST '+esc(s.cest):' · sem CEST/não ST'}</div>`:''}
+    </td>
+    <td>${inp('codigo',p.codigo||'','SKU')}</td>
+    <td>${inp('gtin',p.gtin||'','cód. barras','inputmode="numeric" maxlength="14"')}</td>
+    <td>${inp('un',p.un||'','un','maxlength="6"')}</td>
+    <td>${inp('estoque',a.estoque==null?'':a.estoque,'não def.','inputmode="decimal"')}</td>
+    <td>${inp('estoqueMinimo',a.minimo==null?'':a.minimo,'mín.','inputmode="decimal"')}</td>
+    <td>${inp('custo',Number(p.custo)>0?p.custo:'','0,00','inputmode="decimal"')}</td>
+    <td>${inp('preco',Number(p.preco)>0?p.preco:'','0,00','inputmode="decimal"')}</td>
+    <td>${inp('ncm',p.ncm||'',s.ncm||'8 dígitos','inputmode="numeric" maxlength="8"')}</td>
+    <td>${inp('cest',p.cest||'',s.cest||'sem CEST','inputmode="numeric" maxlength="7"')}</td>
+    <td>${inp('cfop',p.cfop||'','5102','inputmode="numeric" maxlength="4"')}</td>
+    <td>${inp('csosn',p.csosn||'','102','inputmode="numeric" maxlength="3"')}</td>
+    <td>${inp('origem',p.origem==null?'':p.origem,'0','inputmode="numeric" maxlength="1"')}</td>
+    <td><select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${p.id}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></td>
+    <td><div class="acoes">
+      <button class="icon-btn" type="button" title="Editar produto completo" data-est-edit="${p.id}">✏️</button>
+      <button class="icon-btn" type="button" title="Entrada / saída / ajuste de estoque" data-est-ajuste="${p.id}">⇄</button>
+      <button class="icon-btn" type="button" title="Histórico de estoque" data-est-hist="${p.id}">🕘</button>
+    </div></td>
+  </tr>`;
+}
+function renderTabelaEstoque(){
+  const tb=document.getElementById('tabelaEst'); if(!tb) return;
+  const l=listaEstoqueFiltrada();
+  tb.innerHTML = l.length ? l.map(linhaEstoqueHTML).join('')
+    : `<tr><td colspan="16"><div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum produto corresponde aos filtros.':'Nenhum produto cadastrado ainda. Use “＋ Novo produto” ou importe um XML.'}</div></td></tr>`;
+  const c=document.getElementById('contEst');
+  if(c){
+    const marcados=tb.querySelectorAll('[data-est-check]:checked').length;
+    c.textContent=`${l.length} produto(s) exibido(s) · ${marcados} marcado(s) para completar em massa`;
+  }
+}
+function formAjusteEstoque(id){
+  const p=buscarProd(id); if(!p) return;
+  const atual=estoqueDe(p);
+  abrirModal(`
+    <form id="fAjusteEst">
+      <div class="modal-h"><h2>⇄ Movimentar estoque</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-b">
+        <p style="margin-bottom:12px"><b>${esc(p.nome)}</b><br><span class="mini">Estoque atual: ${atual==null?'não definido':atual+' '+esc(p.un||'un')}</span></p>
+        <div class="form-grid">
+          <div class="campo"><label>Tipo</label><select name="tipo">
+            <option value="entrada">Entrada (somar)</option>
+            <option value="saida">Saída (subtrair)</option>
+            <option value="ajuste">Ajuste (definir quantidade exata)</option>
+          </select></div>
+          <div class="campo"><label>Quantidade</label><input name="qtd" type="number" inputmode="decimal" min="0" step="any" required autofocus></div>
+          <div class="campo full"><label>Motivo</label><input name="motivo" maxlength="120" placeholder="Ex.: compra do fornecedor, contagem, avaria, uso em serviço"></div>
+        </div>
+      </div>
+      <div class="modal-f"><button type="button" class="btn ghost" data-fechar>Cancelar</button><button class="btn primary">Registrar</button></div>
+    </form>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  document.getElementById('fAjusteEst').onsubmit=e=>{
+    e.preventDefault();
+    const f=new FormData(e.target);
+    const res=ajustarEstoqueProduto(id, String(f.get('tipo')), String(f.get('qtd')), String(f.get('motivo')||'').trim());
+    if(!res.ok){ toast(res.erro,'erro'); return; }
+    fecharModal(); render();
+    toast(`Estoque de "${p.nome}": ${res.antes==null?'não definido':res.antes} → ${res.depois}. ✅`,'ok');
+  };
+}
+function historicoEstoqueProduto(id){
+  const p=buscarProd(id); if(!p) return;
+  const hist=Array.isArray(p.historicoEstoque)?p.historicoEstoque:[];
+  const rot={entrada:'⬆️ Entrada',saida:'⬇️ Saída',ajuste:'⚖️ Ajuste'};
+  abrirModal(`
+    <div class="modal-h"><h2>🕘 Histórico de estoque</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p style="margin-bottom:12px"><b>${esc(p.nome)}</b><br><span class="mini">Estoque atual: ${estoqueDe(p)==null?'não definido':estoqueDe(p)+' '+esc(p.un||'un')}</span></p>
+      ${hist.length?hist.map(h=>`<div style="padding:9px 0;border-bottom:1px solid var(--borda);font-size:13px">
+        <b>${rot[h.tipo]||esc(h.tipo)}</b> · ${h.de==null?'não definido':h.de} → ${h.para==null?'não definido':h.para}
+        <div class="mini">${esc(String(h.em||'').replace('T',' '))}${h.motivo?' · '+esc(h.motivo):''}</div></div>`).join('')
+        :'<div class="vazio"><span class="big">🕘</span>Nenhuma movimentação registrada ainda.</div>'}
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px"><button type="button" class="btn ghost" data-fechar>Fechar</button></div>
+    </div>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+}
+function ligarEstoque(){
+  const bc=document.getElementById('buscaEst');
+  if(bc){ let t=null; bc.oninput=()=>{ filtroEstoque.busca=bc.value; clearTimeout(t); t=setTimeout(renderTabelaEstoque,180); }; }
+  const lig=(id,chave)=>{ const el=document.getElementById(id); if(el) el.onchange=()=>{ filtroEstoque[chave]=el.value; renderTabelaEstoque(); }; };
+  lig('fEstFiltro','filtro'); lig('fEstForn','fornecedor'); lig('fEstOrdem','ordem');
+  const bNovo=document.getElementById('btnEstNovo'); if(bNovo) bNovo.onclick=()=>formProduto(null);
+  const bXml=document.getElementById('btnEstImportarXml'); if(bXml) bXml.onclick=abrirImportacaoNFeProdutos;
+  const bExcel=document.getElementById('btnEstImportarExcel'); if(bExcel) bExcel.onclick=abrirImportacaoExcelProdutos;
+  const tb=document.getElementById('tabelaEst');
+  if(tb){
+    tb.addEventListener('change',e=>{
+      const chk=e.target.closest('[data-est-check]');
+      if(chk){ renderTabelaEstoqueContagem(); return; }
+      const inp=e.target.closest('[data-est-campo]');
+      if(!inp) return;
+      const res=atualizarProdutoEstoque(inp.dataset.estId, inp.dataset.estCampo, inp.value);
+      if(!res.ok){ toast(res.erro,'erro'); render(); return; }
+      toast('Produto atualizado. ✅','ok');
+      render();
+    });
+    tb.addEventListener('click',e=>{
+      const ed=e.target.closest('[data-est-edit]'); if(ed){ formProduto(ed.dataset.estEdit); return; }
+      const aj=e.target.closest('[data-est-ajuste]'); if(aj){ formAjusteEstoque(aj.dataset.estAjuste); return; }
+      const hi=e.target.closest('[data-est-hist]'); if(hi){ historicoEstoqueProduto(hi.dataset.estHist); return; }
+    });
+  }
+  const bConf=document.getElementById('btnEstConfiaveis');
+  if(bConf) bConf.onclick=()=>{
+    const analises=new Map(resumoConferenciaFiscal().analises.map(a=>[a.produto.id,a]));
+    document.querySelectorAll('[data-est-check]').forEach(c=>{ const a=analises.get(c.dataset.estCheck); c.checked=!!(a && !a.completoFiscal && !a.duvidoso && a.sugestao.ncm); });
+    renderTabelaEstoqueContagem();
+  };
+  const bDes=document.getElementById('btnEstDesmarcar');
+  if(bDes) bDes.onclick=()=>{ document.querySelectorAll('[data-est-check]').forEach(c=>c.checked=false); renderTabelaEstoqueContagem(); };
+  const bApl=document.getElementById('btnEstAplicar');
+  if(bApl) bApl.onclick=()=>{
+    const analises=new Map(resumoConferenciaFiscal().analises.map(a=>[a.produto.id,a]));
+    const selecoes=[...document.querySelectorAll('[data-est-check]:checked')].map(c=>{
+      const a=analises.get(c.dataset.estCheck); if(!a) return null;
+      const s=a.sugestao;
+      return {id:a.produto.id, ncm:s.ncm, cest:s.cest, cfop:s.cfop, csosn:s.csosn, origem:s.origem, un:s.un, codigo:s.codigo};
+    }).filter(Boolean);
+    if(!selecoes.length) return toast('Nenhum produto marcado.','erro');
+    if(!confirm(`Aplicar as sugestões fiscais em ${selecoes.length} produto(s)? Um backup interno será criado antes.`)) return;
+    const res=aplicarConferenciaFiscal(selecoes);
+    if(res.erros.length) toast('Alguns campos foram recusados: '+res.erros.slice(0,3).join(' '),'erro');
+    if(res.aplicados){ render(); toast(`Dados fiscais completados em ${res.aplicados} produto(s). Backup interno criado antes. ✅`,'ok'); }
+    else if(!res.erros.length) toast('Nada para alterar nos itens marcados (já estão com as sugestões).');
+  };
+  renderTabelaEstoque();
+}
+function renderTabelaEstoqueContagem(){
+  const tb=document.getElementById('tabelaEst'), c=document.getElementById('contEst');
+  if(!tb || !c) return;
+  const exibidos=tb.querySelectorAll('[data-est-linha]').length;
+  const marcados=tb.querySelectorAll('[data-est-check]:checked').length;
+  c.textContent=`${exibidos} produto(s) exibido(s) · ${marcados} marcado(s) para completar em massa`;
+}
 
 /* ---------- Alertas painel ---------- */
 function boletosAlertas(){

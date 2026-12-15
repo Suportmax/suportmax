@@ -33,6 +33,9 @@ function montarContexto(produtos) {
   };
   const codigo = [
     extrair('estoqueDe'), extrair('estoqueMinimoDe'), extrair('estoqueBaixo'), extrair('zerado'),
+    'function uid(){ return "u"+Math.random().toString(36).slice(2,8); }',
+    'function agoraDT(){ return "2026-12-15T18:00"; }',
+    extrair('registrarHistoricoEstoque'),
     extrair('listaProdutos'), extrair('buscarProd'),
     extrair('semAcento'), extrair('soDig'), extrair('ncmValido'), extrair('ehServicoItem'),
     trecho('const REGRAS_NCM', 'function conferirFiscalEstoque'),

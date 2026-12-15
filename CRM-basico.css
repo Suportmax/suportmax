@@ -1767,3 +1767,24 @@ body.tema-escuro .funil-meta .fm-sub,body.tema-escuro .ff-etapa .ff-tot{color:va
 @media(min-width:641px){.tabela-wrap td:has(.nm){min-width:220px}}
 /* Menu aberto: aviso fica atrás do menu, sem cobrir o Sair */
 body.menu-aberto #toast{z-index:18}
+
+/* ===== Estoque completo (Gestão): tabela larga com rolagem contida ===== */
+.estoque-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.estoque-tabela{min-width:1520px}
+.estoque-tabela th,.estoque-tabela td{padding:9px 8px;vertical-align:top}
+.estoque-tabela td.estoque-produto{min-width:230px;max-width:300px}
+.estoque-tabela .nm{font-weight:650;overflow-wrap:anywhere}
+.estoque-input{width:100%;min-width:58px;box-sizing:border-box;padding:7px 7px;border:1px solid var(--borda);border-radius:8px;background:#fff;color:var(--texto);font-size:13px;outline:none}
+.estoque-input:focus{border-color:var(--prim);box-shadow:0 0 0 3px var(--prim-cl)}
+select.estoque-input{min-width:128px}
+input.estoque-input[data-est-campo="codigo"],input.estoque-input[data-est-campo="gtin"]{min-width:104px}
+input.estoque-input[data-est-campo="ncm"]{min-width:92px}
+input.estoque-input[data-est-campo="cest"]{min-width:84px}
+input.estoque-input[data-est-campo="custo"],input.estoque-input[data-est-campo="preco"]{min-width:82px}
+body.tema-escuro .estoque-input{background:#0d1728;color:#e2e8f0}
+@media(max-width:640px){
+  .estoque-tabela{min-width:1420px}
+  .estoque-input{font-size:16px;padding:8px 7px}
+  .estoque-tabela td.estoque-produto{min-width:200px}
+}
+.estoque-tabela td.estoque-produto .selo{white-space:normal;line-height:1.5}
