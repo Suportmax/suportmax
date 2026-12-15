@@ -11471,7 +11471,7 @@ function htmlDados(){
     <form id="fNfe" class="form-grid" style="gap:12px">
       <div class="campo"><label>CNPJ do emitente</label><input name="cnpj" maxlength="18" value="${esc((db.emissor&&db.emissor.cnpj)||'')}" placeholder="Somente números ou formatado"></div>
       <div class="campo"><label>Inscrição Estadual (IE)</label><input name="ie" maxlength="20" value="${esc((db.emissor&&db.emissor.ie)||'')}" placeholder="IE do emitente"></div>
-      <div class="campo"><label>CRT (1=Simples Nacional)</label><input name="crt" maxlength="1" value="${esc((db.nfe&&db.nfe.crt)||'1')}"></div>
+      <div class="campo"><label>CRT (1=Simples Nacional/MEI)</label><input name="crt" maxlength="1" value="${esc((db.nfe&&db.nfe.crt)||'1')}"></div>
       <div class="campo"><label>Série NF-e</label><input name="serie" maxlength="3" value="${esc((db.nfe&&db.nfe.serie)||'1')}"></div>
       <div class="campo"><label>Próximo nº NF-e (será usado e incrementado)</label><input name="nNF" maxlength="9" value="${esc((db.nfe&&db.nfe.nNF)||'1')}"></div>
       <div class="campo"><label>Ambiente</label><select name="tpAmb"><option value="2" ${(db.nfe&&db.nfe.tpAmb)==='1'?'':'selected'}>2 - Homologação</option><option value="1" ${(db.nfe&&db.nfe.tpAmb)==='1'?'selected':''}>1 - Produção</option></select></div>
@@ -15131,6 +15131,118 @@ function aplicarConferenciaFiscal(selecoes){
   salvar();
   return {aplicados:mudancas.length, erros, backup:true};
 }
+/* =========================================================
+   AJUSTE FINO DO ESTOQUE (pedido do CLAUDIO, MEI confirmado)
+   Em todo o cadastro de produtos: preencher NCM/CEST pelas
+   sugestões (sem sobrescrever código válido e sem inventar
+   CEST), CFOP padrão 5102 (venda interna de mercadoria
+   adquirida de terceiros), regime MEI (CRT 1) e estoque
+   ZERADO para ele ajustar as quantidades depois. Roda só
+   com prévia e confirmação dele, com backup interno antes.
+   Itens duvidosos (kit CFTV, computador montado, fechadura
+   biométrica, motor de portão, roteador/DVR no CEST) só
+   recebem o código duvidoso se ele marcar a opção.
+   ========================================================= */
+function previaAjusteFinoEstoque(){
+  const itens = resumoConferenciaFiscal().analises.map(a=>{
+    const p=a.produto;
+    const sgN=sugerirNCM(p.nome);
+    const ncmAtual=soDig(p.ncm);
+    const ncmNovo=(!ncmValido(ncmAtual) && sgN) ? sgN.ncm : '';
+    const cestAtual=soDig(p.cest);
+    const sgC=sugerirCEST(ncmValido(ncmAtual)?ncmAtual:(sgN?sgN.ncm:''));
+    const cestNovo=(!cestValido(cestAtual) && sgC) ? sgC.cest : '';
+    const cfopAtual=soDig(p.cfop);
+    return {
+      id:p.id, nome:p.nome,
+      ncmAtual, ncmNovo, ncmDuvidoso:!!(sgN&&sgN.duvidoso),
+      semSugestaoNCM:!ncmValido(ncmAtual)&&!sgN,
+      cestAtual, cestNovo, cestDuvidoso:!!(sgC&&sgC.duvidoso),
+      semCEST:!cestValido(cestAtual)&&!sgC,
+      cfopAtual,
+      cfopDiferente:cfopAtual.length===4&&cfopAtual!=='5102',
+      cfopVazio:cfopAtual.length!==4,
+      estoque:a.estoque,
+      duvidoso:a.duvidoso,
+      completarPadroes:!CSOSN_VALIDOS.includes(String(p.csosn||'').trim())
+        || !/^[0-8]$/.test(String(p.origem==null?'':p.origem).trim())
+        || !String(p.un||'').trim()
+    };
+  });
+  const em=(typeof db!=='undefined'&&db.emissor)||{};
+  const nf=(typeof db!=='undefined'&&db.nfe)||{};
+  return {
+    total:itens.length,
+    servicos:resumoConferenciaFiscal().servicos,
+    itens,
+    ncmNovos:itens.filter(i=>i.ncmNovo).length,
+    ncmDuvidosos:itens.filter(i=>i.ncmNovo&&i.ncmDuvidoso).length,
+    semSugestaoNCM:itens.filter(i=>i.semSugestaoNCM),
+    cestNovos:itens.filter(i=>i.cestNovo).length,
+    cestDuvidosos:itens.filter(i=>i.cestNovo&&i.cestDuvidoso).length,
+    semCEST:itens.filter(i=>i.semCEST).length,
+    cfopPara5102:itens.filter(i=>i.cfopAtual!=='5102').length,
+    cfopDiferentes:itens.filter(i=>i.cfopDiferente),
+    cfopVazios:itens.filter(i=>i.cfopVazio).length,
+    aZerar:itens.filter(i=>i.estoque!==0).length,
+    somaZerar:itens.reduce((s,i)=>s+(i.estoque>0?i.estoque:0),0),
+    duvidosos:itens.filter(i=>i.duvidoso),
+    completarPadroes:itens.filter(i=>i.completarPadroes).length,
+    regimeAtual:String(em.regime||''),
+    crtAtual:String(nf.crt||'1'),
+    cfopPadraoAtual:String(nf.cfopPadrao||'5102')
+  };
+}
+function aplicarAjusteFinoEstoque(opcoes){
+  const op=Object.assign({ncm:true,cest:true,cfop5102:true,manterCfopExistente:false,
+    zerarEstoque:true,regimeMEI:true,incluirDuvidosos:false,excluidos:[]},opcoes||{});
+  const excluidos=new Set(op.excluidos||[]);
+  const previa=previaAjusteFinoEstoque();
+  const mudancas=[];
+  previa.itens.forEach(item=>{
+    if(excluidos.has(item.id)) return;
+    const p=buscarProd(item.id); if(!p || ehServicoItem(null,p)) return;
+    const aplicar={};
+    if(op.ncm && item.ncmNovo && (op.incluirDuvidosos||!item.ncmDuvidoso)) aplicar.ncm=item.ncmNovo;
+    if(op.cest && item.cestNovo && (op.incluirDuvidosos||!item.cestDuvidoso)) aplicar.cest=item.cestNovo;
+    if(op.cfop5102 && item.cfopAtual!=='5102' && !(op.manterCfopExistente&&item.cfopAtual.length===4)) aplicar.cfop='5102';
+    if(op.ncm||op.cest||op.cfop5102){
+      if(!CSOSN_VALIDOS.includes(String(p.csosn||'').trim())) aplicar.csosn='102';
+      if(!/^[0-8]$/.test(String(p.origem==null?'':p.origem).trim())) aplicar.origem='0';
+      if(!String(p.un||'').trim()) aplicar.un='un';
+    }
+    if(op.zerarEstoque && estoqueDe(p)!==0) aplicar.estoque=0;
+    if(Object.keys(aplicar).length) mudancas.push({p,aplicar,estoqueAntes:estoqueDe(p)});
+  });
+  const regimeMuda=!!op.regimeMEI && (previa.regimeAtual!=='MEI'||previa.crtAtual!=='1'||previa.cfopPadraoAtual!=='5102');
+  const res={aplicados:0,ncmAplicados:0,cestAplicados:0,cfopAplicados:0,zerados:0,somaZerada:0,regimeMEI:false,backup:false};
+  if(!mudancas.length && !regimeMuda) return res;
+  salvarBackupInterno('Antes do ajuste fino do estoque (NCM/CEST/CFOP 5102/estoque zerado)');
+  res.backup=true;
+  mudancas.forEach(({p,aplicar,estoqueAntes})=>{
+    Object.assign(p,aplicar);
+    if(aplicar.ncm) res.ncmAplicados++;
+    if(aplicar.cest) res.cestAplicados++;
+    if(aplicar.cfop) res.cfopAplicados++;
+    if(aplicar.estoque===0){
+      res.zerados++; res.somaZerada+=(estoqueAntes>0?estoqueAntes:0);
+      p.estoqueControlado=true;
+      registrarHistoricoEstoque(p,'ajuste',estoqueAntes,0,'Ajuste fino — estoque zerado para conferência');
+    }
+  });
+  res.aplicados=mudancas.length;
+  if(op.regimeMEI){
+    if(!db.emissor) db.emissor={};
+    if(!db.nfe) db.nfe={};
+    db.emissor.regime='MEI';
+    db.nfe.crt='1';
+    db.nfe.cfopPadrao='5102';
+    res.regimeMEI=regimeMuda;
+  }
+  auditar('estoque',`Ajuste fino do estoque: ${res.aplicados} produto(s) alterado(s), NCM em ${res.ncmAplicados}, CEST em ${res.cestAplicados}, CFOP 5102 em ${res.cfopAplicados}, estoque zerado em ${res.zerados} (soma ${res.somaZerada})${op.regimeMEI?', regime MEI/CRT 1/CFOP padrão 5102':''}`);
+  salvar();
+  return res;
+}
 function conferirFiscalEstoque(){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const r=resumoConferenciaFiscal();
@@ -15236,6 +15348,7 @@ function listaEstoqueFiltrada(){
     if(filtroEstoque.filtro==='incompletos' && a.completoFiscal) return false;
     if(filtroEstoque.filtro==='completos' && !a.completoFiscal) return false;
     if(filtroEstoque.filtro==='baixo' && !['baixo','zerado'].includes(a.estoqueStatus)) return false;
+    if(filtroEstoque.filtro==='zerado' && a.estoqueStatus!=='zerado') return false;
     if(filtroEstoque.filtro==='nao-definido' && a.estoqueStatus!=='nao-definido') return false;
     if(filtroEstoque.fornecedor==='sem' && p.fornecedorId) return false;
     if(filtroEstoque.fornecedor && filtroEstoque.fornecedor!=='sem' && p.fornecedorId!==filtroEstoque.fornecedor) return false;
@@ -15334,6 +15447,7 @@ function htmlEstoque(){
       <option value="incompletos" ${filtroEstoque.filtro==='incompletos'?'selected':''}>Incompletos para NF-e</option>
       <option value="completos" ${filtroEstoque.filtro==='completos'?'selected':''}>Completos para NF-e</option>
       <option value="baixo" ${filtroEstoque.filtro==='baixo'?'selected':''}>Estoque baixo ou zerado</option>
+      <option value="zerado" ${filtroEstoque.filtro==='zerado'?'selected':''}>Estoque zerado (ajustar quantidades)</option>
       <option value="nao-definido" ${filtroEstoque.filtro==='nao-definido'?'selected':''}>Sem estoque definido</option>
     </select>
     <select class="filtro" id="fEstForn" aria-label="Filtrar por fornecedor">
@@ -15359,6 +15473,7 @@ function htmlEstoque(){
     <button class="btn ghost" id="btnEstConfiaveis" type="button">Marcar confiáveis</button>
     <button class="btn ghost" id="btnEstDesmarcar" type="button">Desmarcar</button>
     <button class="btn primary" id="btnEstAplicar" type="button">✨ Aplicar sugestões nos marcados</button>
+    <button class="btn primary" id="btnEstAjusteFino" type="button" title="Preencher NCM/CEST, CFOP 5102 (MEI) e zerar o estoque de todo o cadastro, com prévia e backup">🎯 Ajuste fino do estoque</button>
   </div>
   <div class="contagem" id="contEst" aria-live="polite"></div>
   <div class="tabela-wrap estoque-wrap"><table class="estoque-tabela">
@@ -15520,7 +15635,94 @@ function ligarEstoque(){
     if(res.aplicados){ render(); toast(`Dados fiscais completados em ${res.aplicados} produto(s). Backup interno criado antes. ✅`,'ok'); }
     else if(!res.erros.length) toast('Nada para alterar nos itens marcados (já estão com as sugestões).');
   };
+  const bAF=document.getElementById('btnEstAjusteFino');
+  if(bAF) bAF.onclick=abrirAjusteFinoEstoque;
   renderTabelaEstoque();
+}
+function abrirAjusteFinoEstoque(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const pv=previaAjusteFinoEstoque();
+  if(!pv.total) return toast('Nenhum produto no cadastro para ajustar.','erro');
+  const listaNomes=arr=>arr.length?`<div class="mini" style="max-height:110px;overflow:auto;border:1px solid var(--borda);border-radius:8px;padding:8px;margin:6px 0">${arr.map(i=>esc(i.nome)+(i.cfopAtual&&i.cfopDiferente?' — CFOP atual '+esc(i.cfopAtual):'')).join('<br>')}</div>`:'';
+  const linhaProduto=i=>{
+    const partes=[];
+    if(i.ncmNovo) partes.push('NCM '+i.ncmNovo+(i.ncmDuvidoso?' (confirmar com contador)':''));
+    else if(i.semSugestaoNCM) partes.push('sem sugestão de NCM');
+    if(i.cestNovo) partes.push('CEST '+i.cestNovo+(i.cestDuvidoso?' (confirmar com contador)':''));
+    else if(i.semCEST) partes.push('sem CEST/não ST');
+    if(i.cfopAtual!=='5102') partes.push('CFOP '+(i.cfopAtual||'vazio')+' → 5102');
+    partes.push('estoque '+(i.estoque==null?'não definido':i.estoque)+' → 0');
+    return `<label style="display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--borda);font-size:13px">
+      <input type="checkbox" data-af-produto="${i.id}" checked style="margin-top:3px">
+      <span style="flex:1;min-width:0"><b>${esc(i.nome)}</b>${i.duvidoso?' <span class="selo vence">confirmar com contador</span>':''}
+      <br><span class="mini">${esc(partes.join(' · '))}</span></span></label>`;
+  };
+  abrirModal(`
+  <div class="modal-h"><h2>🎯 Ajuste fino do estoque</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <p class="mini" style="margin-bottom:10px">Prévia sobre <b>${pv.total} produto(s)</b> do cadastro (serviços fora: ${pv.servicos}). Nada é gravado até você confirmar; antes de aplicar, um <b>backup interno</b> é criado e fica salvo em <b>Dados</b> caso precise voltar. Custo, preço, estoque mínimo, código, GTIN e fornecedor <b>não</b> são apagados.</p>
+    <div id="afResumo" class="mini" style="margin-bottom:12px"></div>
+    <div style="display:grid;gap:8px;margin-bottom:12px;font-size:13.5px">
+      <label><input type="checkbox" id="afNcm" checked> Preencher <b>NCM</b> pelas sugestões (${pv.ncmNovos} produto(s); código válido existente não é sobrescrito)</label>
+      <label><input type="checkbox" id="afCest" checked> Preencher <b>CEST</b> onde há correspondência confiável (${pv.cestNovos}; ${pv.semCEST} sem CEST/não ST ficam vazios — nenhum código inventado)</label>
+      <label><input type="checkbox" id="afCfop" checked> Definir <b>CFOP 5102</b> em todos (${pv.cfopPara5102} mudam; 5102 = venda interna de mercadoria adquirida de terceiros)</label>
+      <label style="margin-left:22px"><input type="checkbox" id="afManterCfop"> Manter CFOP existente quando já houver um diferente de 5102 (só preencher os vazios)</label>
+      <label><input type="checkbox" id="afZerar" checked> <b>Zerar o estoque</b> de todos (${pv.aZerar} produto(s), soma atual ${pv.somaZerar}) para ajustar as quantidades depois</label>
+      <label><input type="checkbox" id="afMEI" checked> Regime <b>MEI</b>: gravar regime MEI, CRT 1 e CFOP padrão 5102 em Dados (atual: ${esc(pv.regimeAtual||'não informado')}, CRT ${esc(pv.crtAtual)}; IE/IM/CNAE existentes são mantidos)</label>
+      <label><input type="checkbox" id="afDuvidosos"> Incluir também os códigos <b>duvidosos</b> (${pv.duvidosos.length} produto(s) sinalizado(s) “confirmar com contador”: kit CFTV, computador montado, fechadura biométrica, motor de portão, roteador/DVR no CEST)</label>
+    </div>
+    ${pv.cfopDiferentes.length?`<p class="mini"><b>Produtos com CFOP diferente de 5102</b> (pode ser intencional para operação específica — confira):</p>${listaNomes(pv.cfopDiferentes)}`:''}
+    ${pv.semSugestaoNCM.length?`<p class="mini"><b>Sem sugestão automática de NCM</b> (preencher manualmente depois):</p>${listaNomes(pv.semSugestaoNCM)}`:''}
+    <p class="mini" style="margin-top:10px"><b>Produtos incluídos</b> — desmarque quem não deve entrar no ajuste:</p>
+    <div id="afLista" style="max-height:240px;overflow:auto;border:1px solid var(--borda);border-radius:8px;padding:4px 10px">${pv.itens.map(linhaProduto).join('')}</div>
+    <p class="mini" style="margin-top:10px">CSOSN/origem/unidade vazios são completados com 102/0/un. CFOP 5102 é para venda dentro do estado; venda para outro estado ou produção própria usa outro CFOP e a geração do XML continua avisando. Confirme limites e regras do MEI com seu contador.</p>
+    <div class="btn-linha" style="justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="button" class="btn primary" id="btnAplicarAjusteFino">Aplicar ajuste fino</button>
+    </div>
+  </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const opcoes=()=>({
+    ncm:document.getElementById('afNcm').checked,
+    cest:document.getElementById('afCest').checked,
+    cfop5102:document.getElementById('afCfop').checked,
+    manterCfopExistente:document.getElementById('afManterCfop').checked,
+    zerarEstoque:document.getElementById('afZerar').checked,
+    regimeMEI:document.getElementById('afMEI').checked,
+    incluirDuvidosos:document.getElementById('afDuvidosos').checked,
+    excluidos:[...document.querySelectorAll('[data-af-produto]:not(:checked)')].map(c=>c.dataset.afProduto)
+  });
+  const atualizarResumo=()=>{
+    const op=opcoes(); const excl=new Set(op.excluidos);
+    const itens=pv.itens.filter(i=>!excl.has(i.id));
+    const ncm=op.ncm?itens.filter(i=>i.ncmNovo&&(op.incluirDuvidosos||!i.ncmDuvidoso)).length:0;
+    const cest=op.cest?itens.filter(i=>i.cestNovo&&(op.incluirDuvidosos||!i.cestDuvidoso)).length:0;
+    const cfop=op.cfop5102?itens.filter(i=>i.cfopAtual!=='5102'&&!(op.manterCfopExistente&&i.cfopAtual.length===4)).length:0;
+    const zerar=op.zerarEstoque?itens.filter(i=>i.estoque!==0):[];
+    document.getElementById('afResumo').innerHTML=
+      `<b>${itens.length}</b> produto(s) incluído(s) · NCM novo em <b>${ncm}</b> · CEST novo em <b>${cest}</b> · CFOP 5102 em <b>${cfop}</b> · estoque zerado em <b>${zerar.length}</b> (soma ${zerar.reduce((s,i)=>s+(i.estoque>0?i.estoque:0),0)})${op.regimeMEI?' · regime <b>MEI/CRT 1</b>':''}.`;
+  };
+  modal.querySelectorAll('input[type="checkbox"]').forEach(c=>c.addEventListener('change',atualizarResumo));
+  atualizarResumo();
+  document.getElementById('btnAplicarAjusteFino').onclick=()=>{
+    const op=opcoes();
+    if(!op.ncm&&!op.cest&&!op.cfop5102&&!op.zerarEstoque&&!op.regimeMEI)
+      return toast('Marque pelo menos uma opção do ajuste fino.','erro');
+    if(!confirm('Aplicar o ajuste fino nos produtos incluídos? Um backup interno será criado antes e fica em Dados.')) return;
+    const res=aplicarAjusteFinoEstoque(op);
+    if(!res.aplicados&&!res.regimeMEI){ toast('Nada para alterar com as opções marcadas.'); return; }
+    fecharModal();
+    filtroEstoque.filtro='zerado'; filtroEstoque.busca='';
+    render();
+    abrirModal(`
+    <div class="modal-h"><h2>✅ Ajuste fino aplicado</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b">
+      <p style="font-size:14px;line-height:1.6">${res.aplicados} produto(s) alterado(s): NCM em ${res.ncmAplicados}, CEST em ${res.cestAplicados}, CFOP 5102 em ${res.cfopAplicados}, estoque zerado em ${res.zerados} (soma zerada: ${res.somaZerada})${res.regimeMEI?', regime MEI/CRT 1/CFOP padrão 5102 gravado em Dados':''}.</p>
+      <p class="mini" style="margin-top:8px">Backup de antes do ajuste salvo em <b>Dados</b>. A tela já está filtrada em <b>estoque zerado</b>: ajuste a quantidade de cada produto direto na coluna Estoque (ou pelo ⇄), que o histórico registra.</p>
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px"><button type="button" class="btn primary" data-fechar>Ajustar quantidades agora</button></div>
+    </div>`);
+    modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  };
 }
 function renderTabelaEstoqueContagem(){
   const tb=document.getElementById('tabelaEst'), c=document.getElementById('contEst');
@@ -15539,7 +15741,10 @@ function boletosAlertas(){
   };
 }
 function produtosEstoqueBaixo(){
-  return listaProdutos().filter(p=>estoqueBaixo(p) || zerado(p));
+  /* Só estoque baixo de verdade (acima de zero e até o mínimo).
+     Zerado aparece no Estoque completo, sem virar spam de alerta
+     depois do ajuste fino que zera o cadastro para conferência. */
+  return listaProdutos().filter(p=>estoqueBaixo(p));
 }
 function garantiasAlertas(){
   return listaOrdens().filter(o=>{
