@@ -32,6 +32,7 @@ const TITULOS = {
   orcamentos:['Orçamentos','Crie orçamentos com produtos, totais e impressão'],
   ordens:['Ordens de serviço','Acompanhe a execução dos serviços aprovados'],
   financeiro:['Financeiro','Contas a receber, pagamentos e fluxo de caixa'],
+  faturamentos:['Faturamentos','Boletos emitidos no Inter Empresas — acesso somente do administrador'],
   contratos:['Contratos e recorrência','Mensalidades, renovações e contratos ativos'],
   contratosServico:['Contratos de serviço','Documentos prontos para o cliente assinar e a venda fechar'],
   mensagens:['Mensagens','Modelos de texto prontos para WhatsApp e e-mail'],
@@ -304,6 +305,7 @@ function normalizar(d){
   if(!Array.isArray(d.fornecedores)) d.fornecedores = [];
   if(!Array.isArray(d.ordens)) d.ordens = [];
   if(!Array.isArray(d.lancamentos)) d.lancamentos = [];
+  if(!Array.isArray(d.boletos)) d.boletos = [];
   if(!Array.isArray(d.mensagens)) d.mensagens = [];
   if(!Array.isArray(d.contratos)) d.contratos = [];
   if(!Array.isArray(d.contratosServico)) d.contratosServico = [];
@@ -373,7 +375,7 @@ function normalizar(d){
   d.seqCT = Math.max(Number(d.seqCT)||0, maiorSeq(d.contratosServico,'numero'));
   return d;
 }
-function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
+function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], boletos:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
 function prefs(){ if(!db.prefs) db.prefs = baseVazia().prefs; if(!db.prefs.cartoes) db.prefs.cartoes = baseVazia().prefs.cartoes; return db.prefs; }
 
 /* ---------- Financeiro: pagamentos e contas a receber ---------- */
@@ -1697,7 +1699,7 @@ document.querySelector('.nav').addEventListener('click', e=>{
   const b = e.target.closest('.nav-item');
   if(!b) return;
   if(b.hasAttribute('data-needs-admin') && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
-  if(['dados','catalogo'].includes(b.dataset.view) && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
+  if(['dados','catalogo','faturamentos'].includes(b.dataset.view) && !souAdmin()){ toast('Acesso de administrador necessario. Confira o perfil desta conta no Supabase.','erro'); return; }
   if(b.dataset.act==='produto-novo'){ fecharMenu(); formProduto(null); return; }
   if(b.dataset.act==='produto-importar'){ fecharMenu(); abrirImportacaoNFeProdutos(); return; }
   const alvo = b.dataset.view;
@@ -1782,7 +1784,7 @@ try{
 }catch(e){}
 
 function render(){
-  if(!souAdmin() && (view==='dados' || view==='catalogo')) view='painel';
+  if(!souAdmin() && (view==='dados' || view==='catalogo' || view==='faturamentos')) view='painel';
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.view===view));
   document.querySelectorAll('.mobile-bottom-nav-item[data-view]').forEach(b=>{
     const ativo=b.dataset.view===view;
@@ -1813,6 +1815,8 @@ function render(){
   const pillFin = document.getElementById('pillFin');
   if(pillFin){ pillFin.style.display = nVenc ? '' : 'none'; pillFin.textContent = nVenc; }
 
+  const pillBol = document.getElementById('pillBol');
+  if(pillBol){ const nBol = souAdmin() ? listaBoletos().filter(b=>statusBoleto(b)==='vencido').length : 0; pillBol.style.display = nBol ? '' : 'none'; pillBol.textContent = nBol; }
   const nCont = contratosVencendo(15).length;
   const pillContrato = document.getElementById('pillContrato');
   if(pillContrato){ pillContrato.style.display = nCont ? '' : 'none'; pillContrato.textContent = nCont; }
@@ -1827,6 +1831,9 @@ function render(){
   }else if(view==='catalogo'){
     btnNovo.textContent = '＋ Novo item';
     btnNovo.onclick = ()=>formProduto(null);
+  }else if(view==='faturamentos'){
+    btnNovo.textContent = '＋ Novo boleto';
+    btnNovo.onclick = ()=>formBoleto(null);
   }else if(view==='contratos'){
     btnNovo.textContent = '＋ Novo contrato';
     btnNovo.onclick = ()=>formContrato(null);
@@ -1865,6 +1872,7 @@ function render(){
   else if(view==='orcamentos'){ el.innerHTML = htmlOrcamentos(); ligarOrcamentos(); }
   else if(view==='ordens'){ el.innerHTML = htmlOrdens(); ligarOrdens(); }
   else if(view==='financeiro'){ el.innerHTML = htmlFinanceiro(); ligarFinanceiro(); }
+  else if(view==='faturamentos'){ el.innerHTML = htmlFaturamentos(); ligarFaturamentos(); }
   else if(view==='contratos'){ el.innerHTML = htmlContratos(); ligarContratos(); }
   else if(view==='contratosServico'){ el.innerHTML = htmlContratosServico(); ligarContratosServico(); }
   else if(view==='mensagens'){ el.innerHTML = htmlMensagens(); ligarMensagens(); }
@@ -2339,6 +2347,15 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='fin-lanc-excluir') excluirLancamento(id);
   else if(btn.dataset.act==='fin-comprovante'){ const l=listaLancamentos().find(x=>x.id===id); if(l&&l.osId) verComprovanteOS(l.osId); }
   else if(btn.dataset.act==='orc-abrir'){ verOrc(id); }
+  /* Faturamentos (boletos) — somente admin; as funções também conferem souAdmin() */
+  else if(btn.dataset.act==='bol-novo') formBoleto(null);
+  else if(btn.dataset.act==='bol-editar') formBoleto(id);
+  else if(btn.dataset.act==='bol-pagar') formPagarBoleto(id);
+  else if(btn.dataset.act==='bol-cancelar') cancelarBoleto(id);
+  else if(btn.dataset.act==='bol-excluir') excluirBoleto(id);
+  else if(btn.dataset.act==='bol-copiar') copiarLinhaBoleto(id);
+  else if(btn.dataset.act==='bol-zap') cobrarBoletoZap(id);
+  else if(btn.dataset.act==='bol-csv') exportarBoletosCSV();
   /* Funil */
   else if(btn.dataset.act==='funil-novo') formCliente(null, btn.dataset.etapa||undefined);
   else if(btn.dataset.act==='funil-registrar') formHistorico(id);
@@ -7845,6 +7862,275 @@ function verPagamentos(orcId){
 }
 
 /* =========================================================
+   FATURAMENTOS — boletos emitidos (Inter Empresas)
+   SOMENTE ADMINISTRADOR: menu escondido, view bloqueada no
+   render() e cada função confere souAdmin() antes de agir.
+   Os dados ficam em db.boletos (estado JSON do usuário no
+   Supabase); usuário comum tem estado próprio e não vê nada.
+   ========================================================= */
+let filtroBol = {busca:'', status:'todos', mes:''};
+function listaBoletos(){ return Array.isArray(db.boletos) ? db.boletos : (db.boletos=[]); }
+function statusBoleto(b){
+  if(b.status==='pago') return 'pago';
+  if(b.status==='cancelado') return 'cancelado';
+  const d = diasAte(b.vencimento);
+  if(d!=null && d<0) return 'vencido';
+  if(d===0) return 'vence-hoje';
+  return 'aberto';
+}
+function seloBoleto(b){
+  const st = statusBoleto(b);
+  const d = diasAte(b.vencimento);
+  if(st==='pago') return `<span class="selo ok">✅ pago${b.dataPagamento?' '+fmtData(b.dataPagamento):''}</span>`;
+  if(st==='cancelado') return `<span class="selo">🚫 cancelado</span>`;
+  if(st==='vencido') return `<span class="selo vencido">🚨 vencido há ${Math.abs(d)}d</span>`;
+  if(st==='vence-hoje') return `<span class="selo vence">⏰ vence hoje</span>`;
+  return `<span class="selo info">🔵 aberto${d!=null?' · vence em '+d+'d':''}</span>`;
+}
+function listaBoletosFiltrada(){
+  const q = String(filtroBol.busca||'').trim().toLowerCase();
+  return listaBoletos().filter(b=>{
+    const st = statusBoleto(b);
+    if(filtroBol.status==='aberto' && !['aberto','vence-hoje'].includes(st)) return false;
+    if(filtroBol.status==='vencido' && st!=='vencido') return false;
+    if(filtroBol.status==='pago' && st!=='pago') return false;
+    if(filtroBol.status==='cancelado' && st!=='cancelado') return false;
+    if(filtroBol.mes && String(b.vencimento||'').slice(0,7)!==filtroBol.mes) return false;
+    if(!q) return true;
+    return [b.cliente, b.descricao, b.nossoNumero, b.obs].some(v=>String(v||'').toLowerCase().includes(q));
+  }).sort((a,b)=>String(a.vencimento||'').localeCompare(String(b.vencimento||'')));
+}
+function htmlFaturamentos(){
+  if(!souAdmin()) return `<div class="vazio"><span class="big">🔒</span>Acesso somente do administrador.</div>`;
+  const mesAtual = hojeISO().slice(0,7);
+  const todos = listaBoletos();
+  const abertos = todos.filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
+  const aReceberMes = abertos.filter(b=>String(b.vencimento||'').slice(0,7)===mesAtual).reduce((s,b)=>s+(Number(b.valor)||0),0);
+  const vencidos = todos.filter(b=>statusBoleto(b)==='vencido');
+  const pagosMes = todos.filter(b=>b.status==='pago' && String(b.dataPagamento||'').slice(0,7)===mesAtual).reduce((s,b)=>s+(Number(b.valor)||0),0);
+  const totalAberto = abertos.reduce((s,b)=>s+(Number(b.valor)||0),0);
+  return `
+  <div class="grid-stats">
+    ${stat('A receber no mês', brl(aReceberMes), '📅')}
+    ${stat('Vencidos', brl(vencidos.reduce((s,b)=>s+(Number(b.valor)||0),0)) + (vencidos.length?' ('+vencidos.length+')':''), '🚨', vencidos.length>0)}
+    ${stat('Pagos no mês', brl(pagosMes), '✅')}
+    ${stat('Total em aberto', brl(totalAberto), '⏳', totalAberto>0)}
+  </div>
+  <div class="card">
+    <div class="card-h"><h2>🧾 Boletos emitidos — Inter Empresas</h2>
+      <span class="mini" style="margin-left:auto">🔒 Visível somente para o administrador</span></div>
+    <div class="card-b">
+      <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">
+        <button class="btn primary" data-act="bol-novo">＋ Novo boleto</button>
+        <button class="btn ghost" data-act="bol-csv">⬇ Exportar CSV (filtro atual)</button>
+      </div>
+      <div class="toolbar">
+        <div class="busca"><input id="buscaBol" placeholder="Buscar por cliente, descrição, nosso número..." value="${esc(filtroBol.busca)}"></div>
+        <select class="filtro" id="fStatusBol" title="Situação" aria-label="Filtrar por situação">
+          <option value="todos" ${filtroBol.status==='todos'?'selected':''}>Todos</option>
+          <option value="aberto" ${filtroBol.status==='aberto'?'selected':''}>Em aberto</option>
+          <option value="vencido" ${filtroBol.status==='vencido'?'selected':''}>Vencidos</option>
+          <option value="pago" ${filtroBol.status==='pago'?'selected':''}>Pagos</option>
+          <option value="cancelado" ${filtroBol.status==='cancelado'?'selected':''}>Cancelados</option>
+        </select>
+        <input class="filtro" type="month" id="fMesBol" title="Mês do vencimento" aria-label="Filtrar por mês do vencimento" value="${esc(filtroBol.mes)}">
+      </div>
+      <div class="contagem" id="contBol"></div>
+      <div class="tabela-wrap"><table>
+        <thead><tr><th>Cliente</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th style="text-align:right">Ações</th></tr></thead>
+        <tbody id="tabelaBol"></tbody>
+      </table></div>
+    </div>
+  </div>`;
+}
+function tabelaBoletosHTML(){
+  const l = listaBoletosFiltrada();
+  if(!listaBoletos().length)
+    return `<tr><td colspan="5"><div class="vazio"><span class="big">🧾</span>Nenhum boleto registrado ainda.<br>Emita no Inter Empresas e registre aqui para acompanhar o pagamento.</div></td></tr>`;
+  if(!l.length) return `<tr><td colspan="5"><div class="vazio"><span class="big">🔍</span>Nenhum boleto com esses filtros.</div></td></tr>`;
+  const total = l.reduce((s,b)=>s+(Number(b.valor)||0),0);
+  return l.map(b=>{
+    const st = statusBoleto(b);
+    return `<tr>
+      <td><div class="nm">${esc(b.cliente||'—')}</div><div class="mt">${esc(b.descricao||'')}${b.nossoNumero?' · Nº '+esc(b.nossoNumero):''}${b.obs?' · '+esc(b.obs):''}</div></td>
+      <td>${b.vencimento?fmtData(b.vencimento):'—'}</td>
+      <td class="vl-total">${brl(b.valor)}</td>
+      <td>${seloBoleto(b)}</td>
+      <td><div class="acoes">
+        ${b.linhaDigitavel?`<button class="icon-btn" title="Copiar linha digitável" data-act="bol-copiar" data-id="${b.id}">📋</button>`:''}
+        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button>`:''}
+        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Marcar como pago" data-act="bol-pagar" data-id="${b.id}">💵</button>`:''}
+        <button class="icon-btn" title="Editar" data-act="bol-editar" data-id="${b.id}">✏️</button>
+        ${st!=='cancelado'&&st!=='pago'?`<button class="icon-btn" title="Cancelar boleto" data-act="bol-cancelar" data-id="${b.id}">🚫</button>`:''}
+        <button class="icon-btn del" title="Excluir" data-act="bol-excluir" data-id="${b.id}">🗑️</button>
+      </div></td>
+    </tr>`;
+  }).join('') + `<tr><td colspan="2" style="font-weight:700">Total filtrado (${l.length})</td><td style="font-weight:700">${brl(total)}</td><td colspan="2"></td></tr>`;
+}
+function atualizarTabelaBol(){
+  const tb = document.getElementById('tabelaBol'); if(!tb) return;
+  tb.innerHTML = tabelaBoletosHTML();
+  const c = document.getElementById('contBol');
+  if(c) c.textContent = `${listaBoletosFiltrada().length} boleto(s)`;
+}
+function ligarFaturamentos(){
+  if(!souAdmin()) return;
+  const b = document.getElementById('buscaBol');
+  if(b) b.addEventListener('input', ()=>{ filtroBol.busca=b.value; atualizarTabelaBol(); });
+  const f = document.getElementById('fStatusBol');
+  if(f) f.addEventListener('change', e=>{ filtroBol.status=e.target.value; atualizarTabelaBol(); });
+  const m = document.getElementById('fMesBol');
+  if(m) m.addEventListener('change', e=>{ filtroBol.mes=e.target.value; atualizarTabelaBol(); });
+  atualizarTabelaBol();
+}
+function formBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = id ? listaBoletos().find(x=>x.id===id) : null;
+  const v = b || {cliente:'', clienteId:'', descricao:'', valor:'', vencimento:'', emissao:hojeISO(), nossoNumero:'', linhaDigitavel:'', status:'aberto', dataPagamento:'', obs:''};
+  const clientes = [...db.clientes].sort((a,c)=>String(a.nome||'').localeCompare(String(c.nome||'')));
+  abrirModal(`
+  <div class="modal-h"><h2>${id?'✏️ Editar boleto':'🧾 Novo boleto — Inter Empresas'}</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <form id="fBoleto">
+      <div class="linha-campos">
+        <div class="campo"><label>Cliente cadastrado (opcional)</label>
+          <select name="clienteId" id="bolClienteId">
+            <option value="">— digitar nome ao lado —</option>
+            ${clientes.map(c=>`<option value="${c.id}" ${v.clienteId===c.id?'selected':''}>${esc(c.nome)}${c.empresa?' · '+esc(c.empresa):''}</option>`).join('')}
+          </select></div>
+        <div class="campo"><label>Nome do cliente *</label><input name="cliente" id="bolClienteNome" maxlength="120" required value="${esc(v.cliente||'')}" placeholder="Nome de quem vai pagar"></div>
+      </div>
+      <div class="campo"><label>Descrição</label><input name="descricao" maxlength="160" value="${esc(v.descricao||'')}" placeholder="Ex.: Mensalidade monitoramento, Serviço OS 123..."></div>
+      <div class="linha-campos">
+        <div class="campo"><label>Valor (R$) *</label><input type="number" step="0.01" min="0" name="valor" value="${v.valor!==''&&v.valor!=null?esc(String(v.valor)):''}" required></div>
+        <div class="campo"><label>Vencimento *</label><input type="date" name="vencimento" value="${esc(v.vencimento||'')}" required></div>
+        <div class="campo"><label>Emissão</label><input type="date" name="emissao" value="${esc(v.emissao||hojeISO())}"></div>
+      </div>
+      <div class="linha-campos">
+        <div class="campo"><label>Nosso número</label><input name="nossoNumero" maxlength="40" value="${esc(v.nossoNumero||'')}" placeholder="Número do boleto no Inter"></div>
+        <div class="campo"><label>Situação</label>
+          <select name="status">
+            <option value="aberto" ${v.status==='aberto'?'selected':''}>Em aberto</option>
+            <option value="pago" ${v.status==='pago'?'selected':''}>Pago</option>
+            <option value="cancelado" ${v.status==='cancelado'?'selected':''}>Cancelado</option>
+          </select></div>
+        <div class="campo"><label>Data do pagamento</label><input type="date" name="dataPagamento" value="${esc(v.dataPagamento||'')}"></div>
+      </div>
+      <div class="campo"><label>Linha digitável / código de barras</label><input name="linhaDigitavel" maxlength="80" value="${esc(v.linhaDigitavel||'')}" placeholder="Cole a linha digitável do boleto"></div>
+      <div class="campo"><label>Observações</label><input name="obs" maxlength="180" value="${esc(v.obs||'')}"></div>
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primary">Salvar boleto</button>
+      </div>
+    </form>
+  </div>`, true);
+  const sel = document.getElementById('bolClienteId');
+  if(sel) sel.addEventListener('change', ()=>{
+    const c = buscarCli(sel.value);
+    const nome = document.getElementById('bolClienteNome');
+    if(c && nome && !nome.value.trim()) nome.value = c.nome||'';
+  });
+  document.getElementById('fBoleto').addEventListener('submit', e=>{
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    const val = Math.abs(Number(d.valor)||0);
+    if(!(val>0)) return toast('Informe um valor maior que zero.','erro');
+    if(!d.vencimento) return toast('Informe o vencimento do boleto.','erro');
+    const cli = d.clienteId ? buscarCli(d.clienteId) : null;
+    const nome = String(d.cliente||'').trim() || (cli?cli.nome:'');
+    if(!nome) return toast('Informe o nome do cliente.','erro');
+    const novo = id ? b : {id:uid(), criadoEm:agoraDT()};
+    Object.assign(novo, {
+      cliente:nome, clienteId:d.clienteId||'', descricao:String(d.descricao||'').trim(),
+      valor:val, vencimento:d.vencimento, emissao:d.emissao||hojeISO(),
+      nossoNumero:String(d.nossoNumero||'').trim(),
+      linhaDigitavel:String(d.linhaDigitavel||'').trim(),
+      banco:'Inter Empresas',
+      status:['aberto','pago','cancelado'].includes(d.status)?d.status:'aberto',
+      dataPagamento: d.status==='pago' ? (d.dataPagamento||hojeISO()) : '',
+      obs:String(d.obs||'').trim(), atualizadoEm:agoraDT()
+    });
+    if(!id) listaBoletos().unshift(novo);
+    auditar('faturamento', `${id?'Boleto editado':'Boleto registrado'}: ${brl(val)} — ${nome}, venc. ${fmtData(novo.vencimento)}`);
+    salvar(); fecharModal(); render();
+    toast(id?'Boleto atualizado.':'Boleto registrado.');
+  });
+}
+function formPagarBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  abrirModal(`
+  <div class="modal-h"><h2>💵 Marcar boleto como pago</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b">
+    <div class="info-orc">${esc(b.cliente||'—')} · ${brl(b.valor)} · venc. ${b.vencimento?fmtData(b.vencimento):'—'}</div>
+    <form id="fPagarBol">
+      <div class="campo"><label>Data do pagamento</label><input type="date" name="dataPagamento" value="${hojeISO()}" required></div>
+      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        <button type="submit" class="btn primary">Confirmar pagamento</button>
+      </div>
+    </form>
+  </div>`);
+  document.getElementById('fPagarBol').addEventListener('submit', e=>{
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    b.status = 'pago';
+    b.dataPagamento = d.dataPagamento || hojeISO();
+    b.atualizadoEm = agoraDT();
+    auditar('faturamento', `Boleto pago: ${brl(b.valor)} — ${b.cliente||''} em ${fmtData(b.dataPagamento)}`);
+    salvar(); fecharModal(); render();
+    toast('Boleto marcado como pago. ✅');
+  });
+}
+function cancelarBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  if(!confirm(`Cancelar o boleto de ${brl(b.valor)} de "${b.cliente||''}"? Ele continua na lista como cancelado.`)) return;
+  b.status = 'cancelado'; b.dataPagamento = ''; b.atualizadoEm = agoraDT();
+  auditar('faturamento', `Boleto cancelado: ${brl(b.valor)} — ${b.cliente||''}`);
+  salvar(); render(); toast('Boleto cancelado.');
+}
+function excluirBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  if(!confirm(`Excluir o boleto de ${brl(b.valor)} de "${b.cliente||''}"? Essa ação não tem volta.`)) return;
+  db.boletos = listaBoletos().filter(x=>x.id!==id);
+  auditar('faturamento', `Boleto excluído: ${brl(b.valor)} — ${b.cliente||''}`);
+  salvar(); render(); toast('Boleto excluído.');
+}
+function copiarLinhaBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id);
+  if(!b || !b.linhaDigitavel) return toast('Este boleto não tem linha digitável cadastrada.','erro');
+  copiarTexto(b.linhaDigitavel);
+}
+function cobrarBoletoZap(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  const cli = b.clienteId ? buscarCli(b.clienteId) : null;
+  const tel = telZap(cli && cli.telefone);
+  const primeiro = String(b.cliente||'').trim().split(/\s+/)[0] || '';
+  const venc = b.vencimento ? fmtData(b.vencimento) : '';
+  const st = statusBoleto(b);
+  const msg = `Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar do boleto${b.descricao?' ('+b.descricao+')':''} no valor de ${brl(b.valor)}${venc?(st==='vencido'?', que venceu em '+venc:', com vencimento em '+venc):''}.${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}\n\nSe já tiver pago, desconsidere. Obrigado! — Suport Max`;
+  window.open((tel?'https://wa.me/'+tel+'?text=':'https://wa.me/?text=')+encodeURIComponent(msg), '_blank', 'noopener');
+}
+function exportarBoletosCSV(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const l = listaBoletosFiltrada();
+  if(!l.length) return toast('Nenhum boleto no filtro atual para exportar.','erro');
+  const cab = ['cliente','descricao','valor','vencimento','emissao','nosso_numero','linha_digitavel','banco','situacao','data_pagamento','obs'];
+  const rot = {aberto:'em aberto','vence-hoje':'vence hoje',vencido:'vencido',pago:'pago',cancelado:'cancelado'};
+  const linhas = l.map(b=>[
+    b.cliente, b.descricao, String(Number(b.valor)||0).replace('.',','), b.vencimento, b.emissao,
+    b.nossoNumero, b.linhaDigitavel, b.banco||'Inter Empresas', rot[statusBoleto(b)]||b.status,
+    b.dataPagamento||'', b.obs
+  ].map(csvEsc).join(';'));
+  baixar(`boletos-inter-${hojeISO()}.csv`, [cab.join(';'), ...linhas].join('\n'), 'text/csv;charset=utf-8');
+  toast('CSV de boletos baixado.');
+}
+
+/* =========================================================
    CONTRATOS / RECORRÊNCIA
    ========================================================= */
 let filtroContrato = {busca:'', status:'ativo', venc:'todos', ordem:'venc'};
@@ -9720,7 +10006,7 @@ function souAdmin(){ return papelConfirmado && db.role === 'admin'; }
 function aplicarPermissoes(){
   const comum = !souAdmin();
   /* Contas "comum" não veem dados da empresa, fornecedores/custos nem apagar tudo */
-  document.querySelectorAll('[data-view="dados"], [data-view="catalogo"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
+  document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
   document.querySelectorAll('[data-needs-admin]').forEach(b=>{
     b.style.display='';
     b.classList.toggle('nav-item-locked',comum);
