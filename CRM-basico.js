@@ -2350,10 +2350,44 @@ function focarPrimeiro(modalEl){
   const alvo=modalEl.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled]),button:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')||modalEl;
   requestAnimationFrame(()=>alvo.focus());
 }
-function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
+/* Rodapé de ações do documento (orçamento/OS/comprovante/contrato):
+   no celular os botões começam escondidos atrás de "⋯ Ações" e só
+   aparecem quando o CLAUDIO chama — o documento ganha a tela toda.
+   No computador nada muda (o botão de alternar nem aparece). */
+let seqAcoesDoc = 0;
+function prepararAcoesRecolhiveis(raiz){
+  const rodape = raiz && raiz.querySelector ? raiz.querySelector('.modal-f-acoes') : null;
+  if(!rodape || rodape.querySelector('.btn-acoes-toggle')) return;
+  if(!rodape.id) rodape.id = 'acoesDoc' + (++seqAcoesDoc);
+  const alternar = document.createElement('button');
+  alternar.type = 'button';
+  alternar.className = 'btn primary btn-acoes-toggle';
+  alternar.textContent = '⋯ Ações';
+  alternar.setAttribute('aria-expanded', 'false');
+  alternar.setAttribute('aria-controls', rodape.id);
+  const recolher = ()=>{
+    rodape.classList.remove('acoes-abertas');
+    alternar.setAttribute('aria-expanded', 'false');
+    alternar.textContent = '⋯ Ações';
+  };
+  alternar.onclick = ()=>{
+    const aberto = rodape.classList.toggle('acoes-abertas');
+    alternar.setAttribute('aria-expanded', String(aberto));
+    alternar.textContent = aberto ? '✕ Fechar ações' : '⋯ Ações';
+  };
+  rodape.insertBefore(alternar, rodape.firstChild);
+  /* Ação executada com o modal ainda aberto (copiar, WhatsApp, imprimir):
+     recolhe de volta para devolver a tela ao documento. */
+  rodape.addEventListener('click', e=>{
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if(!b || b === alternar) return;
+    setTimeout(()=>{ if(rodape.isConnected) recolher(); }, 350);
+  });
+}
+function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); prepararAcoesRecolhiveis(modal); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
 function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); }
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
-function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
+function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
 function fecharModal2(){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(overlay.classList.contains('open')) focarPrimeiro(modal); }
 overlay.addEventListener('mousedown', e=>{ if(e.target===overlay) fecharModal(); });
@@ -6704,7 +6738,7 @@ function verOrc(id){
     <div class="modal-b" style="background:#f1f5f9">
       <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${orcDocHTML(o)}</div>
     </div>
-    <div class="modal-f" style="flex-wrap:wrap">
+    <div class="modal-f modal-f-acoes" style="flex-wrap:wrap">
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn ghost" id="btnEditFromView">✏️ Editar</button>
       <button type="button" class="btn ghost" id="btnClonarOrc">⧉ Clonar</button>
@@ -9207,7 +9241,7 @@ async function verOrdem(id){
     <div class="modal-b">
       <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${documento}</div>
     </div>
-    <div class="modal-f">
+    <div class="modal-f modal-f-acoes">
       <button type="button" class="btn ghost" id="btnEditOS">✏️ Editar</button>
       ${vendaDaOS(os)
         ? `<button type="button" class="btn ghost" id="btnCompOS">🧾 Comprovante da venda</button>`
@@ -9366,7 +9400,7 @@ function verComprovanteOS(id){
     <div class="modal-b">
       <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${html}</div>
     </div>
-    <div class="modal-f">
+    <div class="modal-f modal-f-acoes">
       <button type="button" class="btn ghost" id="btnOSDoComp">🛠️ Ver OS</button>
       <button type="button" class="btn ghost" id="btnCopiarComp">📋 Copiar texto</button>
       <button type="button" class="btn ghost" id="btnZapComp" ${temTel?'':'disabled title="Cliente sem telefone cadastrado"'}>💬 WhatsApp</button>
@@ -14498,7 +14532,7 @@ function verContrato(id){
     <div class="modal-b" style="background:#f1f5f9">
       <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${contratoDocHTML(c)}</div>
     </div>
-    <div class="modal-f" style="flex-wrap:wrap">
+    <div class="modal-f modal-f-acoes" style="flex-wrap:wrap">
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn ghost" id="ctVerEditar">✏️ Editar</button>
       <button type="button" class="btn ghost" id="ctVerAssinar">✍️ ${c.assinatura?'Ver assinatura':'Assinar'}</button>

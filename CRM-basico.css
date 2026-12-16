@@ -1885,3 +1885,17 @@ body.tema-escuro .estoque-card{background:#0d1728}
   .estoque-card-grid{grid-template-columns:1fr 1fr;gap:8px}
   .painel-alerta .link-btn{margin-left:0}
 }
+
+/* Ações do documento recolhíveis no celular (orçamento/OS/comprovante/contrato):
+   recolhido, só a barra "⋯ Ações" aparece e o documento ocupa a tela;
+   expandido, a grade abre para cima com rolagem própria. Desktop intacto. */
+.btn-acoes-toggle{display:none}
+@media print{.btn-acoes-toggle{display:none !important}}
+@media(max-width:640px){
+  .modal-f.modal-f-acoes{padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));gap:8px;justify-content:stretch}
+  .modal-f.modal-f-acoes>.btn.btn-acoes-toggle{display:flex;flex:0 0 100%;min-height:48px;font-size:15px;align-items:center;justify-content:center}
+  .modal-f.modal-f-acoes:not(.acoes-abertas)>.btn:not(.btn-acoes-toggle){display:none}
+  .modal-f.modal-f-acoes.acoes-abertas{max-height:60dvh;overflow-y:auto}
+  .modal-f.modal-f-acoes.acoes-abertas>.btn:not(.btn-acoes-toggle){flex:1 1 calc(50% - 4px);min-height:46px;padding:8px 6px;font-size:13px}
+  .modal-f.modal-f-acoes.acoes-abertas .btn-acoes-toggle{position:sticky;top:-10px;z-index:1}
+}
