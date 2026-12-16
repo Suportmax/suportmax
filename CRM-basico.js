@@ -2389,7 +2389,7 @@ function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
 function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
-function fecharModal2(){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(overlay.classList.contains('open')) focarPrimeiro(modal); }
+function fecharModal2(focoRetorno){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(focoRetorno && focoRetorno.isConnected){ focoRetorno.focus({preventScroll:true}); focoRetorno.scrollIntoView({block:'center',behavior:'smooth'}); } else if(overlay.classList.contains('open')) focarPrimeiro(modal); }
 overlay.addEventListener('mousedown', e=>{ if(e.target===overlay) fecharModal(); });
 overlay2.addEventListener('mousedown', e=>{ if(e.target===overlay2) fecharModal2(); });
 document.addEventListener('keydown', e=>{
@@ -6163,7 +6163,37 @@ function opcoesProduto(sel){
 
 /* Seletor pesquisável de produto para os itens do orçamento.
    Evita listar 100+ itens de uma vez — filtra enquanto digita. */
-function abrirSeletorProduto(itemId, aoEscolher){
+/* Adiciona um produto à lista de itens sem apagar nada:
+   - produto já presente: soma 1 na quantidade (não duplica a linha);
+   - existe linha vazia: aproveita essa linha;
+   - senão: cria uma linha nova no fim. */
+function adicionarProdutoAosItens(itens, p){
+  if(!p || !Array.isArray(itens)) return null;
+  const existente = itens.find(i=>i.produtoId===p.id);
+  if(existente){
+    existente.qtd = (Number(existente.qtd)||0) + 1;
+    return {item:existente, qtd:existente.qtd, repetido:true};
+  }
+  const vazia = itens.find(i=>!i.produtoId && !String(i.desc||'').trim());
+  const alvo = vazia || novoItemOrc();
+  alvo.produtoId = p.id;
+  alvo.desc = p.nome;
+  alvo.qtd = 1;
+  alvo.unit = Math.max(0, Number(p.preco)||0);
+  if(!vazia) itens.push(alvo);
+  return {item:alvo, qtd:1, repetido:false};
+}
+function qtdProdutoNosItens(itens, prodId){
+  const it = (itens||[]).find(i=>i.produtoId===prodId);
+  return it ? (Number(it.qtd)||0) : 0;
+}
+
+/* opts.multi: adiciona vários seguidos sem fechar o seletor.
+   opts.aoAdicionar(prodId) -> qtd atual no documento; opts.qtdAtual(prodId);
+   opts.resumoDoc() -> texto do rodapé; opts.focoRetorno -> elemento p/ voltar o foco. */
+function abrirSeletorProduto(itemId, aoEscolher, opts){
+  opts = opts || {};
+  const multi = !!opts.multi;
   let fornecedorFiltro = '';
   let termo = '';
   const total = listaProdutos().length;
@@ -6180,11 +6210,17 @@ function abrirSeletorProduto(itemId, aoEscolher){
       <div class="contagem" id="pkContagem"></div>
       <div id="pkLista" class="picker-lista"></div>
     </div>
-    <div class="modal-f" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <div class="modal-f picker-rodape">
       <button type="button" class="btn ghost" id="pkNovo">＋ Novo produto / serviço</button>
-      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      ${multi?'<span class="picker-resumo" id="pkResumo"></span>':''}
+      <button type="button" class="btn ${multi?'primary':'ghost'}" data-fechar>${multi?'✓ Concluir':'Fechar'}</button>
     </div>`, true);
-  modal2.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal2);
+  const fecharPicker = ()=>fecharModal2(opts.focoRetorno);
+  modal2.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharPicker);
+  const resumoEl = modal2.querySelector('#pkResumo');
+  function atualizarResumo(){
+    if(resumoEl && opts.resumoDoc) resumoEl.textContent = opts.resumoDoc();
+  }
 
   const inp = modal2.querySelector('#pkBusca');
   const lista = modal2.querySelector('#pkLista');
@@ -6231,25 +6267,34 @@ function abrirSeletorProduto(itemId, aoEscolher){
           <span class="pick-desc">${esc(p.desc||'Sem descrição padrão')}</span>
           ${p.fornecedorId&&buscarForn(p.fornecedorId)?`<span class="pick-forn">🚚 ${esc(buscarForn(p.fornecedorId).nome)}</span>`:''}
         </span>
-        <span class="pick-preco">${brl(p.preco)}</span>
+        <span class="pick-preco">${brl(p.preco)}${multi&&opts.qtdAtual&&opts.qtdAtual(p.id)>0?`<span class="pick-badge">✓ no documento ×${opts.qtdAtual(p.id)}</span>`:''}</span>
       </button>`).join('');
   }
 
   lista.addEventListener('click', e=>{
     const b = e.target.closest('.pick-item'); if(!b) return;
     const id = b.dataset.id;
-    fecharModal2();
+    if(multi && opts.aoAdicionar){
+      const qtd = opts.aoAdicionar(id);
+      b.classList.add('adicionado');
+      const preco = b.querySelector('.pick-preco');
+      if(preco) preco.innerHTML = `${brl((buscarProd(id)||{}).preco)}<span class="pick-badge">✓ no documento ×${qtd}</span>`;
+      atualizarResumo();
+      return; /* continua aberto para adicionar o próximo */
+    }
+    fecharPicker();
     aoEscolher(id);
   });
 
   inp.addEventListener('input', ()=>{ termo = inp.value; btnLimpar.hidden = !termo; renderLista(); });
   btnLimpar.addEventListener('click', ()=>{ inp.value=''; termo=''; btnLimpar.hidden=true; inp.focus(); renderLista(); });
-  document.getElementById('pkNovo').onclick = ()=>{ fecharModal2(); aoEscolher('__novo'); };
+  document.getElementById('pkNovo').onclick = ()=>{ fecharPicker(); aoEscolher('__novo'); };
   inp.addEventListener('keydown', e=>{
-    if(e.key==='Enter'){ e.preventDefault(); const f=lista.querySelector('.pick-item'); if(f){ fecharModal2(); aoEscolher(f.dataset.id); } }
+    if(e.key==='Enter'){ e.preventDefault(); const f=lista.querySelector('.pick-item'); if(f) f.click(); }
   });
 
   renderLista();
+  atualizarResumo();
 }
 function itemOrcHTML(it){
   const dv = itemDescV(it);
@@ -6344,7 +6389,7 @@ function formOrcamento(id, clientePreId){
               </table>
             </div>
             <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:9px;flex-wrap:wrap">
-              <button type="button" class="btn ghost sm" id="btnAddItem">＋ Adicionar item</button>
+              <button type="button" class="btn primary sm" id="btnAddItem">＋ Adicionar produtos</button>
               <button type="button" class="link-btn" id="btnGerirProd">📦 Cadastrar novo produto/serviço</button>
             </div>
 
@@ -6412,6 +6457,7 @@ function formOrcamento(id, clientePreId){
     document.getElementById('tFrete').textContent = frete>0 ? '+ '+brl(frete) : brl(0);
     document.getElementById('tDesc').textContent = desc>0 ? '− '+brl(desc)+(tipo==='%'?` (${descInfo}%)`:'') : brl(0);
     document.getElementById('tTot').textContent = brl(Math.max(0, base - desc));
+    return Math.max(0, base - desc);
   }
   function lerItem(tr){
     const it = v.itens.find(x=>x.id===tr.dataset.item);
@@ -6485,23 +6531,37 @@ function formOrcamento(id, clientePreId){
   tbody.addEventListener('click', e=>{
     const btn = e.target.closest('[data-campo="produto"]'); if(!btn) return;
     const tr = btn.closest('tr[data-item]'); if(!tr) return;
-    abrirSeletorProduto(tr.dataset.item, prodId=>aplicarProduto(tr, prodId));
+    abrirSeletorProduto(tr.dataset.item, prodId=>aplicarProduto(tr, prodId), {focoRetorno:btn});
   });
   tbody.addEventListener('click', e=>{
     const rm = e.target.closest('[data-rm-item]'); if(!rm) return;
     const tr = rm.closest('tr[data-item]');
+    tbody.querySelectorAll('tr[data-item]').forEach(lerItem);
+    const removido = v.itens.find(x=>x.id===tr.dataset.item);
     v.itens = v.itens.filter(x=>x.id!==tr.dataset.item);
     if(!v.itens.length) v.itens = [novoItemOrc()];
     repintarItens();
+    if(removido && String(removido.desc||'').trim()) toast(`Item removido: ${removido.desc}`);
   });
 
   document.getElementById('btnAddItem').onclick = ()=>{
     tbody.querySelectorAll('tr[data-item]').forEach(lerItem);
-    v.itens.push(novoItemOrc());
-    repintarItens();
-    const rows = tbody.querySelectorAll('tr[data-item]');
-    const last = rows[rows.length-1];
-    if(last) last.querySelector('[data-campo="qtd"]').focus();
+    abrirSeletorProduto(null, prodId=>{
+      if(prodId==='__novo'){ linhaNovoProd = null; painelProd.hidden = false; document.getElementById('npNome').focus(); }
+    }, {
+      multi:true,
+      focoRetorno:document.getElementById('btnAddItem'),
+      qtdAtual:prodId=>qtdProdutoNosItens(v.itens, prodId),
+      aoAdicionar:prodId=>{
+        const r = adicionarProdutoAosItens(v.itens, buscarProd(prodId));
+        repintarItens();
+        return r ? r.qtd : 0;
+      },
+      resumoDoc:()=>{
+        const n = v.itens.filter(i=>String(i.desc||'').trim()).length;
+        return `${n} item(ns) · Total ${brl(atualizarTotais())}`;
+      }
+    });
   };
 
   descontoEl.addEventListener('input', atualizarTotais);
@@ -6567,14 +6627,12 @@ function formOrcamento(id, clientePreId){
       desc: ''
     };
     listaProdutos().push(p); salvar();
-    const alvo = linhaNovoProd || tbody.querySelector('tr[data-item]');
-    if(alvo){
-      const it = v.itens.find(x=>x.id===alvo.dataset.item);
-      if(it){
-        it.produtoId = p.id;
-        it.desc = p.desc || p.nome;
-        it.unit = p.preco;
-      }
+    tbody.querySelectorAll('tr[data-item]').forEach(lerItem);
+    if(linhaNovoProd){
+      const it = v.itens.find(x=>x.id===linhaNovoProd.dataset.item);
+      if(it){ it.produtoId = p.id; it.desc = p.desc || p.nome; it.unit = p.preco; }
+    } else {
+      adicionarProdutoAosItens(v.itens, p);
     }
     document.getElementById('npNome').value='';
     painelProd.hidden = true;
@@ -8741,7 +8799,7 @@ function formOrdem(id, clientePreId){
               </table>
             </div>
             <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:9px;flex-wrap:wrap">
-              <button type="button" class="btn ghost sm" id="btnAddItemOS">＋ Adicionar produto/serviço</button>
+              <button type="button" class="btn primary sm" id="btnAddItemOS">＋ Adicionar produtos</button>
               <button type="button" class="link-btn" id="btnNovoProdOS">📦 Cadastrar no catálogo</button>
             </div>
             <div class="painel-inline" id="novoProdOS" hidden style="margin-top:10px">
@@ -9006,17 +9064,29 @@ function formOrdem(id, clientePreId){
   }
   tbodyOS.addEventListener('click', e=>{
     const btnP = e.target.closest('[data-campo="produto"]');
-    if(btnP){ const tr = btnP.closest('tr[data-item]'); if(tr) abrirSeletorProduto(tr.dataset.item, pid=>aplicarProdutoOS(tr, pid)); return; }
+    if(btnP){ const tr = btnP.closest('tr[data-item]'); if(tr) abrirSeletorProduto(tr.dataset.item, pid=>aplicarProdutoOS(tr, pid), {focoRetorno:btnP}); return; }
     const rm = e.target.closest('[data-rm-item]');
-    if(rm){ const tr = rm.closest('tr[data-item]'); v.itens = v.itens.filter(x=>x.id!==tr.dataset.item); repintarItensOS(); }
+    if(rm){ const tr = rm.closest('tr[data-item]'); tbodyOS.querySelectorAll('tr[data-item]').forEach(lerItemOS); const removido=v.itens.find(x=>x.id===tr.dataset.item); v.itens = v.itens.filter(x=>x.id!==tr.dataset.item); repintarItensOS(); if(removido && String(removido.desc||'').trim()) toast(`Item removido: ${removido.desc}`); }
   });
   document.getElementById('btnAddItemOS').onclick = ()=>{
     tbodyOS.querySelectorAll('tr[data-item]').forEach(lerItemOS);
-    v.itens.push(novoItemOrc());
-    repintarItensOS();
-    const rows = tbodyOS.querySelectorAll('tr[data-item]');
-    const last = rows[rows.length-1];
-    if(last) last.querySelector('[data-campo="desc"]').focus();
+    abrirSeletorProduto(null, prodId=>{
+      if(prodId==='__novo'){ linhaNovoProdOS = null; painelProdOS.hidden = false; document.getElementById('npNomeOS').focus(); }
+    }, {
+      multi:true,
+      focoRetorno:document.getElementById('btnAddItemOS'),
+      qtdAtual:prodId=>qtdProdutoNosItens(v.itens, prodId),
+      aoAdicionar:prodId=>{
+        const r = adicionarProdutoAosItens(v.itens, buscarProd(prodId));
+        repintarItensOS();
+        return r ? r.qtd : 0;
+      },
+      resumoDoc:()=>{
+        const n = v.itens.filter(i=>String(i.desc||'').trim()).length;
+        const sub = v.itens.reduce((s,i)=>s+itemTotal(i),0);
+        return `${n} item(ns) · Itens ${brl(sub)}`;
+      }
+    });
   };
   valServEl.addEventListener('input', atualizarTotalOS);
 
@@ -9038,10 +9108,12 @@ function formOrdem(id, clientePreId){
       desc: ''
     };
     listaProdutos().push(p); salvar();
-    const alvo = linhaNovoProdOS || tbodyOS.querySelector('tr[data-item]');
-    if(alvo){
-      const it = v.itens.find(x=>x.id===alvo.dataset.item);
+    tbodyOS.querySelectorAll('tr[data-item]').forEach(lerItemOS);
+    if(linhaNovoProdOS){
+      const it = v.itens.find(x=>x.id===linhaNovoProdOS.dataset.item);
       if(it){ it.produtoId = p.id; it.desc = p.desc || p.nome; it.unit = p.preco; }
+    } else {
+      adicionarProdutoAosItens(v.itens, p);
     }
     document.getElementById('npNomeOS').value='';
     painelProdOS.hidden = true;
@@ -14446,10 +14518,11 @@ function formContratoServico(id, orcId){
   tbody.addEventListener('click', e=>{
     const b=e.target.closest('[data-rm-item]'); if(!b) return;
     const tr=b.closest('tr[data-item]'); if(!tr) return;
+    tbody.querySelectorAll('tr[data-item]').forEach(lerItem);
     v.itens=v.itens.filter(x=>x.id!==tr.dataset.item);
     repintar();
   });
-  document.getElementById('ctAddItem').onclick=()=>{ v.itens.push({id:uid(), produtoId:'', desc:'', qtd:1, unit:0, descItem:0, descTipo:'%'}); repintar(); };
+  document.getElementById('ctAddItem').onclick=()=>{ tbody.querySelectorAll('tr[data-item]').forEach(lerItem); v.itens.push({id:uid(), produtoId:'', desc:'', qtd:1, unit:0, descItem:0, descTipo:'%'}); repintar(); const rows=tbody.querySelectorAll('tr[data-item]'); const last=rows[rows.length-1]; if(last){ const d=last.querySelector('[data-campo="desc"]'); if(d){ d.focus({preventScroll:true}); d.scrollIntoView({block:'center',behavior:'smooth'}); } } };
   elFrete.addEventListener('input', atualizarTotais);
   elDesc.addEventListener('input', atualizarTotais);
   elDescTipo.addEventListener('change', atualizarTotais);

@@ -1899,3 +1899,22 @@ body.tema-escuro .estoque-card{background:#0d1728}
   .modal-f.modal-f-acoes.acoes-abertas>.btn:not(.btn-acoes-toggle){flex:1 1 calc(50% - 4px);min-height:46px;padding:8px 6px;font-size:13px}
   .modal-f.modal-f-acoes.acoes-abertas .btn-acoes-toggle{position:sticky;top:-10px;z-index:1}
 }
+
+/* ===== Seletor de produtos: adicionar vários sem fechar (v101) ===== */
+.picker-busca input{font-size:16px} /* 16px evita o zoom automático do iOS */
+.pick-item{min-height:56px}
+.pick-item.adicionado{border-color:var(--prim);background:#eff6ff}
+.pick-preco{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.pick-badge{font-size:11px;font-weight:700;color:var(--prim-esc);background:#dbeafe;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.picker-rodape{justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;position:sticky;bottom:0}
+.picker-resumo{font-weight:700;font-size:13.5px;color:var(--prim-esc)}
+.picker-rodape .btn{min-height:46px}
+body.tema-escuro .pick-item.adicionado{background:#0f2a4d}
+body.tema-escuro .pick-badge{background:#123a6b;color:#bfdbfe}
+@media (max-width:640px){
+  .picker-lista{max-height:none}
+  .pick-item{padding:11px 12px}
+  /* botão de remover do cartão do item: alvo grande, sem cobrir o produto */
+  table.itens td.col-rm .icon-btn{width:44px;height:44px;font-size:17px}
+  table.itens tr{padding-top:44px}
+}
