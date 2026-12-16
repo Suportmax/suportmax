@@ -315,6 +315,30 @@ function mensagemPadrao(){
 /* Modelos sugeridos (2026-12-15): entram no seed de contas novas e, em contas
    existentes, pelo botão "Adicionar modelos sugeridos" na aba Mensagens —
    só os que faltam, sem duplicar e sem mexer nos textos já editados. */
+/* Mensagem de Natal e Ano Novo (pedido do dono em 16/12/2026): aparece no
+   painel e nos documentos de orçamento/OS de 16/12/2026 até 01/01/2027
+   (inclusive, fuso America/Bahia) e some sozinha a partir de 02/01/2027,
+   voltando ao padrão anterior sem nova publicação nem ação manual. */
+function dataBahiaISO(agora){
+  const d = agora instanceof Date ? agora : new Date();
+  try{
+    return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bahia',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+  }catch(e){
+    return d.toISOString().slice(0,10);
+  }
+}
+function mensagemFestasAtiva(agora){
+  const hoje = dataBahiaISO(agora);
+  return hoje >= '2026-12-16' && hoje <= '2027-01-01';
+}
+function htmlMensagemFestas(agora){
+  if(!mensagemFestasAtiva(agora)) return '';
+  return `<div class="banner-festas" role="note"><span class="banner-festas-icone" aria-hidden="true">🎄</span><span><b>Feliz Natal e um próspero Ano Novo!</b> A Suport Max agradece a confiança e deseja boas festas a você e sua família. ✨</span></div>`;
+}
+function htmlMensagemFestasDoc(agora){
+  if(!mensagemFestasAtiva(agora)) return '';
+  return `<div class="doc-festas">🎄 <b>Feliz Natal e um próspero Ano Novo!</b> A Suport Max agradece a confiança e deseja boas festas a você e sua família. ✨</div>`;
+}
 function modelosSugeridosMensagem(){
   return [
     {id:uidM(), nome:'Primeiro contato', tag:'geral', texto:'Olá {cliente}, tudo bem? Aqui é da {empresa}. Trabalhamos com segurança eletrônica (câmeras/CFTV e alarme), monitoramento, redes e infraestrutura, automação de portas e portões e suporte especializado.\n\nPosso te ajudar com algum projeto ou manutenção? Me conta o que você precisa que preparo um orçamento sem compromisso.\n\n{empresa} | {telefone}'},
@@ -331,7 +355,8 @@ function modelosSugeridosMensagem(){
     {id:uidM(), nome:'Garantia vencendo', tag:'posvenda', texto:'Olá {cliente}, tudo bem? A garantia do serviço {numero} está chegando ao fim.\n\nAntes que vença, posso fazer uma revisão completa e, se quiser, já deixar a manutenção em dia. Quer que eu agende?\n\n{empresa}'},
     {id:uidM(), nome:'Contrato mensal', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Passando para lembrar do seu contrato mensal com a {empresa}, no valor de {total}, com vencimento em {vencimento}.\n\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere. Obrigado pela parceria!\n\n{empresa}'},
     {id:uidM(), nome:'Cliente antigo / reativação', tag:'followup', texto:'Olá {cliente}, tudo bem? Faz um tempo que fizemos seu serviço e passei para saber se está tudo funcionando bem por aí.\n\nSe quiser, faço uma revisão do seu sistema de câmeras/alarme/portão e deixo tudo em dia. É só me chamar.\n\n{empresa} | {telefone}'},
-    {id:uidM(), nome:'Pedido de indicação', tag:'posvenda', texto:'Olá {cliente}! Fico muito feliz que tenha gostado do nosso trabalho.\n\nSe conhecer alguém que precise de câmeras, alarme, rede ou automação de portão, pode indicar a {empresa} sem medo — cuidamos bem de quem você indicar.\n\nMuito obrigado! {telefone}'}
+    {id:uidM(), nome:'Pedido de indicação', tag:'posvenda', texto:'Olá {cliente}! Fico muito feliz que tenha gostado do nosso trabalho.\n\nSe conhecer alguém que precise de câmeras, alarme, rede ou automação de portão, pode indicar a {empresa} sem medo — cuidamos bem de quem você indicar.\n\nMuito obrigado! {telefone}'},
+    {id:uidM(), nome:'Natal e Ano Novo', tag:'geral', texto:'Olá {cliente}! 🎄\n\nA {empresa} deseja a você e sua família um Feliz Natal e um próspero Ano Novo! ✨\n\nMuito obrigado pela confiança neste ano. Em 2027 seguimos juntos, conectando você com o futuro!\n\nBoas festas!\n{empresa} | {telefone}'}
   ];
 }
 function nomeNormalizadoMensagem(nome){
@@ -2765,7 +2790,7 @@ function htmlPainel(){
   const atalhosPainel = `<div class="painel-acoes"><span><b>Atalhos rápidos</b><small>Acesse as ações mais usadas</small></span><div><button class="btn primary" type="button" data-act="dash-orc">＋ Novo orçamento</button><button class="btn ghost" type="button" data-act="dash-os">＋ Nova ordem de serviço</button></div></div>`;
 
   if(t===0){
-    return `${atalhosPainel}<div class="grid-stats dashboard-kpis">
+    return `${htmlMensagemFestas()}${atalhosPainel}<div class="grid-stats dashboard-kpis">
     ${statPainel(ind.admin?'Contratos mensais (MRR)':'Contratos mensais', ind.admin?brl(ind.contratos.mrr):ind.contratos.ativos+' ativo(s)', '🔁', 'contratos', ind.contratos.vencidos>0,
       `${ind.contratos.ativos} ativo(s) · ${ind.contratos.vencidos} vencido(s) · ${ind.contratos.em30} vencem em 30 dias`)}
     ${statPainel('Aguardando pagamento', ind.admin?brl(ind.aguardandoPagamento.valor):ind.aguardandoPagamento.qtd+' orçamento(s)', '💸', 'aguardando-pagamento', ind.aguardandoPagamento.qtd>0,
@@ -2794,7 +2819,7 @@ function htmlPainel(){
       </div></div>`;
   }
 
-  return `${atalhosPainel}
+  return `${htmlMensagemFestas()}${atalhosPainel}
   <div class="grid-stats dashboard-kpis">
     ${statPainel('Contratos mensais (MRR)', brl(ind.contratos.mrr), '🔁', 'contratos', ind.contratos.vencidos>0,
       `${ind.contratos.ativos} ativo(s) · ${ind.contratos.vencidos} vencido(s) · ${ind.contratos.em30} vencem em 30 dias`)}
@@ -6778,6 +6803,7 @@ function orcDocHTML(o){
         : 'ASSINATURA DO CLIENTE'}</div>
     </div>
 
+    ${htmlMensagemFestasDoc()}
     <div class="orc-rodape">
       <div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;align-items:center">
         ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#0b4ea2;text-decoration:none">${esc(em.telefone)}</a>`:''}
@@ -7547,6 +7573,16 @@ function gerarPdfOrc(o){
     o.assinatura?o.assinatura.img:null,
     o.assinatura?(textoLimpo(o.assinatura.nome)||nomeClienteOrc(o)):'',
     o.assinatura?dataLimpa(o.assinatura.data):'');
+  /* Faixa de Natal/Ano Novo (some sozinha após 01/01/2027). */
+  if(mensagemFestasAtiva()){
+    const linhasFestas = quebrar('Feliz Natal e um próspero Ano Novo! A Suport Max agradece a confiança e deseja boas festas a você e sua família.',larguraConteudo-10,9,true);
+    const altFestas = linhasFestas.length*4.8+5;
+    garantir(altFestas+3.5);
+    retangulo(x0,y,larguraConteudo,altFestas,BORDA,AZUL_CLARO);
+    linhasFestas.forEach((l,i)=>textoEm(l,x0+larguraConteudo/2,y+5.2+i*4.8,9,true,AZUL,'center'));
+    y += altFestas+3.5;
+    cor(PRETO);
+  }
   aplicarRodape();
   return pdf;
 }
@@ -8122,6 +8158,16 @@ function gerarPdfOS(os){
   }
   assinaturas([`Assinatura do cliente${dataLimpa(os.assinaturaData)?` · ${dataLimpa(os.assinaturaData)}`:''}`,
                'Responsável técnico'],os.assinaturaCliente);
+  /* Faixa de Natal/Ano Novo (some sozinha após 01/01/2027). */
+  if(mensagemFestasAtiva()){
+    const linhasFestas = quebrar('Feliz Natal e um próspero Ano Novo! A Suport Max agradece a confiança e deseja boas festas a você e sua família.',larguraConteudo-10,9,true);
+    const altFestas = linhasFestas.length*4.8+5;
+    garantir(altFestas+3.5);
+    retangulo(x0,y,larguraConteudo,altFestas,BORDA,AZUL_CLARO);
+    linhasFestas.forEach((l,i)=>textoEm(l,x0+larguraConteudo/2,y+5.2+i*4.8,9,true,AZUL,'center'));
+    y += altFestas+3.5;
+    cor(PRETO);
+  }
   aplicarRodape();
   return pdf;
 }
@@ -9289,6 +9335,7 @@ function osDocHTML(os,fotos){
       <div>Responsável técnico</div>
     </div>
 
+    ${htmlMensagemFestasDoc()}
     <div class="orc-rodape">
       <div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;align-items:center">
         ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#0b4ea2;text-decoration:none">${esc(em.telefone)}</a>`:''}
@@ -10809,6 +10856,7 @@ function htmlOrcPublico(d){
         <button class="btn primary" id="pubAceitar">✅ Avisar que aceito pelo WhatsApp</button>
         <button class="btn ghost" id="pubRecusar">✖ Conversar pelo WhatsApp</button>
       </div>
+      ${htmlMensagemFestasDoc()}
       <div class="rodape-doc">Orçamento gerado em ${fmtData(hojeISO())}</div>
     </div>
   </div>`;

@@ -253,7 +253,7 @@ test('quotation PDF contains client, item, and total details', () => {
     nfDe: () => null
   };
   runInNewContext(
-    `${getFunction('gerarPdfOrc')}\n` +
+    `${getFunction('dataBahiaISO')}\n${getFunction('mensagemFestasAtiva')}\n${getFunction('gerarPdfOrc')}\n` +
       `globalThis.resultado = gerarPdfOrc({numero:'ORC-001',data:'2026-12-10',clienteId:'cli-1',itens:[{desc:'Suporte técnico',qtd:1,un:'UN',unit:120}]});`,
     context
   );
