@@ -2282,19 +2282,55 @@ function copiarComprovante(id){ const os = buscarOrdem(id); if(os) copiarTexto(t
     navigator.clipboard.writeText(txt).then(()=>toast('Texto copiado! Cole no WhatsApp ou e-mail.')).catch(antigo);
   }else antigo();
 }
-function duplicarOrc(id){
-  const o = buscarOrc(id); if(!o) return;
-  const copia = JSON.parse(JSON.stringify(o));
-  copia.id = uid();
-  copia.criadoEm = agoraDT();
-  copia.numero = novoNumeroOrc();
-  copia.data = hojeISO();
-  copia.status = 'rascunho';
-  copia.itens = (copia.itens||[]).map(i=>({...i, id:uid()}));
-  listaOrcamentos().unshift(copia);
-  salvar(); render();
-  toast(`Orçamento duplicado como ${copia.numero} (rascunho).`);
+/* Clonagem de orçamento: copia só o conteúdo (cliente, itens, valores,
+   desconto, frete, condições/observações). O clone nasce como rascunho novo:
+   sem pagamentos, sem NF/Sebrae, sem assinatura, sem OS, sem acompanhamento
+   e sem arquivamento do original. */
+function montarCloneOrc(o){
+  const hoje = hojeISO();
+  let validade = '';
+  if(o.validade){
+    const base = o.data || hoje;
+    const dias = Math.round((new Date(o.validade+'T12:00:00') - new Date(base+'T12:00:00'))/86400000);
+    if(Number.isFinite(dias) && dias >= 0){
+      const v = new Date(hoje+'T12:00:00'); v.setDate(v.getDate()+dias);
+      validade = v.toISOString().slice(0,10);
+    }
+  }
+  const clone = {
+    id: uid(),
+    criadoEm: agoraDT(),
+    atualizadoEm: agoraDT(),
+    numero: novoNumeroOrc(),
+    clienteId: o.clienteId || '',
+    clienteNome: o.clienteNome || '',
+    data: hoje,
+    validade,
+    status: 'rascunho',
+    desconto: Number(o.desconto)||0,
+    descGeralTipo: o.descGeralTipo==='%' ? '%' : 'R$',
+    frete: Number(o.frete)||0,
+    obs: o.obs || '',
+    itens: itensDe(o).map(i=>({...JSON.parse(JSON.stringify(i)), id:uid()})),
+    pagamentos: [],
+    aguardandoAprovacaoCliente: false,
+    arquivado: false,
+    clonadoDe: o.numero || ''
+  };
+  if(o.formaPagamento) clone.formaPagamento = o.formaPagamento;
+  if(o.prazo) clone.prazo = o.prazo;
+  return clone;
 }
+function clonarOrc(id){
+  const o = buscarOrc(id); if(!o) return;
+  const clone = montarCloneOrc(o);
+  listaOrcamentos().unshift(clone);
+  auditar('orcamento', `Orçamento ${clone.numero} clonado do orçamento ${o.numero||''}`);
+  salvar(); render();
+  toast(`Orçamento ${clone.numero} clonado do ${o.numero||'original'} (rascunho).`);
+  formOrcamento(clone.id);
+}
+function duplicarOrc(id){ clonarOrc(id); }
 
 function toast(msg, tipo){
   const el = document.createElement('div');
@@ -5984,7 +6020,7 @@ function tabelaOrcHTML(){
         <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
         <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
         ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="orc-sebrae" data-id="${o.id}">🧾</button>`:''}
-        <button class="icon-btn" title="Duplicar" data-act="orc-duplicar" data-id="${o.id}">📋</button>
+        <button class="icon-btn" title="Clonar orçamento" aria-label="Clonar orçamento" data-act="orc-duplicar" data-id="${o.id}">⧉</button>
         <button type="button" class="btn-whatsapp" title="Enviar orçamento por WhatsApp" aria-label="Enviar orçamento por WhatsApp" data-act="orc-zap" data-id="${o.id}">💬</button>
         <button class="icon-btn" title="Usar modelo de mensagem" data-act="orc-modelo" data-id="${o.id}">📝</button>
         <button class="icon-btn" title="Editar" data-act="orc-editar" data-id="${o.id}">✏️</button>
@@ -6022,7 +6058,7 @@ function cardsOrcHTML(){
           ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${id}">⚡ Pix</button>`:''}
         <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
           ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-sebrae" data-id="${id}">🧾 Enviar pro Sebrae</button>`:''}
-          <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">📋 Duplicar</button>
+          <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">⧉ Clonar</button>
           <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${id}">💬 Enviar por WhatsApp</button>
           <button class="btn sm ghost" data-act="orc-modelo" data-id="${id}">📝 Modelo de mensagem</button>
           ${abaArquivados
@@ -6671,6 +6707,7 @@ function verOrc(id){
     <div class="modal-f" style="flex-wrap:wrap">
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn ghost" id="btnEditFromView">✏️ Editar</button>
+      <button type="button" class="btn ghost" id="btnClonarOrc">⧉ Clonar</button>
       <button type="button" class="btn ghost" id="btnAssinarOrc">✍️ ${o.assinatura?'Ver assinatura':'Assinar'}</button>
       <button type="button" class="btn ghost" id="btnContratoOrc">📜 Contrato</button>
       <button type="button" class="btn ghost" data-act="orc-copiar" data-id="${o.id}">📋 Copiar texto</button>
@@ -6683,6 +6720,7 @@ function verOrc(id){
     </div>`, true);
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
   document.getElementById('btnEditFromView').onclick = ()=>{ fecharModal(); formOrcamento(o.id); };
+  document.getElementById('btnClonarOrc').onclick = ()=>{ fecharModal(); clonarOrc(o.id); };
   document.getElementById('btnAssinarOrc').onclick = ()=>formAssinaturaOrc(o.id);
   document.getElementById('btnContratoOrc').onclick = ()=>{ fecharModal(); formContratoServico(null, o.id); };
   document.getElementById('btnImprimir').onclick = ()=>imprimirOrc(o);
