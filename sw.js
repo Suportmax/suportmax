@@ -1,10 +1,11 @@
 /* Service Worker do SuportMax CRM — permite abrir o app sem internet.
    Estratégia:
-   - Navegação (abrir a página): rede primeiro, caindo para o cache quando offline.
+   - Navegação e arquivos principais (HTML/JS/CSS/manifest): rede primeiro,
+     caindo para o cache quando offline — nunca JS velho com HTML novo.
    - Demais requisições do mesmo site: cache primeiro, atualizando em segundo plano.
    - Requisições para outros domínios são ignoradas, exceto os SDKs necessários ao app. */
 
-const CACHE = 'suportmax-crm-v111';
+const CACHE = 'suportmax-crm-v112';
 const SDK_SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 const SDK_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
 const ESSENCIAIS = [
@@ -71,6 +72,21 @@ self.addEventListener('fetch', (e) => {
           return resp;
         }).catch(() => caches.match(sdkUrl))
       )
+    );
+    return;
+  }
+
+  /* Arquivos principais do app: rede primeiro (atualização chega na abertura),
+     cache só como reserva offline. */
+  if(/\/(CRM-basico\.(html|js|css)|index\.html|manifest\.webmanifest)$/.test(url.pathname)){
+    e.respondWith(
+      fetch(req)
+        .then((resp) => {
+          const copia = resp.clone();
+          caches.open(CACHE).then((c) => c.put(req, copia)).catch(() => {});
+          return resp;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }

@@ -2416,7 +2416,7 @@ function ligarFecharModal(raiz, fechar){
   raiz.querySelectorAll('[data-fechar]').forEach(b=>{ b.onclick = fechar; });
 }
 function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); ligarFecharModal(modal, fecharModal); prepararAcoesRecolhiveis(modal); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
-function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); }
+function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); if(typeof pwaAtualizacaoPendente!=='undefined' && pwaAtualizacaoPendente && !pwaRecarregou){ pwaRecarregou=true; setTimeout(()=>location.reload(),350); } }
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
 function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); ligarFecharModal(modal2, ()=>fecharModal2()); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
@@ -14656,15 +14656,67 @@ function atualizarPrecosCSV(texto){
    PWA — instalável no celular + OFFLINE REAL (service worker)
    ========================================================= */
 let promptInstalar = null;
+const CRM_VERSAO = 'v112';
+let pwaRecarregou = false;
+let pwaAtualizacaoPendente = false;
+let pwaUltimaChecagem = 0;
+/* Decisão pura (testável): nova versão assumiu o controle.
+   Sem controller anterior = primeira instalação, não recarrega.
+   Modal aberto/campo focado = não interrompe edição, só avisa. */
+function pwaDecisaoAtualizacao(estado){
+  const e = estado || {};
+  if(!e.tinhaController) return 'ignorar';
+  if(e.jaRecarregou) return 'ignorar';
+  if(e.modalAberto || e.campoFocado) return 'avisar';
+  return 'recarregar';
+}
+function pwaEditandoAgora(){
+  try{
+    const ov = document.getElementById('overlay');
+    const ov2 = document.getElementById('overlay2');
+    if((ov && ov.classList.contains('open')) || (ov2 && ov2.classList.contains('open'))) return true;
+    const a = document.activeElement;
+    return !!(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName||'')));
+  }catch(e){ return false; }
+}
+function pwaMostrarAvisoAtualizacao(){
+  pwaAtualizacaoPendente = true;
+  try{
+    if(document.getElementById('pwaNovaVersao')) return;
+    const b = document.createElement('button');
+    b.id = 'pwaNovaVersao'; b.type = 'button';
+    b.textContent = '✨ Nova versão disponível — toque para atualizar';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:9999;max-width:92vw;padding:13px 18px;border:0;border-radius:999px;background:#1d6fe0;color:#fff;font:600 15px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer';
+    b.onclick = ()=>{ if(!pwaRecarregou){ pwaRecarregou = true; location.reload(); } };
+    document.body.appendChild(b);
+  }catch(e){}
+}
 function registrarServiceWorker(){
-  /* Service worker real (arquivo sw.js servido junto do CRM): guarda o CRM em cache
-     para abrir sem internet. Só funciona quando servido por http(s) — em file:// é ignorado. */
+  /* Service worker real (sw.js): abre offline e, da v112 em diante, confere
+     atualização ao abrir/voltar ao app e recarrega sozinho quando a nova
+     versão assume — sem interromper edição em andamento. */
   if(!('serviceWorker' in navigator)) return;
   if(location.protocol!=='http:' && location.protocol!=='https:') return;
   try{
-    /* sw.js fica na raiz do site (mesma pasta do CRM-basico.html) */
+    const tinhaController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', ()=>{
+      const decisao = pwaDecisaoAtualizacao({ tinhaController, jaRecarregou:pwaRecarregou, modalAberto:pwaEditandoAgora(), campoFocado:false });
+      if(decisao==='recarregar'){ pwaRecarregou = true; location.reload(); }
+      else if(decisao==='avisar') pwaMostrarAvisoAtualizacao();
+    });
     const url = new URL('sw.js', location.href).href;
-    navigator.serviceWorker.register(url, {scope:'./'}).catch(()=>{});
+    navigator.serviceWorker.register(url, {scope:'./', updateViaCache:'none'}).then((reg)=>{
+      const checar = ()=>{
+        const agora = Date.now();
+        if(agora - pwaUltimaChecagem < 15000) return;
+        pwaUltimaChecagem = agora;
+        try{ const r = reg.update(); if(r && r.catch) r.catch(()=>{}); }catch(e){}
+      };
+      checar();
+      window.addEventListener('focus', checar);
+      window.addEventListener('online', checar);
+      document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) checar(); });
+    }).catch(()=>{});
   }catch(e){}
 }
 function iniciarPWA(){
