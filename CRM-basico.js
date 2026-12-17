@@ -17817,44 +17817,48 @@ function docCobrancaBoletoHTML(b){
   const cnpj = chavePixFormatada();
   const tel = em.telefone || '(71) 98158-9773';
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
-  return `<div class="orc-orcamento cobr-doc">
+  const benef = (em.nome||MARCA_NOME) + ' — CNPJ ' + cnpj;
+  const pagador = (b.cliente||'—') + (cli&&cli.empresa ? ' — ' + cli.empresa : '');
+  const venc = b.vencimento ? fmtData(b.vencimento) : '—';
+  const campo = (rotulo, valor, cls) =>
+    `<div class="bol-campo ${cls||''}"><div class="bol-campo-rotulo">${rotulo}</div><div class="bol-campo-valor">${valor}</div></div>`;
+  return `<div class="orc-orcamento cobr-doc bol-doc">
     <div class="orc-head">
       <div class="orc-head-left">
         <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="orc-emp">
           <div class="orc-emp-nome">${esc(em.nome||MARCA_NOME)}</div>
-          ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:`<div class="orc-emp-info">CNPJ ${esc(cnpj)}</div>`}
+          <div class="orc-emp-info">CNPJ ${esc(cnpj)}</div>
           ${em.telefone?`<div class="orc-emp-info">Tel./WhatsApp: ${esc(em.telefone)}</div>`:''}
           ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
         </div>
       </div>
       <div class="orc-head-right">
-        <div class="orc-titulo">COBRANÇA PIX</div>
+        <div class="orc-titulo bol-titulo">BOLETO DE COBRANÇA</div>
+        <div class="bol-subtitulo">PAGAMENTO VIA PIX</div>
         <div class="orc-num">Nº ${esc(identificacaoBoleto(b))}</div>
-        <div class="orc-datas">
-          ${b.emissao?`<div>Emissão: ${fmtData(b.emissao)}</div>`:''}
-          ${b.vencimento?`<div>Vencimento: ${fmtData(b.vencimento)}</div>`:''}
-        </div>
       </div>
     </div>
-    <div class="orc-blocos">
-      <div class="orc-bloco">
-        <div class="orc-bloco-titulo">Cliente</div>
-        <div class="orc-bloco-corpo">
-          <div><b>Nome:</b> ${esc(b.cliente||'—')}</div>
-          ${cli&&cli.empresa?`<div><b>Empresa:</b> ${esc(cli.empresa)}</div>`:''}
-          ${b.descricao?`<div><b>Referente a:</b> ${esc(b.descricao)}</div>`:''}
-          ${rotuloVinculoBoleto(b)?`<div><b>Vínculo:</b> ${esc(rotuloVinculoBoleto(b))}</div>`:''}
-        </div>
-      </div>
-      <div class="orc-bloco">
-        <div class="orc-bloco-titulo">Valor a pagar</div>
-        <div class="orc-bloco-corpo cobr-valor-bloco">
-          <div class="cobr-valor">${brl(b.valor)}</div>
-          ${b.vencimento?`<div>Vencimento: <b>${fmtData(b.vencimento)}</b></div>`:''}
-          <div>Identificação: <b>${esc(txidPixBoleto(b))}</b></div>
-        </div>
-      </div>
+    <div class="bol-grade">
+      ${campo('Beneficiário / Cedente', esc(benef), 'bol-span3')}
+      ${campo('Vencimento', esc(venc), 'bol-destaque')}
+      ${campo('Pagador / Sacado', esc(pagador), 'bol-span3')}
+      ${campo('Valor do documento', esc(brl(b.valor)), 'bol-destaque bol-valor-doc')}
+      ${campo('Data de emissão', esc(b.emissao ? fmtData(b.emissao) : '—'))}
+      ${campo('Nº do documento', esc(identificacaoBoleto(b)))}
+      ${campo('Espécie', 'R$')}
+      ${campo('Aceite', 'N')}
+      ${campo('Identificação Pix', esc(txidPixBoleto(b)), 'bol-span2')}
+      ${campo('Referente a', esc([b.descricao, rotuloVinculoBoleto(b)].filter(Boolean).join(' · ') || '—'), 'bol-span2')}
+      ${campo('Instruções', `Pague pelo Pix usando o QR Code ou o Pix copia e cola abaixo (valor já preenchido). Depois envie o comprovante no WhatsApp <b>${esc(tel)}</b> para darmos baixa.`, 'bol-span4')}
+    </div>
+    <div class="bol-corte"><span>✂ corte aqui</span></div>
+    <div class="bol-ficha-titulo">Ficha de pagamento via Pix</div>
+    <div class="bol-grade">
+      ${campo('Beneficiário / Cedente', esc(benef), 'bol-span3')}
+      ${campo('Vencimento', esc(venc), 'bol-destaque')}
+      ${campo('Pagador / Sacado', esc(pagador), 'bol-span3')}
+      ${campo('Valor do documento', esc(brl(b.valor)), 'bol-destaque bol-valor-doc')}
     </div>
     <div class="cobr-pix">
       <div class="cobr-pix-titulo">⚡ Pague pelo Pix — valor já preenchido</div>
@@ -17867,7 +17871,7 @@ function docCobrancaBoletoHTML(b){
       <div class="cobr-copia">${esc(codigo)}</div>
     </div>
     ${b.linhaDigitavel?`<div class="cobr-linha-sec">Se preferir boleto do Inter, linha digitável:<br><span>${esc(b.linhaDigitavel)}</span></div>`:''}
-    <p class="cobr-aviso">Documento de cobrança via Pix emitido pela Suport Max. Não é boleto bancário registrado.</p>
+    <p class="cobr-aviso">Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.</p>
     <div class="orc-rodape">
       <div>${esc(em.nome||MARCA_NOME)} · CNPJ ${esc(cnpj)} · WhatsApp ${esc(tel)}${em.email?' · '+esc(em.email):''}</div>
     </div>
@@ -17952,7 +17956,8 @@ function gerarPdfBoleto(b){
     quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp += 3.8; });
   });
   let yDir = y+4.5;
-  textoEm('COBRANÇA PIX',x1,yDir,12.5,true,AZUL,'right'); yDir += 5;
+  textoEm('BOLETO DE COBRANÇA',x1,yDir,12.5,true,AZUL,'right'); yDir += 5;
+  textoEm('PAGAMENTO VIA PIX',x1,yDir,10,true,AZUL,'right'); yDir += 4.6;
   textoEm('Nº '+identificacaoBoleto(b),x1,yDir,10.5,true,PRETO,'right'); yDir += 4.6;
   [b.emissao&&('Emissão: '+fmtData(b.emissao)), b.vencimento&&('Vencimento: '+fmtData(b.vencimento))]
     .filter(Boolean).forEach((d)=>{ textoEm(d,x1,yDir,8.5,false,CINZA,'right'); yDir += 3.8; });
@@ -17960,36 +17965,57 @@ function gerarPdfBoleto(b){
   borda(AZUL); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.6);
   pdf.line(x0,yBase+2.5,x1,yBase+2.5);
   y = yBase+6.5;
-  /* Blocos Cliente | Valor a pagar */
+  /* Grade estilo boleto: campos com rótulo pequeno e valor, como boleto bancário */
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
-  const gap = 3.5, largBloco = (larguraConteudo-gap)/2;
-  const linhasCli = [['Nome: ', b.cliente||'—'],
-    ...(cli&&cli.empresa?[['Empresa: ', cli.empresa]]:[]),
-    ...(b.descricao?[['Referente a: ', b.descricao]]:[]),
-    ...(rotuloVinculoBoleto(b)?[['Vínculo: ', rotuloVinculoBoleto(b)]]:[])];
-  const altBlocos = 24;
-  [[x0,'CLIENTE'],[x0+largBloco+gap,'VALOR A PAGAR']].forEach(([x,titulo])=>{
-    retangulo(x,y,largBloco,altBlocos,BORDA,null);
-    retangulo(x,y,largBloco,6,BORDA,AZUL_CLARO);
-    textoEm(titulo,x+2.5,y+4.2,8,true,AZUL);
-  });
-  let yCli = y+10.2;
-  linhasCli.slice(0,3).forEach(([rotulo,valor])=>{
-    const partes = quebrar(rotulo+valor,largBloco-5,8.5,false).slice(0,2);
-    partes.forEach((l)=>{ textoEm(l,x0+2.5,yCli,8.5,false,PRETO); yCli += 4.4; });
-  });
-  const xValor = x0+largBloco+gap;
-  textoEm(brl(b.valor),xValor+largBloco/2,y+14,17,true,AZUL,'center');
-  if(b.vencimento) textoEm('Vencimento: '+fmtData(b.vencimento),xValor+largBloco/2,y+19.5,9.5,true,PRETO,'center');
-  textoEm('Identificação: '+txidPixBoleto(b),xValor+largBloco/2,y+23,8.5,false,CINZA,'center');
-  y += altBlocos+5;
-  /* Caixa Pix: QR grande, CNPJ logo abaixo, instruções e copia-e-cola */
+  const benef = (textoLimpo(em.nome)||MARCA_NOME) + ' — CNPJ ' + cnpj;
+  const pagador = (b.cliente||'—') + (cli&&cli.empresa ? ' — ' + cli.empresa : '');
+  const vencTxt = b.vencimento ? fmtData(b.vencimento) : '—';
+  function campo(x,yy,w,h,rotulo,valor,opts){
+    opts = opts||{};
+    retangulo(x,yy,w,h,BORDA,opts.fundo||null);
+    textoEm(rotulo.toUpperCase(),x+2,yy+3.6,6.5,true,CINZA);
+    const linhas = quebrar(valor,w-4,opts.tam||9.5,!!opts.negrito).slice(0,2);
+    linhas.forEach((l,i)=>textoEm(l,opts.centro?x+w/2:x+2,yy+8.2+i*4.2,opts.tam||9.5,!!opts.negrito,opts.cor||PRETO,opts.centro?'center':undefined));
+  }
+  const w3 = larguraConteudo*0.72, w1 = larguraConteudo-w3;
+  campo(x0,y,w3,13,'Beneficiário / Cedente',benef,{negrito:true});
+  campo(x0+w3,y,w1,13,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 13;
+  campo(x0,y,w3,13,'Pagador / Sacado',pagador,{negrito:true});
+  campo(x0+w3,y,w1,13,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 13;
+  const wq = larguraConteudo/4;
+  campo(x0,y,wq,13,'Data de emissão',b.emissao?fmtData(b.emissao):'—');
+  campo(x0+wq,y,wq,13,'Nº do documento',identificacaoBoleto(b));
+  campo(x0+2*wq,y,wq/2,13,'Espécie','R$',{centro:true});
+  campo(x0+2*wq+wq/2,y,wq/2,13,'Aceite','N',{centro:true});
+  campo(x0+3*wq,y,wq,13,'Identificação Pix',txidPixBoleto(b));
+  y += 13;
+  campo(x0,y,larguraConteudo/2,13,'Referente a',[b.descricao,rotuloVinculoBoleto(b)].filter(Boolean).join(' · ')||'—');
+  campo(x0+larguraConteudo/2,y,larguraConteudo/2,13,'Instruções','Pague pelo Pix (QR abaixo) e envie o comprovante no WhatsApp '+tel+'.',{tam:8.5});
+  y += 13+4;
+  /* Linha de corte + ficha de pagamento (parte destacável) */
+  borda(CINZA); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.3);
+  if(typeof pdf.setLineDashPattern==='function') pdf.setLineDashPattern([2,2],0);
+  pdf.line(x0,y,x1,y);
+  if(typeof pdf.setLineDashPattern==='function') pdf.setLineDashPattern([],0);
+  textoEm('corte aqui',x0,y-1.2,7.5,false,CINZA);
+  y += 4;
+  textoEm('FICHA DE PAGAMENTO VIA PIX',x0,y+3.5,9.5,true,AZUL);
+  y += 6;
+  campo(x0,y,w3,13,'Beneficiário / Cedente',benef,{negrito:true});
+  campo(x0+w3,y,w1,13,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 13;
+  campo(x0,y,w3,13,'Pagador / Sacado',pagador,{negrito:true});
+  campo(x0+w3,y,w1,13,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 13+4;
+  /* Onde ficaria o código de barras: QR Pix grande, CNPJ logo abaixo, copia-e-cola */
   let qr = '';
   try{ qr = qrDataURL(codigo,7); }catch(e){}
   const linhasCopia = quebrar(codigo,larguraConteudo-14,7.5,false);
   const linhasLinha = b.linhaDigitavel ? quebrar('Se preferir boleto do Inter, linha digitável: '+b.linhaDigitavel,larguraConteudo-10,8,false) : [];
-  const tamQr = 62;
-  const altPix = 9 + tamQr + 5 + 7 + 10 + 5 + linhasCopia.length*3.6 + 4;
+  const tamQr = 50;
+  const altPix = 9 + tamQr + 5 + 7 + 6 + 5 + linhasCopia.length*3.6 + 4;
   retangulo(x0,y,larguraConteudo,altPix,BORDA,null);
   retangulo(x0,y,larguraConteudo,7,BORDA,AZUL_CLARO);
   textoEm('PAGUE PELO PIX — VALOR JÁ PREENCHIDO',x0+larguraConteudo/2,y+4.8,9,true,AZUL,'center');
@@ -18003,9 +18029,7 @@ function gerarPdfBoleto(b){
   yPix += 7;
   textoEm(cnpj,x0+larguraConteudo/2,yPix,16,true,PRETO,'center');
   yPix += 6;
-  textoEm('Abra o app do banco > Pix > Ler QR Code ou Pix copia e cola.',x0+larguraConteudo/2,yPix,9,false,PRETO,'center');
-  yPix += 4.6;
-  textoEm('Depois envie o comprovante no WhatsApp '+tel+'.',x0+larguraConteudo/2,yPix,9,false,PRETO,'center');
+  textoEm('Abra o app do banco > Pix > Ler QR Code ou Pix copia e cola. Envie o comprovante no WhatsApp '+tel+'.',x0+larguraConteudo/2,yPix,8.5,false,PRETO,'center');
   yPix += 6;
   textoEm('Pix copia e cola:',x0+5,yPix,8,true,AZUL);
   yPix += 4;
@@ -18013,7 +18037,7 @@ function gerarPdfBoleto(b){
   y += altPix+4;
   linhasLinha.forEach((l)=>{ textoEm(l,x0,y,8,false,CINZA); y += 4; });
   if(linhasLinha.length) y += 1;
-  textoEm('Documento de cobrança via Pix emitido pela Suport Max. Não é boleto bancário registrado.',x0,y,8,false,CINZA);
+  textoEm('Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.',x0,y,8,false,CINZA);
   /* Rodapé com contato */
   borda(BORDA_CLARA); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.25);
   pdf.line(x0,altura-margem-6,x1,altura-margem-6);
@@ -18021,7 +18045,7 @@ function gerarPdfBoleto(b){
   quebrar(rodape,larguraConteudo,8,false).slice(0,2)
     .forEach((l,i)=>textoEm(l,x0+larguraConteudo/2,altura-margem-2+i*3.6,8,false,CINZA,'center'));
   if(typeof pdf.setProperties==='function')
-    pdf.setProperties({title:'Cobrança Pix '+identificacaoBoleto(b)+' — '+(b.cliente||''),author:textoLimpo(em.nome)||MARCA_NOME});
+    pdf.setProperties({title:'Boleto de cobrança Pix '+identificacaoBoleto(b)+' — '+(b.cliente||''),author:textoLimpo(em.nome)||MARCA_NOME});
   return pdf;
 }
 function baixarPdfBoleto(id){

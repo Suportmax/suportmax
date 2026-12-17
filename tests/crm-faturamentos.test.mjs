@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v106'));
+  assert.ok(sw.includes('suportmax-crm-v107'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -317,7 +317,12 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
       valor:350, vencimento:'2026-12-20', emissao:'2026-12-01', status:'aberto'});
     globalThis.__nome = nomeArquivoCobrancaBoleto({cliente:'Condomínio Alphaville Litoral', vencimento:'2026-12-20'});`, ctx);
   const com = ctx.__com;
-  assert.ok(com.includes('COBRANÇA PIX') && com.includes('orc-logo'), 'título e logo inteira');
+  assert.ok(com.includes('BOLETO DE COBRANÇA') && com.includes('PAGAMENTO VIA PIX') && com.includes('orc-logo'), 'título boleto Pix e logo inteira');
+  for (const t of ['Beneficiário / Cedente','Pagador / Sacado','Vencimento','Valor do documento','Data de emissão','Nº do documento','Espécie','Aceite','Identificação Pix','Referente a','Instruções','corte aqui','Ficha de pagamento via Pix','bol-grade'])
+    assert.ok(com.includes(t), 'campo de boleto: '+t);
+  assert.ok(com.indexOf('bol-corte') < com.indexOf('Ficha de pagamento via Pix'), 'ficha depois do corte');
+  assert.ok(com.indexOf('Ficha de pagamento via Pix') < com.indexOf('cobr-qr'), 'QR na ficha, onde ficaria o código de barras');
+  assert.ok((com.match(/Valor do documento/g)||[]).length===2, 'valor repetido na ficha destacável');
   assert.ok(com.includes('Condomínio Alphaville') && com.includes('Monitoramento mensal'), 'cliente e descrição');
   assert.ok(com.includes('R$ 1234,56') && com.includes('20/12/2026'), 'valor em destaque e vencimento');
   assert.ok(com.includes('cobr-qr') && com.includes('data:image/png;base64,QR:000201'), 'QR Pix grande com payload');
@@ -328,6 +333,7 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
     'copia-e-cola completo com valor e txid');
   assert.ok(com.includes('Pix &gt; Ler QR Code ou Pix copia e cola') && com.includes('(71) 98158-9773'), 'instruções e WhatsApp');
   assert.ok(com.includes('Não é boleto bancário registrado'), 'sem fingir boleto registrado');
+  assert.ok(!/código de barras/i.test(com), 'sem código de barras falso');
   assert.ok(com.indexOf('cobr-copia') < com.indexOf('cobr-linha-sec'), 'linha do Inter secundária, depois do Pix');
   const sem = ctx.__sem;
   assert.ok(sem.includes('cobr-qr') && sem.includes('cobr-cnpj">64.103.177/0001-04') && sem.includes('350.00'),
@@ -338,7 +344,7 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   assert.ok(css.includes('word-break:break-all'), 'copia-e-cola quebrável dentro da margem');
 });
 
-test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v106', () => {
+test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v107', () => {
   const acoes = extrair('acoesBoletoHTML');
   for (const t of ['bol-imprimir','🖨️ Imprimir','bol-pdf-zap','📄 Enviar PDF no WhatsApp','bol-pdf-baixar','⬇ Baixar PDF'])
     assert.ok(acoes.includes(t), 'ação no card/tabela: '+t);
@@ -352,14 +358,15 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   const pdf = extrair('gerarPdfBoleto');
   for (const t of ['window.jspdf','const margem = 15','LOGO_DATA_URI','qrDataURL(codigo,7)','addImage(qr',
       'Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):','textoEm(cnpj','Pix copia e cola:',
-      'Não é boleto bancário registrado','identificacaoBoleto(b)','txidPixBoleto(b)'])
+      'Não é boleto bancário registrado','identificacaoBoleto(b)','txidPixBoleto(b)','BOLETO DE COBRANÇA','PAGAMENTO VIA PIX','Beneficiário / Cedente','Pagador / Sacado','Valor do documento','FICHA DE PAGAMENTO VIA PIX','corte aqui','Espécie','Aceite'])
     assert.ok(pdf.includes(t), 'PDF tem '+t);
   assert.ok(pdf.indexOf('addImage(qr') < pdf.indexOf('textoEm(cnpj'), 'no PDF o CNPJ vai abaixo do QR');
+  assert.ok(pdf.indexOf('FICHA DE PAGAMENTO VIA PIX') < pdf.indexOf('addImage(qr'), 'QR dentro da ficha destacável');
   const zap = extrair('enviarPdfBoletoZap');
   assert.ok(zap.includes('navigator.share') && zap.includes('canShare') && zap.includes('baixarBlob(blob,nome)'),
     'compartilha PDF ou baixa e abre conversa');
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v106'), 'cache v106');
+  assert.ok(sw.includes('suportmax-crm-v107'), 'cache v107');
 });

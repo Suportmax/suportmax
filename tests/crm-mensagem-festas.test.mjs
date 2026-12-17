@@ -82,5 +82,5 @@ test('festas: CSS do banner e da faixa do documento, sem overflow', () => {
 
 test('festas: modelo sugerido de Natal e Ano Novo e cache v104', () => {
   assert.match(extrair('modelosSugeridosMensagem'), /nome:'Natal e Ano Novo'/);
-  assert.match(sw, /suportmax-crm-v106/);
+  assert.match(sw, /suportmax-crm-v107/);
 });
