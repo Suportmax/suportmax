@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v108'));
+  assert.ok(sw.includes('suportmax-crm-v109'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -332,7 +332,8 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   assert.ok(com.includes('cobr-copia') && com.includes('000201') && com.includes('1234.56') && com.includes('BOL12345678'),
     'copia-e-cola completo com valor e txid');
   assert.ok(com.includes('Pix &gt; Ler QR Code ou Pix copia e cola') && com.includes('(71) 98158-9773'), 'instruções e WhatsApp');
-  assert.ok(com.includes('Não é boleto bancário registrado'), 'sem fingir boleto registrado');
+  assert.ok(!com.includes('Não é boleto bancário registrado'), 'sem aviso que assusta o cliente');
+  assert.ok(com.includes('Documento de cobrança emitido pela Suport Max - Tecnologia da Informação. Em caso de dúvida, fale no WhatsApp (71) 98158-9773.'), 'rodapé neutro de confiança');
   assert.ok(!/código de barras/i.test(com), 'sem código de barras falso');
   assert.ok(com.indexOf('cobr-copia') < com.indexOf('cobr-linha-sec'), 'linha do Inter secundária, depois do Pix');
   const sem = ctx.__sem;
@@ -344,7 +345,7 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   assert.ok(css.includes('word-break:break-all'), 'copia-e-cola quebrável dentro da margem');
 });
 
-test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v108', () => {
+test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v109', () => {
   const acoes = extrair('acoesBoletoHTML');
   for (const t of ['bol-imprimir','🖨️ Imprimir','bol-pdf-zap','📄 Enviar PDF no WhatsApp','bol-pdf-baixar','⬇ Baixar PDF'])
     assert.ok(acoes.includes(t), 'ação no card/tabela: '+t);
@@ -358,7 +359,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   const pdf = extrair('gerarPdfBoleto');
   for (const t of ['window.jspdf','const margem = 15','LOGO_DATA_URI','qrDataURL(codigo,7)','addImage(qr',
       'Se não conseguir ler o QR Code,','digite a chave Pix (CNPJ):','textoEm(cnpj','Pix copia e cola:',
-      'Não é boleto bancário registrado','identificacaoBoleto(b)','txidPixBoleto(b)','BOLETO DE COBRANÇA','PAGAMENTO VIA PIX','Beneficiário / Cedente','Pagador / Sacado','Valor do documento','FICHA DE PAGAMENTO VIA PIX','corte aqui','Espécie','Aceite'])
+      'Documento de cobrança emitido pela Suport Max - Tecnologia da Informação. Em caso de dúvida, fale no WhatsApp (71) 98158-9773.','identificacaoBoleto(b)','txidPixBoleto(b)','BOLETO DE COBRANÇA','PAGAMENTO VIA PIX','Beneficiário / Cedente','Pagador / Sacado','Valor do documento','FICHA DE PAGAMENTO VIA PIX','corte aqui','Espécie','Aceite'])
     assert.ok(pdf.includes(t), 'PDF tem '+t);
   assert.ok(pdf.indexOf('addImage(qr') < pdf.indexOf('textoEm(cnpj'), 'no PDF o CNPJ vai abaixo do QR');
   assert.ok(pdf.indexOf('FICHA DE PAGAMENTO VIA PIX') < pdf.indexOf('addImage(qr'), 'QR dentro da ficha destacável');
@@ -368,7 +369,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v108'), 'cache v108');
+  assert.ok(sw.includes('suportmax-crm-v109'), 'cache v109');
 });
 
 test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {

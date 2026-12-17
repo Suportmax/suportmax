@@ -17797,7 +17797,7 @@ function mostrarPixBoleto(id){
 /* ---------- Documento de cobrança Pix sem banco (imprimir / PDF WhatsApp) ----------
    Decisão do dono 17/12/2026: gerar a cobrança sem banco, mandar pro cliente,
    ele paga pelo Pix do CNPJ e o dono dá baixa manual pelo comprovante.
-   NÃO é boleto bancário registrado: sem código de barras FEBRABAN inventado.
+   Sem código de barras FEBRABAN inventado.
    QR grande com valor+txid (mesmo payload da v105) e, logo abaixo do QR,
    o CNPJ escrito para digitar se não conseguir ler. Linha do Inter, quando
    cadastrada, entra só como opção secundária pequena. Somente admin. */
@@ -17877,7 +17877,7 @@ function docCobrancaBoletoHTML(b){
       </div>
     </div>
     ${b.linhaDigitavel?`<div class="cobr-linha-sec">Se preferir boleto do Inter, linha digitável:<br><span>${esc(b.linhaDigitavel)}</span></div>`:''}
-    <p class="cobr-aviso">Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.</p>
+    <p class="cobr-aviso">Documento de cobrança emitido pela Suport Max - Tecnologia da Informação. Em caso de dúvida, fale no WhatsApp (71) 98158-9773.</p>
     <div class="orc-rodape">
       <div>${esc(em.nome||MARCA_NOME)} · CNPJ ${esc(cnpj)} · WhatsApp ${esc(tel)}${em.email?' · '+esc(em.email):''}</div>
     </div>
@@ -18051,7 +18051,7 @@ function gerarPdfBoleto(b){
   y += altPix+3;
   linhasLinha.forEach((l)=>{ textoEm(l,x0,y,8,false,CINZA); y += 4; });
   if(linhasLinha.length) y += 1;
-  textoEm('Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.',x0,y,8,false,CINZA);
+  textoEm('Documento de cobrança emitido pela Suport Max - Tecnologia da Informação. Em caso de dúvida, fale no WhatsApp (71) 98158-9773.',x0,y,8,false,CINZA);
   /* Rodapé com contato */
   borda(BORDA_CLARA); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.25);
   pdf.line(x0,altura-margem-6,x1,altura-margem-6);
