@@ -276,7 +276,7 @@ let db = carregar();
 let view = 'painel';
 let filtro = {busca:'', status:'todos', ordenar:'nome', tipo:'todos', cadastro:'todos', contrato:'todos', situacao:'todos', origem:'todos'};
 let filtroOrc = {busca:'', status:'todos', nf:'todos', venc:'todos', aba:'ativos'};
-let filtroOS = {busca:'', status:'todos', fornecedor:'', rapido:'todas'};
+let filtroOS = {busca:'', status:'todos', fornecedor:'', rapido:'todas', arquivadas:false};
 let filtroCat = {busca:'', margem:'todos', ordem:'nome'};
 let filtroEstoque = {busca:'', filtro:'todos', fornecedor:'', ordem:'nome'};
 let filtroAgenda = {busca:'', periodo:'todos', prioridade:'todas', ordenar:'data', modo:'lista'};
@@ -3805,6 +3805,11 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='os-comprovante') verComprovanteOS(id);
   else if(btn.dataset.act==='os-editar') formOrdem(id);
   else if(btn.dataset.act==='os-excluir') excluirOrdem(id);
+  else if(btn.dataset.act==='os-arquivar') arquivarOS(id);
+  else if(btn.dataset.act==='os-desarquivar') desarquivarOS(id);
+  else if(btn.dataset.act==='os-arquivar-concluidas') arquivarConcluidasOS();
+  else if(btn.dataset.act==='os-desarquivar-todas') desarquivarTodasOS();
+  else if(btn.dataset.act==='os-ver-arquivadas'){ filtroOS.arquivadas=!filtroOS.arquivadas; render(); }
   else if(btn.dataset.act==='cli-ficha') fichaCliente(id);
   else if(btn.dataset.act==='cli-orc') formOrcamento(null, id);
   else if(btn.dataset.act==='cli-os') formOrdem(null, id);
@@ -3966,6 +3971,7 @@ document.getElementById('view').addEventListener('change', e=>{
     const antes = os.status;
     os.status = selOrdem.value;
     os.atualizadoEm = agoraDT();
+    if(os.status!=='concluida' && osArquivada(os)) delete os.arquivadaEm; /* reabriu: sai do arquivo */
     if(os.status==='concluida' && antes!=='concluida'){
       posVendaOS(os);
       if(arquivarOrcamento(os, 'Serviço concluído')){
@@ -8591,6 +8597,43 @@ const STATUS_OS = [
 function statusOS(id){ return STATUS_OS.find(s=>s.id===id) || STATUS_OS[0]; }
 function listaOrdens(){ return db.ordens || (db.ordens=[]); }
 function buscarOrdem(id){ return listaOrdens().find(o=>o.id===id); }
+/* Arquivamento de OS concluídas (v120): sai da lista de trabalho, nunca é
+   apagada. arquivadaEm viaja no JSON do crm_state (sync sem coluna nova);
+   relatórios/financeiro e vínculos continuam enxergando a OS. */
+function osArquivada(o){ return !!(o && o.arquivadaEm); }
+function osArquivavel(o){ return !!(o && o.status==='concluida' && !osArquivada(o)); }
+function arquivarOS(id){
+  const os = buscarOrdem(id); if(!os) return;
+  if(!osArquivavel(os)) return toast('Só ordem concluída pode ser arquivada.','erro');
+  os.arquivadaEm = agoraDT(); os.atualizadoEm = agoraDT();
+  auditar('ordem', `Ordem ${os.numero||''} arquivada (concluída)`);
+  salvar(); render(); toast('Ordem arquivada. 📦 Veja em Arquivadas quando precisar.');
+}
+function desarquivarOS(id){
+  const os = buscarOrdem(id); if(!os || !osArquivada(os)) return;
+  delete os.arquivadaEm; os.atualizadoEm = agoraDT();
+  auditar('ordem', `Ordem ${os.numero||''} desarquivada`);
+  salvar(); render(); toast('Ordem devolvida para a lista. 📤');
+}
+function arquivarConcluidasOS(){
+  const concluidas = listaOrdens().filter(osArquivavel);
+  if(!concluidas.length) return toast('Nenhuma ordem concluída para arquivar.','erro');
+  const total = concluidas.reduce((s,o)=>s+totalOS(o),0);
+  if(!confirm(`Arquivar ${concluidas.length} ordem(ns) concluída(s), total de ${brl(total)}?\n\nElas saem da lista principal, mas nada é apagado: ficam em 📦 Arquivadas, continuam nos relatórios e podem voltar com Desarquivar.`)) return;
+  const agora = agoraDT();
+  concluidas.forEach(o=>{ o.arquivadaEm = agora; o.atualizadoEm = agora; });
+  auditar('ordem', `${concluidas.length} ordem(ns) concluída(s) arquivada(s) em lote: ${brl(total)}`);
+  salvar(); render(); toast(`${concluidas.length} ordem(ns) concluída(s) arquivada(s). 📦`);
+}
+function desarquivarTodasOS(){
+  const arquivadas = listaOrdens().filter(osArquivada);
+  if(!arquivadas.length) return toast('Nenhuma ordem arquivada.','erro');
+  if(!confirm(`Desarquivar ${arquivadas.length} ordem(ns)?\n\nElas voltam para a lista principal de ordens de serviço.`)) return;
+  arquivadas.forEach(o=>{ delete o.arquivadaEm; o.atualizadoEm = agoraDT(); });
+  auditar('ordem', `${arquivadas.length} ordem(ns) desarquivada(s) em lote`);
+  filtroOS.arquivadas = false;
+  salvar(); render(); toast(`${arquivadas.length} ordem(ns) devolvida(s) para a lista. 📤`);
+}
 function badgeOS(id){ const s=statusOS(id); return `<span class="badge" style="--c:${s.cor}">${s.label}</span>`; }
 function novoNumeroOS(){ const n = Math.max(Number(db.seqOS)||0, maiorSeqAtual(listaOrdens(),'numero')) + 1; db.seqOS = n; return 'OS-'+new Date().getFullYear()+'-'+String(n).padStart(4,'0'); }
 function osProgresso(os){
@@ -8680,10 +8723,12 @@ function htmlOrdens(){
   const abertas = todas.filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
   const valor = todas.filter(o=>o.status==='concluida').reduce((s,o)=>s+totalOS(o),0);
   const vendidas = todas.filter(o=>o.status==='vendida');
+  const arquivadasOS = todas.filter(osArquivada);
+  const concluidasArquivaveis = todas.filter(osArquivavel);
   return `
   <div class="grid-stats">
     ${stat('Ordens abertas', abertas.length, '🛠️')}
-    ${stat('Concluídas', todas.filter(o=>o.status==='concluida').length, '✅')}
+    ${stat('Concluídas', todas.filter(o=>o.status==='concluida'&&!osArquivada(o)).length, '✅')}
     ${stat('Valor concluído', brl(valor), '💰')}
     ${stat('Vendas', vendidas.length, '🧾')}
     ${stat('Valor vendido', brl(vendidas.reduce((s,o)=>s+totalOS(o),0)), '💳')}
@@ -8698,8 +8743,12 @@ function htmlOrdens(){
       <option value="">Fornecedor: todos</option>
       ${listaFornecedores().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR')).map(f=>`<option value="${f.id}" ${filtroOS.fornecedor===f.id?'selected':''}>🚚 ${esc(f.nome)}</option>`).join('')}
     </select>`:''}
+    ${concluidasArquivaveis.length&&!filtroOS.arquivadas?`<button class="btn ghost" data-act="os-arquivar-concluidas">📦 Arquivar concluídas (${concluidasArquivaveis.length})</button>`:''}
+    ${filtroOS.arquivadas&&arquivadasOS.length?`<button class="btn ghost" data-act="os-desarquivar-todas">📤 Desarquivar todas (${arquivadasOS.length})</button>`:''}
+    <button class="btn ${filtroOS.arquivadas?'primary':'ghost'}" data-act="os-ver-arquivadas">📦 Arquivadas (${arquivadasOS.length})</button>
     <button class="btn primary" id="btnNovaOS">＋ Nova ordem de serviço</button>
   </div>
+  ${filtroOS.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só ordens arquivadas (${arquivadasOS.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista. Relatórios e vínculos continuam contando.</p>`:''}
   <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px"></div>
   <div class="contagem" id="contOS"></div>
   <div class="tabela-wrap tabela-os-desktop"><table>
@@ -8721,6 +8770,7 @@ function listaOSFiltrada(){
   const q = filtroOS.busca.trim().toLowerCase();
   const hoje = hojeISO();
   return listaOrdens().filter(o=>{
+    if(osArquivada(o)!==!!filtroOS.arquivadas) return false;
     if(filtroOS.status!=='todos' && o.status!==filtroOS.status) return false;
     if(filtroOS.fornecedor && o.fornecedorId!==filtroOS.fornecedor) return false;
     if(filtroOS.rapido==='abertas' && ['concluida','cancelada','vendida'].includes(o.status)) return false;
@@ -8746,12 +8796,12 @@ function nomeClienteOrdem(o){ const c = buscarCli(o.clienteId); return c ? c.nom
 function tabelaOSHTML(){
   const l = listaOSFiltrada();
   if(!listaOrdens().length) return `<tr><td colspan="6"><div class="vazio"><span class="big">🛠️</span>Nenhuma ordem de serviço ainda.<br>Crie uma ou converta um orçamento aprovado.</div></td></tr>`;
-  if(!l.length) return `<tr><td colspan="6"><div class="vazio"><span class="big">🔍</span>Nenhuma ordem encontrada.</div></td></tr>`;
+  if(!l.length) return `<tr><td colspan="6"><div class="vazio"><span class="big">${filtroOS.arquivadas?'📦':'🔍'}</span>${filtroOS.arquivadas?'Nenhuma ordem arquivada ainda.<br>Arquive as concluídas para limpar a lista.':'Nenhuma ordem encontrada.'}</div></td></tr>`;
   return l.map(os=>{
     const pr = osProgresso(os);
     const vendida = !!vendaDaOS(os);
     return `<tr style="border-left:4px solid ${vendida?'#10b981':'#ef4444'}">
-      <td><div class="nm">${esc(os.numero||'—')}</div><div class="mt">${fmtData(os.data)}</div></td>
+      <td><div class="nm">${esc(os.numero||'—')}</div><div class="mt">${fmtData(os.data)}</div>${osArquivada(os)?`<div style="margin-top:4px"><span class="selo info">📦 arquivada${os.arquivadaEm?' · '+esc(fmtDT(os.arquivadaEm)):''}</span></div>`:''}</td>
       <td><div class="nm">${esc(nomeClienteOrdem(os))}</div><div class="mt">${esc((buscarCli(os.clienteId)||{}).empresa||'')}</div>${os.fornecedorId&&buscarForn(os.fornecedorId)?`<div style="margin-top:4px"><span class="selo info" title="Fornecedor">🚚 ${esc(buscarForn(os.fornecedorId).nome)}</span></div>`:''}</td>
       <td class="vl-total">${brl(totalOS(os))}</td>
       <td>${pr.total?`<div style="font-size:12px;color:var(--suave)">${pr.feito}/${pr.total} · ${pr.pct}%</div><div class="meta-barra" style="width:90px"><i style="width:${pr.pct}%"></i></div>`:'<span class="mini">sem checklist</span>'}</td>
@@ -8765,6 +8815,7 @@ function tabelaOSHTML(){
         <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF da OS no WhatsApp" data-act="os-pdf-zap" data-id="${os.id}">📄</button>
         <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${os.id}">👁️</button>
         <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${os.id}">✏️</button>
+        ${osArquivada(os)?`<button class="icon-btn" title="Desarquivar (volta para a lista)" data-act="os-desarquivar" data-id="${os.id}">📤</button>`:(osArquivavel(os)?`<button class="icon-btn" title="Arquivar ordem concluída" data-act="os-arquivar" data-id="${os.id}">📦</button>`:'')}
         <button class="icon-btn del" title="Excluir" data-act="os-excluir" data-id="${os.id}">🗑️</button>
       </div></td>
     </tr>`;
@@ -8774,7 +8825,7 @@ function cardsOSHTML(){
   const todas = listaOrdens();
   const l = listaOSFiltrada();
   if(!todas.length) return `<div class="mobile-list-empty"><span class="big">🛠️</span>Nenhuma ordem de serviço ainda.<br>Crie uma ou converta um orçamento aprovado.</div>`;
-  if(!l.length) return `<div class="mobile-list-empty"><span class="big">🔍</span>Nenhuma ordem encontrada.</div>`;
+  if(!l.length) return `<div class="mobile-list-empty"><span class="big">${filtroOS.arquivadas?'📦':'🔍'}</span>${filtroOS.arquivadas?'Nenhuma ordem arquivada ainda.':'Nenhuma ordem encontrada.'}</div>`;
   return l.map(os=>{
     const pr = osProgresso(os);
     const venda = vendaDaOS(os);
@@ -8782,7 +8833,7 @@ function cardsOSHTML(){
     const fornecedor = os.fornecedorId&&buscarForn(os.fornecedorId);
     return `<article class="mobile-record-card mobile-os-card" style="border-left:4px solid ${venda?'#10b981':'#ef4444'}">
       <div class="mobile-record-head">
-        <div><strong>${esc(os.numero||'—')}</strong><small>${fmtData(os.data)}</small></div>
+        <div><strong>${esc(os.numero||'—')}</strong><small>${fmtData(os.data)}</small>${osArquivada(os)?`<span class="selo info">📦 arquivada</span>`:''}</div>
         <strong class="mobile-record-total">${brl(totalOS(os))}</strong>
       </div>
       <div class="mobile-record-details">
@@ -8796,6 +8847,7 @@ function cardsOSHTML(){
         <button class="btn sm ghost" data-act="os-pdf-zap" data-id="${id}">📄 PDF no WhatsApp</button>
         <button class="btn sm ghost" data-act="os-contrato" data-id="${id}">📝 Contrato</button>
         <button class="btn sm ghost" data-act="os-editar" data-id="${id}">✏️ Editar</button>
+        ${osArquivada(os)?`<button class="btn sm ghost" data-act="os-desarquivar" data-id="${id}">📤 Desarquivar</button>`:(osArquivavel(os)?`<button class="btn sm ghost" data-act="os-arquivar" data-id="${id}">📦 Arquivar</button>`:'')}
         ${venda
           ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
           : `<button class="btn sm primary" data-act="os-venda" data-id="${id}">💰 Converter em venda</button>`}
@@ -8814,7 +8866,7 @@ function atualizarTabelaOS(){
   const cards = document.getElementById('cardsOS');
   if(cards) cards.innerHTML = cardsOSHTML();
   const c = document.getElementById('contOS');
-  if(c) c.textContent = `${listaOSFiltrada().length} de ${listaOrdens().length} ordem(ns)`;
+  if(c) c.textContent = `${listaOSFiltrada().length} de ${listaOrdens().filter(o=>osArquivada(o)===!!filtroOS.arquivadas).length} ordem(ns)${filtroOS.arquivadas?' arquivada(s)':''}`;
 }
 
 function formOrdem(id, clientePreId){
@@ -9277,6 +9329,7 @@ function formOrdem(id, clientePreId){
       listaOrdens().unshift(osSalvo);
       toast('Ordem de serviço criada!');
     }
+    if(osSalvo.status!=='concluida' && osArquivada(osSalvo)) delete osSalvo.arquivadaEm; /* reabriu no formulário: sai do arquivo */
     /* Serviço concluído/vendido: o orçamento vinculado vai para a aba Arquivados */
     if(osSalvo.status==='concluida') arquivarOrcamento(osSalvo, 'Serviço concluído');
     else if(osSalvo.status==='vendida') arquivarOrcamento(osSalvo, 'Serviço vendido');
@@ -9398,6 +9451,7 @@ async function verOrdem(id){
         ? `<button type="button" class="btn ghost" id="btnCompOS">🧾 Comprovante da venda</button>`
         : `<button type="button" class="btn primary" id="btnVendaOS">💰 Converter em venda</button>`}
       ${(typeof souAdmin==='function'&&souAdmin())?`<button type="button" class="btn ghost" id="btnSebraeOS">🧾 Enviar pro Sebrae</button>`:''}
+      ${osArquivada(os)?`<button type="button" class="btn ghost" id="btnDesarquivarOS">📤 Desarquivar</button>`:(osArquivavel(os)?`<button type="button" class="btn ghost" id="btnArquivarOS">📦 Arquivar</button>`:'')}
       <button type="button" class="btn ghost" id="btnContratoOS">📝 ${contratoDaOS(os.id)?'Contrato '+(contratoDaOS(os.id).numero||''):'Gerar contrato'}</button>
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn ok" id="btnPdfZapOS">📄 Enviar PDF no WhatsApp</button>
@@ -9412,6 +9466,8 @@ async function verOrdem(id){
   const btnSebraeOS = document.getElementById('btnSebraeOS');
   if(btnSebraeOS) btnSebraeOS.onclick = ()=>{ fecharModal(); formNotaFiscalOS(id); };
   document.getElementById('btnContratoOS').onclick = ()=>{ fecharModal(); gerarContratoDaOS(id); };
+  const btnArqOS = document.getElementById('btnArquivarOS'); if(btnArqOS) btnArqOS.onclick = ()=>{ fecharModal(); arquivarOS(id); };
+  const btnDesarqOS = document.getElementById('btnDesarquivarOS'); if(btnDesarqOS) btnDesarqOS.onclick = ()=>{ fecharModal(); desarquivarOS(id); };
   document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(documento);
   document.getElementById('btnPdfZapOS').onclick = ()=>enviarPdfOSZap(id);
 }

@@ -194,6 +194,8 @@ test('mobile quotation and service-order cards keep primary actions together', (
       descricao: 'Suporte técnico', status: 'aberta'
     }],
     osProgresso: () => ({ feito: 0, total: 0, pct: 0 }),
+    osArquivada: (o) => !!(o && o.arquivadaEm),
+    osArquivavel: (o) => !!(o && o.status === 'concluida' && !o.arquivadaEm),
     vendaDaOS: () => null,
     esc: (value) => String(value ?? ''),
     buscarForn: () => null,

@@ -188,5 +188,5 @@ test('tela tem cadastro, importação, CSV Sebrae, massa e tabela contida no mob
   assert.ok(css.includes('.estoque-wrap{overflow-x:auto'), 'rolagem horizontal contida');
   assert.ok(css.includes('@media(max-width:640px)') && css.includes('.estoque-input{font-size:16px'), 'input mobile sem zoom do iOS');
   assert.ok(app.includes("view='estoque'; render();"), 'botão do Catálogo aponta para a nova tela');
-  assert.ok(sw.includes("suportmax-crm-v119"), 'cache v93');
+  assert.ok(sw.includes("suportmax-crm-v120"), 'cache v93');
 });
