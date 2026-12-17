@@ -36,7 +36,7 @@ test('app confere atualização ao abrir/voltar e recarrega no controllerchange'
 });
 
 test('sw v112: principais rede-primeiro, skipWaiting, claim e limpa caches antigos', () => {
-  assert.ok(sw.includes('suportmax-crm-v117'));
+  assert.ok(sw.includes('suportmax-crm-v118'));
   assert.match(sw, /CRM-basico\\\.\(html\|js\|css\)/);
   assert.ok(sw.includes('self.skipWaiting()'));
   assert.ok(sw.includes('self.clients.claim()'));

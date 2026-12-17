@@ -2236,3 +2236,14 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
   .orc-doc .ct-doc .ct-clausulas p{margin:0 0 3px}
   .orc-doc .ct-doc .assinaturas{margin-top:20px}
 }
+
+/* v118: impressão isolada na raiz — havendo documento na área de
+   impressão, sai SOMENTE ele, mesmo se as classes imprimindo/com-doc
+   forem removidas antes de o iOS montar as páginas (era o defeito:
+   imprimia a página inteira do app e gerava páginas extras).
+   :has() é suportado no Safari/iOS 16.4+ e no Chrome; as regras por
+   classe acima continuam como reserva para navegadores antigos. */
+@media print{
+  body:has(> #areaImpressao:not(:empty)) > *:not(#areaImpressao){display:none !important}
+  body:has(> #areaImpressao:not(:empty)) #areaImpressao{display:block !important}
+}

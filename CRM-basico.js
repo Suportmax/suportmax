@@ -2437,7 +2437,7 @@ function ligarFecharModal(raiz, fechar){
   raiz.querySelectorAll('[data-fechar]').forEach(b=>{ b.onclick = fechar; });
 }
 function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); ligarFecharModal(modal, fecharModal); prepararAcoesRecolhiveis(modal); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
-function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); if(typeof pwaAtualizacaoPendente!=='undefined' && pwaAtualizacaoPendente && !pwaRecarregou){ pwaRecarregou=true; setTimeout(()=>location.reload(),350); } }
+function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); if(!document.body.classList.contains('modo-publico')){ document.body.classList.remove('imprimindo','com-doc','imprimir-cupom'); const _ai=document.getElementById('areaImpressao'); if(_ai) _ai.innerHTML=''; } fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); if(typeof pwaAtualizacaoPendente!=='undefined' && pwaAtualizacaoPendente && !pwaRecarregou){ pwaRecarregou=true; setTimeout(()=>location.reload(),350); } }
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
 function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); ligarFecharModal(modal2, ()=>fecharModal2()); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
@@ -7046,27 +7046,22 @@ function imprimirDoc(html){
   area.dataset.espelho = '';           /* conteúdo impresso de verdade (não é só espelho) */
   area.innerHTML = `<div class="orc-doc orc-print">${html}</div>`;
   document.body.classList.add('imprimindo','com-doc');
-  let saiuDaTela = false;
+  /* v118: NÃO limpar em blur/focus/visibilitychange. No iPhone a folha de
+     impressão abre de forma assíncrona e esses eventos disparam ANTES de o
+     sistema montar as páginas: limpar ali tirava o isolamento e saía a
+     página inteira do app. Limpa só no afterprint (ou numa rede de
+     segurança bem longa); as classes só afetam @media print, então
+     mantê-las não esconde nada na tela. */
   let finalizado = false;
   const limpar = ()=>{
     if(finalizado) return;
     finalizado = true;
     document.body.classList.remove('imprimindo','com-doc');
+    if(area.dataset.espelho !== '1') area.innerHTML = '';
     window.removeEventListener('afterprint', limpar);
-    window.removeEventListener('blur', aoSair);
-    window.removeEventListener('focus', aoVoltar);
-    document.removeEventListener('visibilitychange', aoVisibilidade);
-  };
-  const aoSair = ()=>{ saiuDaTela = true; };
-  const aoVoltar = ()=>{ if(saiuDaTela) limpar(); };
-  const aoVisibilidade = ()=>{
-    if(document.hidden) aoSair();
-    else aoVoltar();
   };
   window.addEventListener('afterprint', limpar);
-  window.addEventListener('blur', aoSair);
-  window.addEventListener('focus', aoVoltar);
-  document.addEventListener('visibilitychange', aoVisibilidade);
+  setTimeout(limpar, 180000);
   try{
     if(typeof window.print!=='function') throw new Error('Impressão indisponível neste navegador.');
     window.print();
@@ -7103,8 +7098,8 @@ function imprimirCupom(html, larguraCm){
     window.removeEventListener('afterprint', limpar);
   };
   window.addEventListener('afterprint', limpar);
-  try{ window.print(); }catch(e){ toast('Não foi possível abrir a janela de impressão.','erro'); }
-  setTimeout(limpar, 1500);
+  try{ window.print(); }catch(e){ limpar(); toast('Não foi possível abrir a janela de impressão.','erro'); }
+  setTimeout(limpar, 180000); /* v118: idem imprimirDoc, sem limpar cedo no iOS */
 }
 function imprimirOrc(o){ imprimirDoc(orcDocHTML(o)); }
 function gerarPdfOrc(o){
@@ -13139,10 +13134,10 @@ function imprimirRelatorio(){
     <div class="rodape-doc"><div>Emitido em ${fmtData(hojeISO())} · Relatório de orçamentos e vendas</div></div>
   </div>`;
   document.body.classList.add('imprimindo','com-doc');
-  const limpar = ()=>{ document.body.classList.remove('imprimindo'); window.removeEventListener('afterprint', limpar); };
+  const limpar = ()=>{ document.body.classList.remove('imprimindo','com-doc'); if(area.dataset.espelho!=='1') area.innerHTML=''; window.removeEventListener('afterprint', limpar); };
   window.addEventListener('afterprint', limpar);
-  try{ window.print(); }catch(e){ toast('Não foi possível abrir a janela de impressão.','erro'); }
-  setTimeout(limpar, 1500);
+  try{ window.print(); }catch(e){ limpar(); toast('Não foi possível abrir a janela de impressão.','erro'); }
+  setTimeout(limpar, 180000); /* v118: sem limpar cedo no iOS */
 }
 function exportarRelatorioCSV(){
   if(!souAdmin()){ toast('Exportar com valores é só do administrador.','erro'); return; }

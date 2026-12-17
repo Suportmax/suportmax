@@ -295,7 +295,8 @@ test('quotation print content stays active until the print lifecycle ends', () =
       removeEventListener: (name) => { delete handlers[name]; },
       print: () => {}
     },
-    toast: () => {}
+    toast: () => {},
+    setTimeout: () => 0
   };
   runInNewContext(`${match[0]}\nglobalThis.imprimir = () => imprimirDoc('<p>Orçamento</p>');`, context);
   context.imprimir();
