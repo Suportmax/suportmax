@@ -2189,3 +2189,50 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
   .orc-doc .marca-txt,.orc-doc .orc-orcamento .orc-emp,.rc-marca>div{justify-content:center;text-align:center}
   .orc-doc .marca-txt>div,.orc-doc .orc-orcamento .orc-emp>div,.rc-marca>div>div{text-align:center}
 }
+
+/* v117: contrato compacto para caber em 1 página A4 na impressão/PDF.
+   Cláusulas em parágrafos (sem linha em branco inteira), corpo 11,5px
+   (~8,6pt, legível), blocos/tabela/assinaturas enxutos. Contrato típico
+   (modelo padrão, até ~4 itens) = 1 página; com muitos itens/cláusulas
+   longas pode ir a 2 páginas, com assinaturas+rodapé juntos no fim
+   (nunca uma página só com restinho de assinatura). */
+.orc-doc .ct-doc .ct-clausulas{white-space:normal;font-size:12.5px;line-height:1.5}
+.orc-doc .ct-doc .ct-clausulas-titulo{font-weight:800;letter-spacing:.4px;margin-bottom:5px}
+.orc-doc .ct-doc .ct-clausulas p{margin:0 0 6px;orphans:2;widows:2}
+.orc-doc .ct-doc .ct-clausulas p:last-child{margin-bottom:0}
+@media print{
+  .orc-doc .ct-doc{font-size:11px;line-height:1.35}
+  .orc-doc .ct-doc .topo{gap:10px;padding-bottom:5px;margin-bottom:6px;flex-wrap:nowrap}
+  .orc-doc .ct-doc .doc-logo{width:30mm;max-width:30mm}
+  .orc-doc .ct-doc .marca-doc{gap:10px}
+  .orc-doc .ct-doc .marca-txt{font-size:10px;line-height:1.35}
+  .orc-doc .ct-doc .marca-txt>div:first-child{font-size:13px !important}
+  .orc-doc .ct-doc .num{font-size:15px}
+  .orc-doc .ct-doc .emissor{font-size:10.5px;line-height:1.35}
+  .orc-doc .ct-doc .duas{gap:10px;margin-bottom:7px;flex-wrap:nowrap}
+  .orc-doc .ct-doc .bloco{font-size:11px;line-height:1.4;padding:0 7px 5px}
+  .orc-doc .ct-doc .bloco h4{font-size:9.5px;padding:2px 7px;margin:0 -7px 4px}
+  .orc-doc .ct-doc .doc-info{font-size:11px;line-height:1.4;margin-bottom:6px}
+  .orc-doc .ct-doc table th{padding:3px 6px;font-size:10px}
+  .orc-doc .ct-doc table td{padding:3px 6px;font-size:11px}
+  .orc-doc .ct-doc .tot-line{padding:2px 0;font-size:11.5px}
+  .orc-doc .ct-doc .tot-line.geral{font-size:14px;padding:4px 8px;margin-top:3px}
+  .orc-doc .ct-doc .obs{margin-top:7px;padding:6px 8px;font-size:11px}
+  .orc-doc .ct-doc .ct-clausulas{font-size:11.5px;line-height:1.35}
+  .orc-doc .ct-doc .ct-clausulas p{margin:0 0 4px}
+  .orc-doc .ct-doc .ct-clausulas-titulo{margin-bottom:3px}
+  .orc-doc .ct-doc .assinaturas{margin-top:26px;gap:30px;break-inside:avoid;page-break-inside:avoid}
+  .orc-doc .ct-doc .assinaturas>div{font-size:11px;padding-top:4px}
+  .orc-doc .ct-doc .assin-img{max-height:14mm;width:auto;max-width:55mm}
+  .orc-doc .ct-doc .rodape-doc{margin-top:8px;padding-top:5px;font-size:10px;break-inside:avoid;page-break-inside:avoid}
+  .orc-doc .ct-doc .rodape-contato{font-size:10px;margin-bottom:2px}
+}
+@media print{
+  /* selo de status (Rascunho/Enviado) é controle interno, não vai ao papel */
+  .orc-doc .ct-doc .emissor .selo{display:none}
+  .orc-doc .ct-doc .bloco{font-size:10.5px;line-height:1.32}
+  .orc-doc .ct-doc table td{padding:2.5px 6px}
+  .orc-doc .ct-doc .ct-clausulas{font-size:11.2px;line-height:1.32}
+  .orc-doc .ct-doc .ct-clausulas p{margin:0 0 3px}
+  .orc-doc .ct-doc .assinaturas{margin-top:20px}
+}

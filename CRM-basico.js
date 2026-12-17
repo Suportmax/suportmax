@@ -14964,13 +14964,21 @@ function itemCTHTML(it){
 }
 
 /* ---------- Documento do contrato ---------- */
+
+/* Cláusulas em parágrafos: linha em branco vira respiro pequeno entre
+   parágrafos (não uma linha vazia inteira) — é o que faz o contrato
+   caber em 1 página A4 na impressão/PDF sem cortar cláusula. */
+function clausulasContratoHTML(corpo){
+  const paras=String(corpo||'').split(/\n\s*\n+/).map(x=>x.trim()).filter(Boolean);
+  return `<div class="obs ct-clausulas"><div class="ct-clausulas-titulo">CLÁUSULAS DO CONTRATO</div>${paras.map(x=>`<p>${esc(x).replace(/\n/g,'<br>')}</p>`).join('')}</div>`;
+}
 function contratoDocHTML(c){
   const em=db.emissor||emissorVazio();
   const cli=buscarCli(c.clienteId);
   const orc=c.orcamentoId?buscarOrc(c.orcamentoId):null;
   const ordemCT=c.ordemId?buscarOrdem(c.ordemId):null;
   const corpo=textoContratoFinal(c);
-  return `
+  return `<div class="ct-doc">
     <div class="topo">
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
@@ -15006,7 +15014,6 @@ function contratoDocHTML(c){
         <div>Emissão: ${fmtData(c.data)}</div>
         ${c.prazo?`<div>Prazo: ${esc(c.prazo)}</div>`:''}
         ${c.pagamento?`<div>Pagamento: ${esc(c.pagamento)}</div>`:''}
-        <div>Itens: ${(c.itens||[]).length}</div>
       </div>
     </div>
 
@@ -15023,13 +15030,13 @@ function contratoDocHTML(c){
     </table>`:''}
 
     <div style="margin-top:9px">
-      <div class="tot-line"><span>Subtotal</span><b>${brl(ctSubtotal(c))}</b></div>
+      ${(ctFrete(c)>0||ctDescGeral(c)>0)?`<div class="tot-line"><span>Subtotal</span><b>${brl(ctSubtotal(c))}</b></div>`:''}
       ${ctFrete(c)>0?`<div class="tot-line"><span>Frete / instalação</span><b>+ ${brl(ctFrete(c))}</b></div>`:''}
       ${ctDescGeral(c)>0?`<div class="tot-line"><span>Desconto geral${c.descGeralTipo==='%'?` (${Number(c.desconto)||0}%)`:''}</span><b>− ${brl(ctDescGeral(c))}</b></div>`:''}
       <div class="tot-line geral"><span>TOTAL DO CONTRATO</span><b>${brl(totalCT(c))}</b></div>
     </div>
 
-    ${corpo?`<div class="obs ct-clausulas"><b>CLÁUSULAS DO CONTRATO</b><br>${esc(corpo).replace(/\n/g,'<br>')}</div>`:''}
+    ${corpo?clausulasContratoHTML(corpo):''}
 
     <div class="assinaturas">
       <div>${c.assinatura
@@ -15042,12 +15049,13 @@ function contratoDocHTML(c){
     <div class="rodape-doc">
       ${(em.telefone||em.email||em.site||em.instagram)?`<div class="rodape-contato">
         ${em.telefone?`<span>📞 <a href="tel:${esc(soDigitos(em.telefone))}">${esc(em.telefone)}</a></span>`:''}
-        ${em.email?`<span>✉️ <a href="mailto:${esc(String(em.email).trim())}">${esc(em.email)}</a></span>`:''}
+        ${em.email?`<span>✉️ <a href="mailto:${esc(String(em.email).trim())}">${esc(textoCabecalho(em.email))}</a></span>`:''}
         ${em.site?`<span>🌐 <a href="${esc(urlComHttp(em.site))}" target="_blank" rel="noopener">${esc(em.site)}</a></span>`:''}
         ${em.instagram?`<span>📷 <a href="${esc(urlComHttp(urlInstagram(em.instagram)))}" target="_blank" rel="noopener">${esc(em.instagram)}</a></span>`:''}
       </div>`:''}
       <div>Emitido em ${fmtData(hojeISO())} · ${esc(c.numero||'')}</div>
-    </div>`;
+    </div>
+  </div>`;
 }
 function imprimirContrato(id){
   const c=buscarCT(id); if(!c) return;
@@ -16230,7 +16238,7 @@ function htmlContratoPublico(d){
     itens:(d.it||[]).map((i,n)=>`${n+1}. ${i.d||'Serviço'}`).join('\n')
   });
   return `<div class="pub-wrap">
-    <div class="orc-doc" style="border:1px solid var(--borda);border-radius:14px;padding:26px;box-shadow:var(--sombra);background:#fff">
+    <div class="orc-doc ct-doc" style="border:1px solid var(--borda);border-radius:14px;padding:26px;box-shadow:var(--sombra);background:#fff">
       <div class="topo">
         <div class="marca-doc">
           <img class="doc-logo" src="${LOGO_DATA_URI}" alt="">
@@ -16255,10 +16263,8 @@ function htmlContratoPublico(d){
         ${d.dg>0?`<div class="tot-line"><span>Desconto${d.dgt==='%'?` (${d.dgv}%)`:''}</span><b>− ${brl(d.dg)}</b></div>`:''}
         <div class="tot-line geral"><span>TOTAL DO CONTRATO</span><b>${brl(d.tt)}</b></div>
       </div>
-      ${d.pr?`<div class="obs"><b>Prazo:</b> ${esc(d.pr)}</div>`:''}
-      ${d.pg?`<div class="obs"><b>Pagamento:</b> ${esc(d.pg)}</div>`:''}
-      ${d.ga?`<div class="obs"><b>Garantia:</b> ${esc(d.ga)}</div>`:''}
-      ${tx?`<div class="obs ct-clausulas"><b>CLÁUSULAS DO CONTRATO</b><br>${esc(tx).replace(/\n/g,'<br>')}</div>`:''}
+      ${(d.pr||d.pg||d.ga)?`<div class="obs ct-condicoes">${[d.pr?`<b>Prazo:</b> ${esc(d.pr)}`:'',d.pg?`<b>Pagamento:</b> ${esc(d.pg)}`:'',d.ga?`<b>Garantia:</b> ${esc(d.ga)}`:''].filter(Boolean).join(' &nbsp;·&nbsp; ')}</div>`:''}
+      ${tx?clausulasContratoHTML(tx):''}
       <div class="pub-acoes">
         <div class="pub-acoes-info"><span>Total do contrato</span><b>${brl(d.tt)}</b></div>
         <button class="btn primary" id="pubAssinar">✍️ Assinar contrato</button>
