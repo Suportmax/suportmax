@@ -2243,3 +2243,11 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
   .orc-doc .rodape-contrato-nome{font-size:11px}
   .orc-doc .rodape-contrato-emp{font-size:10px}
 }
+
+/* v122: trava de zoom — pinça/dois dedos e double-tap não deslocam as telas */
+html,body{overflow-x:clip;overscroll-behavior-x:none}
+body{touch-action:manipulation;-webkit-text-size-adjust:100%}
+button,a,input,select,textarea,label{touch-action:manipulation}
+@media(max-width:900px){
+  input,select,textarea{font-size:16px}
+}

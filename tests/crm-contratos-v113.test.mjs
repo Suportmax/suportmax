@@ -23,7 +23,7 @@ test('contratos: comum não vê valores financeiros', () => {
   assert.ok(app.includes("admin?stat('Receita mensal (MRR)'"));
   assert.ok(app.includes("admin?stat('A receber no mês'"));
   assert.ok(app.includes("${souAdmin()?`<div class=\"cc-valor\">"));
-  assert.ok(sw.includes('suportmax-crm-v121'));
+  assert.ok(sw.includes('suportmax-crm-v122'));
 });
 
 test('contratos: busca sem acento e por dígitos do telefone', () => {

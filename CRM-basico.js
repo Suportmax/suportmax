@@ -2442,6 +2442,9 @@ function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null
 function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); ligarFecharModal(modal2, ()=>fecharModal2()); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
 function fecharModal2(focoRetorno){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(focoRetorno && focoRetorno.isConnected){ focoRetorno.focus({preventScroll:true}); focoRetorno.scrollIntoView({block:'center',behavior:'smooth'}); } else if(overlay.classList.contains('open')) focarPrimeiro(modal); }
+/* v122: trava de zoom de pinça (Safari iOS ignora user-scalable em alguns casos) */
+['gesturestart','gesturechange','gestureend'].forEach(function(ev){ document.addEventListener(ev, function(e){ e.preventDefault(); }, {passive:false}); });
+document.addEventListener('touchmove', function(e){ if(e.touches && e.touches.length>1) e.preventDefault(); }, {passive:false});
 overlay.addEventListener('mousedown', e=>{ if(e.target===overlay) fecharModal(); });
 overlay2.addEventListener('mousedown', e=>{ if(e.target===overlay2) fecharModal2(); });
 document.addEventListener('keydown', e=>{
