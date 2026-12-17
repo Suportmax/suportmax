@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v105'));
+  assert.ok(sw.includes('suportmax-crm-v106'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -296,4 +296,70 @@ test('modelos: {pix} do boleto é copia-e-cola, {linha} intacto, sugerido novo s
   assert.ok(extrair('modelosBoleto').includes('pix: pixCopiaColaBoleto(b)'), 'contexto do boleto passa copia-e-cola');
   assert.ok(app.includes("nome:'Cobrança Pix do boleto'"), 'modelo sugerido novo');
   assert.ok(app.includes('modelosSugeridosFaltantes'), 'sugeridos só entram se faltarem, sem alterar editado');
+});
+
+test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/vencimento, sem linha funciona', () => {
+  const ctx = contexto();
+  ctx.db.emissor = { nome:'SUPORT MAX | Tecnologia da Informação', doc:'CNPJ 64.103.177/0001-04',
+    telefone:'(71) 98158-9773', email:'suportmaxba@gmail.com', chavePix:'64103177000104', cidade:'Lauro de Freitas' };
+  ctx.MARCA_NOME = 'SUPORT MAX | Tecnologia da Informação';
+  ctx.LOGO_DATA_URI = 'data:image/jpeg;base64,LOGO';
+  ctx.qrDataURL = (t) => 'data:image/png;base64,QR:' + t.slice(0, 6);
+  ctx.qrDataURI = () => 'data:image/svg+xml,QR';
+  ctx.buscarCli = () => null;
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto',
+    'chavePixFormatada','identificacaoBoleto','nomeArquivoCobrancaBoleto','docCobrancaBoletoHTML'].map(extrair).join('\n');
+  runInNewContext(codigo + `
+    globalThis.__com = docCobrancaBoletoHTML({id:'b1', cliente:'Condomínio Alphaville', descricao:'Monitoramento mensal',
+      valor:1234.56, vencimento:'2026-12-20', emissao:'2026-12-01', nossoNumero:'12345678',
+      linhaDigitavel:'00190.00009 01234.567008 91234.567008 1 10000000090000', status:'aberto'});
+    globalThis.__sem = docCobrancaBoletoHTML({id:'b2', cliente:'Loja Central', descricao:'CFTV',
+      valor:350, vencimento:'2026-12-20', emissao:'2026-12-01', status:'aberto'});
+    globalThis.__nome = nomeArquivoCobrancaBoleto({cliente:'Condomínio Alphaville Litoral', vencimento:'2026-12-20'});`, ctx);
+  const com = ctx.__com;
+  assert.ok(com.includes('COBRANÇA PIX') && com.includes('orc-logo'), 'título e logo inteira');
+  assert.ok(com.includes('Condomínio Alphaville') && com.includes('Monitoramento mensal'), 'cliente e descrição');
+  assert.ok(com.includes('R$ 1234,56') && com.includes('20/12/2026'), 'valor em destaque e vencimento');
+  assert.ok(com.includes('cobr-qr') && com.includes('data:image/png;base64,QR:000201'), 'QR Pix grande com payload');
+  /* CNPJ logo abaixo do QR, para digitar */
+  assert.ok(com.indexOf('cobr-qr') < com.indexOf('cobr-cnpj">64.103.177/0001-04'), 'CNPJ escrito abaixo do QR');
+  assert.ok(com.includes('Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):'));
+  assert.ok(com.includes('cobr-copia') && com.includes('000201') && com.includes('1234.56') && com.includes('BOL12345678'),
+    'copia-e-cola completo com valor e txid');
+  assert.ok(com.includes('Pix &gt; Ler QR Code ou Pix copia e cola') && com.includes('(71) 98158-9773'), 'instruções e WhatsApp');
+  assert.ok(com.includes('Não é boleto bancário registrado'), 'sem fingir boleto registrado');
+  assert.ok(com.indexOf('cobr-copia') < com.indexOf('cobr-linha-sec'), 'linha do Inter secundária, depois do Pix');
+  const sem = ctx.__sem;
+  assert.ok(sem.includes('cobr-qr') && sem.includes('cobr-cnpj">64.103.177/0001-04') && sem.includes('350.00'),
+    'sem linha digitável o documento funciona igual');
+  assert.ok(!sem.includes('cobr-linha-sec') && !sem.includes('linha digitável'), 'sem bloco de linha');
+  assert.equal(ctx.__nome, 'Cobranca-condominio-alphaville-litoral-2026-12-20.pdf', 'nome de arquivo claro');
+  assert.ok(css.includes('.orc-doc .cobr-doc .cobr-cnpj{font-size:22px'), 'CNPJ grande para digitar');
+  assert.ok(css.includes('word-break:break-all'), 'copia-e-cola quebrável dentro da margem');
+});
+
+test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v106', () => {
+  const acoes = extrair('acoesBoletoHTML');
+  for (const t of ['bol-imprimir','🖨️ Imprimir','bol-pdf-zap','📄 Enviar PDF no WhatsApp','bol-pdf-baixar','⬇ Baixar PDF'])
+    assert.ok(acoes.includes(t), 'ação no card/tabela: '+t);
+  const modal = extrair('mostrarPixBoleto');
+  assert.ok(modal.includes('btnPdfZapBol') && modal.includes('btnImprimirBol'), 'botões também no modal Pix QR');
+  assert.ok(modal.includes('enviarPdfBoletoZap(b.id)') && modal.includes('imprimirBoleto(b.id)'));
+  for (const fn of ['boletoParaDocumento','imprimirBoleto','baixarPdfBoleto','enviarPdfBoletoZap'])
+    assert.ok(extrair(fn).includes('souAdmin()') || extrair(fn).includes('boletoParaDocumento'), fn+' admin-only');
+  assert.ok(extrair('boletoParaDocumento').includes('souAdmin()'), 'comum não gera documento');
+  assert.ok(extrair('imprimirBoleto').includes('imprimirDoc(docCobrancaBoletoHTML(b))'), 'impressão HTML equivalente');
+  const pdf = extrair('gerarPdfBoleto');
+  for (const t of ['window.jspdf','const margem = 15','LOGO_DATA_URI','qrDataURL(codigo,7)','addImage(qr',
+      'Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):','textoEm(cnpj','Pix copia e cola:',
+      'Não é boleto bancário registrado','identificacaoBoleto(b)','txidPixBoleto(b)'])
+    assert.ok(pdf.includes(t), 'PDF tem '+t);
+  assert.ok(pdf.indexOf('addImage(qr') < pdf.indexOf('textoEm(cnpj'), 'no PDF o CNPJ vai abaixo do QR');
+  const zap = extrair('enviarPdfBoletoZap');
+  assert.ok(zap.includes('navigator.share') && zap.includes('canShare') && zap.includes('baixarBlob(blob,nome)'),
+    'compartilha PDF ou baixa e abre conversa');
+  assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
+  assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
+    'ações ligadas no dispatch');
+  assert.ok(sw.includes('suportmax-crm-v106'), 'cache v106');
 });

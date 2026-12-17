@@ -2009,3 +2009,22 @@ body.tema-escuro .bol-linha-ok{color:#6ee7b7}
 .pix-linha-sec{margin-top:16px;text-align:left;border-top:1px dashed var(--borda,#dbe4f0);padding-top:10px}
 .pix-linha-sec summary{cursor:pointer;font-size:13px;color:var(--suave,#64748b);min-height:32px}
 .pix-linha-txt{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all;margin:8px 0}
+
+/* Documento de cobrança Pix sem banco (v106): mesmo padrão orçamento/OS.
+   QR grande, CNPJ logo abaixo para digitar, copia-e-cola quebrável. */
+.orc-doc .cobr-doc .cobr-valor-bloco{text-align:center}
+.orc-doc .cobr-doc .cobr-valor{font-size:24px;font-weight:800;color:#0b4ea2;line-height:1.15;margin:2px 0}
+.orc-doc .cobr-doc .cobr-pix{border:1px solid #b9d2ee;text-align:center;padding:0 14px 12px;margin-top:2px;break-inside:avoid;page-break-inside:avoid}
+.orc-doc .cobr-doc .cobr-pix-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;margin:0 -14px 10px;padding:5px 7px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+.orc-doc .cobr-doc .cobr-qr{width:min(240px,70vw);height:auto;aspect-ratio:1;background:#fff;display:block;margin:0 auto;box-sizing:border-box}
+.orc-doc .cobr-doc .cobr-cnpj-rotulo{margin-top:8px;font-size:11px;color:#475569}
+.orc-doc .cobr-doc .cobr-cnpj{font-size:22px;font-weight:800;letter-spacing:.5px;color:#0f172a;line-height:1.25;overflow-wrap:anywhere}
+.orc-doc .cobr-doc .cobr-instrucoes{margin-top:6px;font-size:11.5px;line-height:1.5}
+.orc-doc .cobr-doc .cobr-copia-rotulo{margin-top:10px;text-align:left;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#0b4ea2}
+.orc-doc .cobr-doc .cobr-copia{text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.5;word-break:break-all;overflow-wrap:anywhere;background:#f2f7fd;border:1px solid #d7e4f3;padding:6px 8px;margin-top:3px}
+.orc-doc .cobr-doc .cobr-linha-sec{margin-top:10px;font-size:10.5px;color:#475569;line-height:1.5;overflow-wrap:anywhere}
+.orc-doc .cobr-doc .cobr-linha-sec span{font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+.orc-doc .cobr-doc .cobr-aviso{margin-top:10px;font-size:10.5px;color:#64748b}
+@media print{
+  .orc-doc .cobr-doc .cobr-pix,.orc-doc .cobr-doc .orc-blocos{break-inside:avoid;page-break-inside:avoid}
+}
