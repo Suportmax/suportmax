@@ -8798,6 +8798,7 @@ function htmlOrdens(){
     ${concluidasArquivaveis.length&&!filtroOS.arquivadas?`<button class="btn ghost" data-act="os-arquivar-concluidas">📦 Arquivar concluídas (${concluidasArquivaveis.length})</button>`:''}
     ${filtroOS.arquivadas&&arquivadasOS.length?`<button class="btn ghost" data-act="os-desarquivar-todas">📤 Desarquivar todas (${arquivadasOS.length})</button>`:''}
     <button class="btn ${filtroOS.arquivadas?'primary':'ghost'}" data-act="os-ver-arquivadas">📦 Arquivadas (${arquivadasOS.length})</button>
+    ${(typeof souAdmin==='function'&&souAdmin())?'<button class="btn ghost" id="btnImportarOSClaude">📥 Importar OS do Muse</button>':''}
     <button class="btn primary" id="btnNovaOS">＋ Nova ordem de serviço</button>
   </div>
   ${filtroOS.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só ordens arquivadas (${arquivadasOS.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista. Relatórios e vínculos continuam contando.</p>`:''}
@@ -8818,6 +8819,8 @@ function ligarOrdens(){
   const selFornOS = document.getElementById('fFornOS');
   if(selFornOS) selFornOS.addEventListener('change', e=>{ filtroOS.fornecedor=e.target.value; atualizarTabelaOS(); });
   document.getElementById('btnNovaOS').addEventListener('click', ()=>formOrdem(null));
+  const btnImpOS = document.getElementById('btnImportarOSClaude');
+  if(btnImpOS) btnImpOS.addEventListener('click', abrirImportarOSClaude);
   atualizarTabelaOS();
 }
 function listaOSFiltrada(){
@@ -8923,6 +8926,266 @@ function atualizarTabelaOS(){
   if(cards) cards.innerHTML = cardsOSHTML();
   const c = document.getElementById('contOS');
   if(c) c.textContent = `${listaOSFiltrada().length} de ${listaOrdens().filter(o=>osArquivada(o)===!!filtroOS.arquivadas).length} ordem(ns)${filtroOS.arquivadas?' arquivada(s)':''}`;
+}
+
+/* =========================================================
+   IMPORTAR OS DO CLAUDE (v126)
+   O CLAUDIO pede a OS no chat, o Muse devolve um código
+   SUPORTMAX-OS-v1:<base64url de JSON UTF-8> e ele cola aqui.
+   Nada é salvo sem a prévia conferida e confirmada por ele.
+   Só admin: o código carrega valor e pode criar cliente novo,
+   mesmo padrão do botão Sebrae na OS (souAdmin). A tela de
+   ordens continua aberta ao usuário comum (não está em
+   VIEWS_ADMIN); só esta entrada é do administrador.
+   ========================================================= */
+const IMPORT_OS_PREFIXO = 'SUPORTMAX-OS-v1:';
+const IMPORT_OS_LIMITE = 20000; /* caracteres do código colado (~15 KB de JSON) */
+function normalizarImportOS(s){
+  return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().replace(/\s+/g,' ').trim();
+}
+function textoImportOS(v, rotulo, maximo, obrigatorio){
+  if(v==null || v===''){
+    if(obrigatorio) throw new Error(`O código não traz ${rotulo}. Peça um código novo ao Muse.`);
+    return '';
+  }
+  if(typeof v!=='string') throw new Error(`O campo ${rotulo} do código não é texto. Peça um código novo ao Muse.`);
+  const t = v.trim();
+  if(obrigatorio && !t) throw new Error(`O código não traz ${rotulo}. Peça um código novo ao Muse.`);
+  if(t.length>maximo) throw new Error(`O campo ${rotulo} passou de ${maximo} caracteres. Peça um código novo ao Muse.`);
+  return t;
+}
+function dinheiroImportOS(v, rotulo){
+  if(typeof v!=='number' || !Number.isFinite(v) || v<0 || v>1000000)
+    throw new Error(`O campo ${rotulo} precisa ser um número de R$ 0 até R$ 1.000.000,00. Peça um código novo ao Muse.`);
+  return Math.round(v*100)/100;
+}
+function dataImportOS(v, rotulo){
+  if(v==null || v==='') return '';
+  if(typeof v!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) || !dataDeISO(v.trim()))
+    throw new Error(`O campo ${rotulo} precisa ser uma data válida (AAAA-MM-DD). Peça um código novo ao Muse.`);
+  return v.trim();
+}
+function decodificarCodigoImportOS(codigo){
+  const limpo = String(codigo==null?'':codigo).replace(/\s+/g,'');
+  if(!limpo) throw new Error('Cole o código que o Muse te passou e toque em Conferir.');
+  if(limpo.length>IMPORT_OS_LIMITE) throw new Error('Esse código é grande demais para uma OS. Confira se colou só o código, sem texto junto.');
+  if(!limpo.startsWith(IMPORT_OS_PREFIXO))
+    throw new Error('Esse texto não é um código de OS do Muse (ele começa com SUPORTMAX-OS-v1:). Confira o que foi colado.');
+  const b64 = limpo.slice(IMPORT_OS_PREFIXO.length);
+  if(!b64 || !/^[A-Za-z0-9_-]+={0,2}$/.test(b64))
+    throw new Error('O código está incompleto ou foi alterado ao colar. Copie de novo, inteiro, do chat com o Muse.');
+  let bruto;
+  try{
+    const padrao = b64.replace(/-/g,'+').replace(/_/g,'/');
+    const binario = atob(padrao + '='.repeat((4 - padrao.length % 4) % 4));
+    const bytes = Uint8Array.from(binario, c=>c.charCodeAt(0));
+    bruto = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+  }catch(e){
+    throw new Error('Não consegui ler esse código (pode ter cortado no meio). Copie de novo, inteiro, do chat com o Muse.');
+  }
+  let obj;
+  try{ obj = JSON.parse(bruto); }
+  catch(e){ throw new Error('O conteúdo desse código está danificado. Peça um código novo ao Muse.'); }
+  if(!obj || typeof obj!=='object' || Array.isArray(obj))
+    throw new Error('O conteúdo desse código não é uma OS. Peça um código novo ao Muse.');
+  const campos = ['clienteNome','descricao','valor','data','prazo','responsavel','obs','itens','checklist'];
+  const desconhecido = Object.keys(obj).find(k=>!campos.includes(k));
+  if(desconhecido) throw new Error(`O código traz um campo que o CRM não conhece ("${desconhecido}"). Peça um código novo ao Muse.`);
+  const dados = {
+    clienteNome: textoImportOS(obj.clienteNome, 'o nome do cliente', 120, true),
+    descricao: textoImportOS(obj.descricao, 'a descrição do serviço', 800, true),
+    valor: dinheiroImportOS(obj.valor, 'valor'),
+    data: dataImportOS(obj.data, 'data de abertura'),
+    prazo: dataImportOS(obj.prazo, 'prazo'),
+    responsavel: textoImportOS(obj.responsavel, 'o responsável', 80, false),
+    obs: textoImportOS(obj.obs, 'as observações', 1200, false),
+    itens: [],
+    checklist: []
+  };
+  if(dados.data && dados.prazo && dados.prazo<dados.data)
+    throw new Error('O prazo do código é antes da data de abertura. Peça um código corrigido ao Muse.');
+  if(obj.itens!=null){
+    if(!Array.isArray(obj.itens) || obj.itens.length>50)
+      throw new Error('A lista de itens do código está inválida (máximo de 50 itens). Peça um código novo ao Muse.');
+    dados.itens = obj.itens.map((item, i)=>{
+      if(!item || typeof item!=='object' || Array.isArray(item))
+        throw new Error(`O item ${i+1} do código está inválido. Peça um código novo ao Muse.`);
+      const extra = Object.keys(item).find(k=>!['desc','qtd','unit'].includes(k));
+      if(extra) throw new Error(`O item ${i+1} traz um campo que o CRM não conhece ("${extra}"). Peça um código novo ao Muse.`);
+      const qtd = item.qtd==null ? 1 : item.qtd;
+      if(typeof qtd!=='number' || !Number.isFinite(qtd) || qtd<=0 || qtd>10000)
+        throw new Error(`A quantidade do item ${i+1} precisa ser um número maior que zero. Peça um código novo ao Muse.`);
+      return {
+        desc: textoImportOS(item.desc, `a descrição do item ${i+1}`, 200, true),
+        qtd: Math.round(qtd*1000)/1000,
+        unit: item.unit==null ? 0 : dinheiroImportOS(item.unit, `valor unitário do item ${i+1}`)
+      };
+    });
+  }
+  if(obj.checklist!=null){
+    if(!Array.isArray(obj.checklist) || obj.checklist.length>50)
+      throw new Error('O checklist do código está inválido (máximo de 50 tarefas). Peça um código novo ao Muse.');
+    dados.checklist = obj.checklist.map((tarefa, i)=>textoImportOS(tarefa, `a tarefa ${i+1} do checklist`, 140, true));
+  }
+  return dados;
+}
+function totalImportOS(dados){
+  const itens = (dados.itens||[]).reduce((s,i)=>s+Math.round(i.qtd*i.unit*100)/100, 0);
+  return Math.round((dados.valor + itens)*100)/100;
+}
+function clienteExistenteImportOS(nome){
+  const alvo = normalizarImportOS(nome);
+  return (db.clientes||[]).find(c=>c && normalizarImportOS(c.nome)===alvo) || null;
+}
+function duplicadaImportOS(dados, cliente){
+  const total = totalImportOS(dados);
+  const descricao = normalizarImportOS(dados.descricao);
+  const nome = normalizarImportOS(dados.clienteNome);
+  return listaOrdens().find(o=>{
+    if(!o || o.status==='cancelada') return false;
+    const mesmoCliente = cliente ? o.clienteId===cliente.id
+      : normalizarImportOS(nomeClienteOrdem(o))===nome;
+    if(!mesmoCliente) return false;
+    if(normalizarImportOS(o.descricao)!==descricao) return false;
+    if(Math.round(totalOS(o)*100)!==Math.round(total*100)) return false;
+    if(dados.data && String(o.data||'')!==dados.data) return false;
+    return true;
+  }) || null;
+}
+function previaImportOS(dados){
+  const cliente = clienteExistenteImportOS(dados.clienteNome);
+  return { cliente, duplicada: duplicadaImportOS(dados, cliente), total: totalImportOS(dados) };
+}
+function htmlPreviaImportOS(dados, previa){
+  const linha = (rotulo, valor)=>`<div class="imp-os-linha"><span>${rotulo}</span><strong>${valor}</strong></div>`;
+  const subtotalItens = Math.round((previa.total - dados.valor)*100)/100;
+  return `
+    ${linha('Cliente', esc(dados.clienteNome) + (previa.cliente
+      ? ' <span class="selo ok">já cadastrado</span>'
+      : ' <span class="selo vence">novo — será cadastrado só com o nome</span>'))}
+    ${linha('Serviço', esc(dados.descricao))}
+    ${linha('Valor do serviço', brl(dados.valor))}
+    ${dados.itens.length?linha(`Itens (${dados.itens.length})`, brl(subtotalItens)):''}
+    ${linha('Total da OS', brl(previa.total))}
+    ${linha('Abertura', dados.data?fmtData(dados.data):'hoje ('+fmtData(hojeISO())+')')}
+    ${dados.prazo?linha('Prazo', fmtData(dados.prazo)):''}
+    ${dados.responsavel?linha('Responsável', esc(dados.responsavel)):''}
+    ${dados.obs?linha('Observações', esc(dados.obs)):''}
+    ${dados.itens.length?`<div class="imp-os-lista"><span>Itens</span><ul>${dados.itens.map(i=>`<li>${esc(i.qtd)}× ${esc(i.desc)} — ${brl(i.unit)}</li>`).join('')}</ul></div>`:''}
+    ${dados.checklist.length?`<div class="imp-os-lista"><span>Checklist (${dados.checklist.length} tarefa(s))</span><ul>${dados.checklist.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>`:''}
+    ${previa.duplicada?`<div class="imp-os-alerta" role="alert">⚠️ Já existe uma OS igual para este cliente: <b>${esc(previa.duplicada.numero||'sem número')}</b>, mesmo serviço e mesmo total${dados.data?', na mesma data':''}. Para não duplicar, o botão de criar fica travado — marque a confirmação abaixo só se for um serviço novo de verdade.</div>
+    <label class="imp-os-confirma"><input type="checkbox" id="impOSConfirmaDuplicada"> Entendi, é um serviço novo — criar mesmo assim</label>`:''}`;
+}
+function salvarImportOS(dados, confirmarDuplicada){
+  if(!(typeof souAdmin==='function' && souAdmin()))
+    throw new Error('Acesso somente do administrador.');
+  const previa = previaImportOS(dados);
+  if(previa.duplicada && !confirmarDuplicada)
+    throw new Error(`Já existe a OS ${previa.duplicada.numero||''} igual a esta. Nada foi salvo.`);
+  let cliente = previa.cliente;
+  if(!cliente){
+    cliente = { id:uid(), criadoEm:agoraDT(), contatos:[], nome:dados.clienteNome,
+      empresa:'', telefone:'', email:'', cpf:'', cnpj:'', origem:'', status:'novo',
+      notas:'Cadastrado a partir de uma OS importada do Muse.', followup:null };
+    db.clientes.unshift(cliente);
+  }
+  const os = {
+    id: uid(), criadoEm: agoraDT(), numero: novoNumeroOS(), orcamentoId: '',
+    clienteId: cliente.id, clienteNome: cliente.nome,
+    data: dados.data || hojeISO(), prazo: dados.prazo, status: 'aberta',
+    valor: dados.valor, responsavel: dados.responsavel, fornecedorId: '',
+    descricao: dados.descricao, obs: dados.obs, garantiaAte: '', revisaoEm: '',
+    checklist: dados.checklist.map(tarefa=>({tarefa, feito:false, obs:''})),
+    fotos: [], assinaturaCliente: '', assinaturaData: '',
+    itens: dados.itens.map(i=>({id:uid(), produtoId:'', desc:i.desc, qtd:i.qtd,
+      unit:i.unit, descItem:0, descTipo:'%'}))
+  };
+  listaOrdens().unshift(os);
+  auditar('ordem', `Ordem ${os.numero} importada do Muse para ${cliente.nome} (${brl(totalImportOS(dados))})`);
+  salvar();
+  return os;
+}
+function abrirImportarOSClaude(){
+  if(!(typeof souAdmin==='function' && souAdmin())){ toast('Acesso somente do administrador.','erro'); return; }
+  abrirModal(`
+    <div class="modal-h"><h2>📥 Importar OS do Muse</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b imp-os">
+      <div id="impOSEtapaCodigo">
+        <p class="mini imp-os-dica">Peça a OS no chat com o Muse, copie o código que ele devolver (começa com <b>SUPORTMAX-OS-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no CRM sem a sua confirmação.</p>
+        <div class="campo full" style="margin-top:10px">
+          <label for="impOSCodigo">Código da OS</label>
+          <textarea id="impOSCodigo" class="imp-os-codigo" rows="5" data-nao-maiusculas="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="SUPORTMAX-OS-v1:..."></textarea>
+        </div>
+        <div class="imp-os-erro" id="impOSErro" role="alert" hidden></div>
+      </div>
+      <div id="impOSEtapaPrevia" hidden>
+        <p class="mini imp-os-dica">Confira se está tudo certo. Só entra no CRM quando você tocar em <b>Criar ordem de serviço</b>.</p>
+        <div id="impOSPrevia" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <div class="modal-f imp-os-rodape">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="button" class="btn ghost" id="impOSVoltar" hidden>← Voltar</button>
+      <button type="button" class="btn primary" id="impOSConferir">Conferir código</button>
+      <button type="button" class="btn primary" id="impOSCriar" hidden>Criar ordem de serviço</button>
+    </div>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const etapaCodigo = document.getElementById('impOSEtapaCodigo');
+  const etapaPrevia = document.getElementById('impOSEtapaPrevia');
+  const campoCodigo = document.getElementById('impOSCodigo');
+  const erroEl = document.getElementById('impOSErro');
+  const btnConferir = document.getElementById('impOSConferir');
+  const btnCriar = document.getElementById('impOSCriar');
+  const btnVoltar = document.getElementById('impOSVoltar');
+  let dados = null;
+  btnConferir.onclick = ()=>{
+    try{
+      dados = decodificarCodigoImportOS(campoCodigo.value);
+    }catch(e){
+      dados = null;
+      erroEl.textContent = e.message;
+      erroEl.hidden = false;
+      campoCodigo.focus();
+      return;
+    }
+    erroEl.hidden = true;
+    const previa = previaImportOS(dados);
+    document.getElementById('impOSPrevia').innerHTML = htmlPreviaImportOS(dados, previa);
+    etapaCodigo.hidden = true;
+    etapaPrevia.hidden = false;
+    btnConferir.hidden = true;
+    btnVoltar.hidden = false;
+    btnCriar.hidden = false;
+    btnCriar.disabled = !!previa.duplicada;
+    const confirma = document.getElementById('impOSConfirmaDuplicada');
+    if(confirma) confirma.onchange = ()=>{ btnCriar.disabled = !confirma.checked; };
+  };
+  btnVoltar.onclick = ()=>{
+    etapaPrevia.hidden = true;
+    etapaCodigo.hidden = false;
+    btnCriar.hidden = true;
+    btnVoltar.hidden = true;
+    btnConferir.hidden = false;
+    campoCodigo.focus();
+  };
+  btnCriar.onclick = ()=>{
+    if(!dados) return;
+    const confirma = document.getElementById('impOSConfirmaDuplicada');
+    let os;
+    try{
+      os = salvarImportOS(dados, !!(confirma && confirma.checked));
+    }catch(e){
+      toast(e.message, 'erro');
+      return;
+    }
+    fecharModal();
+    view = 'ordens';
+    filtroOS.arquivadas = false;
+    render();
+    toast(`Ordem ${os.numero} criada a partir do Muse! 🛠️`);
+    verOrdem(os.id);
+  };
 }
 
 function formOrdem(id, clientePreId){

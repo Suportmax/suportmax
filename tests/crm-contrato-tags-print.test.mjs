@@ -99,5 +99,5 @@ test('impressão esconde toda a interface: FAB, agenda, barra, menu, banner, toa
   }
   assert.match(bloco, /@media print/);
   assert.match(bloco, /display:none !important/);
-  assert.ok(sw.includes('suportmax-crm-v125'));
+  assert.ok(sw.includes('suportmax-crm-v126'));
 });
