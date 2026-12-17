@@ -80,7 +80,7 @@ test('festas: CSS do banner e da faixa do documento, sem overflow', () => {
   assert.match(css, /\.orc-doc \.doc-festas\{[^}]*break-inside:avoid/);
 });
 
-test('festas: modelo sugerido de Natal e Ano Novo e cache v102', () => {
+test('festas: modelo sugerido de Natal e Ano Novo e cache v103', () => {
   assert.match(extrair('modelosSugeridosMensagem'), /nome:'Natal e Ano Novo'/);
-  assert.match(sw, /suportmax-crm-v102/);
+  assert.match(sw, /suportmax-crm-v103/);
 });

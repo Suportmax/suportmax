@@ -1923,3 +1923,77 @@ body.tema-escuro .pick-badge{background:#123a6b;color:#bfdbfe}
   table.itens td.col-rm .icon-btn{width:44px;height:44px;font-size:17px}
   table.itens tr{padding-top:44px}
 }
+
+/* ===== Faturamentos v103: resumo clicável, grupos, cards mobile, cadastro em blocos ===== */
+.bol-stats{grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}
+button.stat.bol-stat{font:inherit;text-align:left;cursor:pointer;width:100%}
+.bol-stat .stat-sub{margin-top:5px;font-size:12px;color:var(--suave)}
+.bol-stat-ativo{outline:2px solid var(--prim);outline-offset:1px;background:var(--prim-cl)}
+body.tema-escuro .bol-stat-ativo{background:#16305a}
+.bol-acoes-topo{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px}
+.bol-toolbar{flex-wrap:wrap}
+.bol-total-filtro{margin:4px 0 12px;font-size:13.5px;color:var(--suave)}
+.bol-total-filtro b{color:var(--texto)}
+.bol-tabela td{vertical-align:middle}
+.bol-detalhe{overflow-wrap:anywhere}
+.bol-venc,.bol-valor{white-space:nowrap}
+.bol-grupo-linha td{background:var(--prim-cl);font-weight:800;color:var(--prim-esc);padding:9px 12px}
+.bol-grupo-linha span,.bol-grupo span{font-weight:600;color:var(--suave);margin-left:6px}
+body.tema-escuro .bol-grupo-linha td{background:#16305a;color:#bcd7f7}
+.bol-acoes-desk{display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.bol-acao-desk{min-height:36px;white-space:nowrap}
+.bol-mais-desk{position:relative}
+.bol-mais-desk>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center}
+.bol-mais-desk>summary::-webkit-details-marker{display:none}
+.bol-mais-desk-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:6px;
+  min-width:190px;padding:9px;border:1px solid var(--borda);border-radius:12px;background:var(--painel);box-shadow:var(--sombra)}
+.bol-mais-desk-menu .btn{justify-content:flex-start}
+.bol-acao-del{color:var(--erro)}
+.bol-cards{display:none}
+.bol-grupo{font-weight:800;color:var(--prim-esc);margin:14px 2px 8px}
+.bol-card{border:1px solid var(--borda);border-radius:14px;background:var(--painel);
+  box-shadow:0 2px 8px rgba(15,23,42,.05);padding:13px;min-width:0}
+.bol-card-topo{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.bol-card-cli{min-width:0;display:flex;flex-direction:column;gap:3px}
+.bol-card-cli strong{font-size:15px;overflow-wrap:anywhere}
+.bol-card-cli small{color:var(--suave);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.bol-card-valor{flex:none;font-size:17px;font-weight:800;color:var(--prim-esc)}
+body.tema-escuro .bol-card-valor{color:#9fc6f2}
+.bol-card-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--suave)}
+.bol-card-acoes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.bol-card-acoes .bol-acao{min-height:46px;justify-content:center;white-space:normal;text-align:center;line-height:1.2}
+.bol-card-acoes .bol-mais{grid-column:1/-1}
+.bol-card-acoes .bol-mais>summary{width:100%;box-sizing:border-box}
+.bol-mais-menu .btn{min-height:46px;justify-content:center}
+@media(max-width:760px){
+  .bol-wrap{display:none}
+  .bol-cards{display:flex;flex-direction:column;gap:10px}
+  .bol-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bol-acoes-topo .btn{flex:1 1 44%;justify-content:center;min-height:46px}
+  .bol-toolbar select.filtro,.bol-toolbar input.filtro{flex:1 1 44%;min-width:0;min-height:46px}
+}
+/* Cadastro de boleto em blocos */
+.bol-bloco{border:1px solid var(--borda);border-radius:14px;padding:14px;margin:0 0 14px;min-width:0}
+.bol-bloco legend{font-weight:800;color:var(--prim-esc);padding:0 6px;font-size:14px}
+body.tema-escuro .bol-bloco legend{color:#9fc6f2}
+.bol-erro{background:#fde8e8;color:#b91c1c;border:1px solid #f5b5b5;border-radius:11px;
+  padding:11px 13px;margin-bottom:14px;font-size:14px;font-weight:600}
+body.tema-escuro .bol-erro{background:rgba(224,36,36,.16);color:#fca5a5;border-color:rgba(224,36,36,.45)}
+.bol-vinculo{background:var(--prim-cl);border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:13px}
+body.tema-escuro .bol-vinculo{background:#16305a}
+.bol-chips{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:4px}
+.bol-chip{min-height:38px;padding:7px 13px;cursor:pointer;font:inherit}
+.bol-repetir{display:flex;gap:9px;align-items:flex-start;margin-top:14px;font-size:14px;cursor:pointer}
+.bol-repetir input[type="checkbox"]{width:20px;height:20px;flex:none;margin-top:2px}
+.bol-repetir select{min-height:38px;font-size:16px}
+.bol-repetir small{display:block;color:var(--suave);margin-top:3px;line-height:1.4}
+.bol-linha-info{margin-top:7px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bol-linha-ok{color:#046c4e;font-weight:700}
+body.tema-escuro .bol-linha-ok{color:#6ee7b7}
+.bol-linha-erro{color:var(--erro);font-weight:700}
+.bol-form-acoes{justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
+@media(max-width:760px){
+  .bol-bloco{padding:12px 10px}
+  .bol-form-acoes .btn{flex:1 1 44%;justify-content:center;min-height:48px}
+  .bol-chip{min-height:44px}
+}

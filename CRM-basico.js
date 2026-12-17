@@ -11174,7 +11174,7 @@ function verPagamentos(orcId){
    Os dados ficam em db.boletos (estado JSON do usuário no
    Supabase); usuário comum tem estado próprio e não vê nada.
    ========================================================= */
-let filtroBol = {busca:'', status:'todos', mes:''};
+let filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:'urgencia'};
 function listaBoletos(){ return Array.isArray(db.boletos) ? db.boletos : (db.boletos=[]); }
 function statusBoleto(b){
   if(b.status==='pago') return 'pago';
@@ -11191,178 +11191,493 @@ function seloBoleto(b){
   if(st==='cancelado') return `<span class="selo">🚫 cancelado</span>`;
   if(st==='vencido') return `<span class="selo vencido">🚨 vencido há ${Math.abs(d)}d</span>`;
   if(st==='vence-hoje') return `<span class="selo vence">⏰ vence hoje</span>`;
+  if(d!=null && d<=7) return `<span class="selo vence">⏳ vence em ${d}d</span>`;
   return `<span class="selo info">🔵 aberto${d!=null?' · vence em '+d+'d':''}</span>`;
 }
+/* Grupo de exibição: a lista é organizada por urgência, não só por data solta. */
+function grupoBoleto(b){
+  const st = statusBoleto(b);
+  if(st==='pago') return 'pago';
+  if(st==='cancelado') return 'cancelado';
+  if(st==='vencido') return 'vencido';
+  if(st==='vence-hoje') return 'hoje';
+  const d = diasAte(b.vencimento);
+  return (d!=null && d<=7) ? 'proximos7' : 'futuros';
+}
+const GRUPOS_BOL = [
+  ['vencido','🚨 Vencidos'], ['hoje','⏰ Vence hoje'], ['proximos7','⏳ Próximos 7 dias'],
+  ['futuros','📅 A vencer depois'], ['pago','✅ Pagos'], ['cancelado','🚫 Cancelados']
+];
+function somaBoletos(l){ return l.reduce((s,b)=>s+(Number(b.valor)||0),0); }
+/* Fonte única dos totalizadores: resumo, alertas e lista usam os mesmos números. */
+function resumoBoletos(){
+  const mesAtual = hojeISO().slice(0,7);
+  const todos = listaBoletos();
+  const abertos = todos.filter(b=>['vencido','hoje','proximos7','futuros'].includes(grupoBoleto(b)));
+  const vencidos = todos.filter(b=>grupoBoleto(b)==='vencido');
+  const hoje = todos.filter(b=>grupoBoleto(b)==='hoje');
+  const proximos7 = todos.filter(b=>grupoBoleto(b)==='proximos7');
+  const aReceberMes = abertos.filter(b=>String(b.vencimento||'').slice(0,7)===mesAtual);
+  const pagosMes = todos.filter(b=>b.status==='pago' && String(b.dataPagamento||'').slice(0,7)===mesAtual);
+  const item = l => ({qtd:l.length, valor:somaBoletos(l)});
+  return {todos, abertos:item(abertos), vencidos:item(vencidos), hoje:item(hoje),
+    proximos7:item(proximos7), aReceberMes:item(aReceberMes), pagosMes:item(pagosMes), mesAtual};
+}
+function ordenarBoletos(l){
+  const ordem = filtroBol.ordem||'urgencia';
+  const peso = {vencido:0, hoje:1, proximos7:2, futuros:3, pago:4, cancelado:5};
+  return [...l].sort((a,b)=>{
+    if(ordem==='valor-desc') return (Number(b.valor)||0)-(Number(a.valor)||0);
+    if(ordem==='valor-asc') return (Number(a.valor)||0)-(Number(b.valor)||0);
+    if(ordem==='cliente') return String(a.cliente||'').localeCompare(String(b.cliente||''),'pt-BR')
+      || String(a.vencimento||'').localeCompare(String(b.vencimento||''));
+    if(ordem==='venc-desc') return String(b.vencimento||'').localeCompare(String(a.vencimento||''));
+    const ga=peso[grupoBoleto(a)], gb=peso[grupoBoleto(b)];
+    if(ga!==gb) return ga-gb;
+    if(grupoBoleto(a)==='pago')
+      return String(b.dataPagamento||b.vencimento||'').localeCompare(String(a.dataPagamento||a.vencimento||''));
+    return String(a.vencimento||'').localeCompare(String(b.vencimento||''));
+  });
+}
 function listaBoletosFiltrada(){
-  const q = String(filtroBol.busca||'').trim().toLowerCase();
-  return listaBoletos().filter(b=>{
-    const st = statusBoleto(b);
+  const q = semAcento(String(filtroBol.busca||'').trim());
+  const qDig = soDig(filtroBol.busca);
+  return ordenarBoletos(listaBoletos().filter(b=>{
+    const st = statusBoleto(b), gr = grupoBoleto(b);
     if(filtroBol.status==='aberto' && !['aberto','vence-hoje'].includes(st)) return false;
     if(filtroBol.status==='vencido' && st!=='vencido') return false;
+    if(filtroBol.status==='hoje' && gr!=='hoje') return false;
+    if(filtroBol.status==='proximos7' && gr!=='proximos7') return false;
     if(filtroBol.status==='pago' && st!=='pago') return false;
     if(filtroBol.status==='cancelado' && st!=='cancelado') return false;
     if(filtroBol.mes && String(b.vencimento||'').slice(0,7)!==filtroBol.mes) return false;
+    if(filtroBol.cliente && semAcento(b.cliente)!==filtroBol.cliente && b.clienteId!==filtroBol.cliente) return false;
     if(!q) return true;
-    return [b.cliente, b.descricao, b.nossoNumero, b.obs].some(v=>String(v||'').toLowerCase().includes(q));
-  }).sort((a,b)=>String(a.vencimento||'').localeCompare(String(b.vencimento||'')));
+    const texto = semAcento([b.cliente,b.descricao,b.obs,rotuloVinculoBoleto(b)].join(' '));
+    if(texto.includes(q)) return true;
+    if(qDig.length>=3 && (soDig(b.nossoNumero).includes(qDig) || soDig(b.linhaDigitavel).includes(qDig))) return true;
+    return false;
+  }));
+}
+function statBol(lbl, item, ico, filtro, aviso){
+  const ativo = filtroBol.status===filtro || (filtro==='mes' && filtroBol.mes===hojeISO().slice(0,7) && filtroBol.status==='todos')
+    || (filtro==='pagos-mes' && filtroBol.status==='pago' && filtroBol.mes===hojeISO().slice(0,7));
+  return `<button type="button" class="stat stat-link bol-stat ${aviso?'aviso':''} ${ativo?'bol-stat-ativo':''}" data-bol-filtro="${filtro}"
+    aria-label="${esc(lbl)}: ${esc(brl(item.valor))}, ${item.qtd} boleto(s). Toque para filtrar">
+    <span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${brl(item.valor)}</div>
+    <div class="stat-sub">${item.qtd} boleto(s) · toque p/ filtrar</div></button>`;
 }
 function htmlFaturamentos(){
   if(!souAdmin()) return `<div class="vazio"><span class="big">🔒</span>Acesso somente do administrador.</div>`;
-  const mesAtual = hojeISO().slice(0,7);
-  const todos = listaBoletos();
-  const abertos = todos.filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
-  const aReceberMes = abertos.filter(b=>String(b.vencimento||'').slice(0,7)===mesAtual).reduce((s,b)=>s+(Number(b.valor)||0),0);
-  const vencidos = todos.filter(b=>statusBoleto(b)==='vencido');
-  const pagosMes = todos.filter(b=>b.status==='pago' && String(b.dataPagamento||'').slice(0,7)===mesAtual).reduce((s,b)=>s+(Number(b.valor)||0),0);
-  const totalAberto = abertos.reduce((s,b)=>s+(Number(b.valor)||0),0);
+  const r = resumoBoletos();
+  const clientesBol = [...new Map(listaBoletos().filter(b=>b.cliente)
+    .map(b=>[semAcento(b.cliente), b.cliente])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
+  const temFiltro = filtroBol.busca||filtroBol.status!=='todos'||filtroBol.mes||filtroBol.cliente;
   return `
-  <div class="grid-stats">
-    ${stat('A receber no mês', brl(aReceberMes), '📅')}
-    ${stat('Vencidos', brl(vencidos.reduce((s,b)=>s+(Number(b.valor)||0),0)) + (vencidos.length?' ('+vencidos.length+')':''), '🚨', vencidos.length>0)}
-    ${stat('Pagos no mês', brl(pagosMes), '✅')}
-    ${stat('Total em aberto', brl(totalAberto), '⏳', totalAberto>0)}
+  <div class="grid-stats bol-stats">
+    ${statBol('Vencidos', r.vencidos, '🚨', 'vencido', r.vencidos.qtd>0)}
+    ${statBol('Vence hoje', r.hoje, '⏰', 'hoje', r.hoje.qtd>0)}
+    ${statBol('Próximos 7 dias', r.proximos7, '⏳', 'proximos7', false)}
+    ${statBol('A receber no mês', r.aReceberMes, '📅', 'mes', false)}
+    ${statBol('Pagos no mês', r.pagosMes, '✅', 'pagos-mes', false)}
+    ${statBol('Total em aberto', r.abertos, '🧾', 'aberto', r.abertos.valor>0)}
   </div>
   <div class="card">
     <div class="card-h"><h2>🧾 Boletos emitidos — Inter Empresas</h2>
       <span class="mini" style="margin-left:auto">🔒 Visível somente para o administrador</span></div>
     <div class="card-b">
-      <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">
+      <div class="bol-acoes-topo">
         <button class="btn primary" data-act="bol-novo">＋ Novo boleto</button>
-        <button class="btn ghost" data-act="bol-csv">⬇ Exportar CSV (filtro atual)</button>
-        <button class="btn ghost" data-act="bol-importar">⬆ Importar boletos do Inter (CSV)</button>
-        <button class="btn ghost" data-act="bol-conciliar">🏦 Conciliar extrato (CSV/OFX)</button>
+        <button class="btn ghost" data-act="bol-importar">⬆ Importar do Inter (CSV)</button>
+        <button class="btn ghost" data-act="bol-conciliar">🏦 Conciliar extrato</button>
+        <button class="btn ghost" data-act="bol-csv">⬇ Exportar CSV</button>
       </div>
-      <div class="toolbar">
-        <div class="busca"><input id="buscaBol" placeholder="Buscar por cliente, descrição, nosso número..." value="${esc(filtroBol.busca)}"></div>
+      <div class="toolbar bol-toolbar">
+        <div class="busca"><input id="buscaBol" placeholder="Buscar cliente, descrição, nosso número ou linha digitável..." value="${esc(filtroBol.busca)}" autocomplete="off"></div>
         <select class="filtro" id="fStatusBol" title="Situação" aria-label="Filtrar por situação">
-          <option value="todos" ${filtroBol.status==='todos'?'selected':''}>Todos</option>
-          <option value="aberto" ${filtroBol.status==='aberto'?'selected':''}>Em aberto</option>
-          <option value="vencido" ${filtroBol.status==='vencido'?'selected':''}>Vencidos</option>
-          <option value="pago" ${filtroBol.status==='pago'?'selected':''}>Pagos</option>
-          <option value="cancelado" ${filtroBol.status==='cancelado'?'selected':''}>Cancelados</option>
+          ${[['todos','Todas as situações'],['vencido','🚨 Vencidos'],['hoje','⏰ Vence hoje'],['proximos7','⏳ Próximos 7 dias'],['aberto','🔵 Em aberto'],['pago','✅ Pagos'],['cancelado','🚫 Cancelados']]
+            .map(([v,l])=>`<option value="${v}" ${filtroBol.status===v?'selected':''}>${l}</option>`).join('')}
+        </select>
+        <select class="filtro" id="fClienteBol" title="Cliente" aria-label="Filtrar por cliente">
+          <option value="">Todos os clientes</option>
+          ${clientesBol.map(([k,nome])=>`<option value="${esc(k)}" ${filtroBol.cliente===k?'selected':''}>${esc(nome)}</option>`).join('')}
         </select>
         <input class="filtro" type="month" id="fMesBol" title="Mês do vencimento" aria-label="Filtrar por mês do vencimento" value="${esc(filtroBol.mes)}">
+        <select class="filtro" id="fOrdemBol" title="Ordenar" aria-label="Ordenar boletos">
+          ${[['urgencia','Ordenar: urgência'],['venc-desc','Vencimento (recente)'],['valor-desc','Maior valor'],['valor-asc','Menor valor'],['cliente','Cliente (A–Z)']]
+            .map(([v,l])=>`<option value="${v}" ${filtroBol.ordem===v?'selected':''}>${l}</option>`).join('')}
+        </select>
+        ${temFiltro?`<button type="button" class="btn ghost" id="limparFiltroBol">✕ Limpar filtros</button>`:''}
       </div>
-      <div class="contagem" id="contBol"></div>
-      <div class="tabela-wrap"><table>
+      <div class="bol-total-filtro" id="contBol" aria-live="polite"></div>
+      <div class="tabela-wrap bol-wrap"><table class="bol-tabela">
         <thead><tr><th>Cliente</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th style="text-align:right">Ações</th></tr></thead>
         <tbody id="tabelaBol"></tbody>
       </table></div>
+      <div class="bol-cards" id="cardsBol"></div>
     </div>
   </div>`;
+}
+function acoesBoletoHTML(b, mobile){
+  const st = statusBoleto(b);
+  const aberto = ['aberto','vence-hoje','vencido'].includes(st);
+  const cls = mobile ? 'btn ghost bol-acao' : 'btn ghost sm bol-acao-desk';
+  const principais = `
+    ${aberto?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${b.id}">💬 Cobrar</button>
+    <button class="${cls}" data-act="bol-pagar" data-id="${b.id}">💵 Pago</button>`:''}
+    <button class="${cls}" data-act="bol-editar" data-id="${b.id}">✏️ Editar</button>`;
+  const extras = `
+    ${b.linhaDigitavel?`<button class="${cls}" data-act="bol-copiar" data-id="${b.id}">📋 Copiar linha</button>`:''}
+    ${aberto?`<button class="${cls}" data-act="bol-regua" data-id="${b.id}">📨 Régua</button>
+    <button class="${cls}" data-act="bol-modelo" data-id="${b.id}">📝 Modelo</button>
+    <button class="${cls}" data-act="bol-pix" data-id="${b.id}">⚡ Pix</button>`:''}
+    ${st!=='cancelado'&&st!=='pago'?`<button class="${cls}" data-act="bol-cancelar" data-id="${b.id}">🚫 Cancelar</button>`:''}
+    <button class="${cls} bol-acao-del" data-act="bol-excluir" data-id="${b.id}">🗑️ Excluir</button>`;
+  if(mobile) return `<div class="bol-card-acoes">${principais}
+    <details class="mobile-action-more bol-mais"><summary class="btn ghost bol-acao">⋯ Mais ações</summary>
+    <div class="mobile-action-menu bol-mais-menu">${extras}</div></details></div>`;
+  return `<div class="bol-acoes-desk">${principais}
+    <details class="bol-mais-desk"><summary class="btn ghost sm bol-acao-desk" aria-label="Mais ações">⋯</summary>
+    <div class="bol-mais-desk-menu">${extras}</div></details></div>`;
+}
+function detalheBoleto(b){
+  return [b.descricao, b.nossoNumero?'Nº '+b.nossoNumero:'', rotuloVinculoBoleto(b), b.obs]
+    .filter(Boolean).join(' · ');
+}
+function linhaBoletoHTML(b){
+  return `<tr>
+    <td><div class="nm">${esc(b.cliente||'—')}</div>${detalheBoleto(b)?`<div class="mt bol-detalhe">${esc(detalheBoleto(b))}</div>`:''}</td>
+    <td class="bol-venc">${b.vencimento?fmtData(b.vencimento):'—'}</td>
+    <td class="vl-total bol-valor">${brl(b.valor)}</td>
+    <td>${seloBoleto(b)}</td>
+    <td>${acoesBoletoHTML(b,false)}</td>
+  </tr>`;
+}
+function cardBoletoHTML(b){
+  return `<article class="bol-card">
+    <div class="bol-card-topo">
+      <div class="bol-card-cli"><strong>${esc(b.cliente||'—')}</strong>
+      ${detalheBoleto(b)?`<small>${esc(detalheBoleto(b))}</small>`:''}</div>
+      <div class="bol-card-valor">${brl(b.valor)}</div>
+    </div>
+    <div class="bol-card-meta">
+      <span>📅 Vence <b>${b.vencimento?fmtData(b.vencimento):'—'}</b></span>${seloBoleto(b)}
+    </div>
+    ${acoesBoletoHTML(b,true)}
+  </article>`;
+}
+function gruposBoletosHTML(l, renderItem, cabecalho){
+  /* Agrupa só na ordenação por urgência; nas outras, lista corrida. */
+  if((filtroBol.ordem||'urgencia')!=='urgencia') return l.map(renderItem).join('');
+  return GRUPOS_BOL.map(([g,rotulo])=>{
+    const itens = l.filter(b=>grupoBoleto(b)===g);
+    if(!itens.length) return '';
+    return cabecalho(rotulo, itens) + itens.map(renderItem).join('');
+  }).join('');
 }
 function tabelaBoletosHTML(){
   const l = listaBoletosFiltrada();
   if(!listaBoletos().length)
     return `<tr><td colspan="5"><div class="vazio"><span class="big">🧾</span>Nenhum boleto registrado ainda.<br>Emita no Inter Empresas e registre aqui para acompanhar o pagamento.</div></td></tr>`;
   if(!l.length) return `<tr><td colspan="5"><div class="vazio"><span class="big">🔍</span>Nenhum boleto com esses filtros.</div></td></tr>`;
-  const total = l.reduce((s,b)=>s+(Number(b.valor)||0),0);
-  return l.map(b=>{
-    const st = statusBoleto(b);
-    return `<tr>
-      <td><div class="nm">${esc(b.cliente||'—')}</div><div class="mt">${esc(b.descricao||'')}${b.nossoNumero?' · Nº '+esc(b.nossoNumero):''}${rotuloVinculoBoleto(b)?' · '+esc(rotuloVinculoBoleto(b)):''}${b.obs?' · '+esc(b.obs):''}</div></td>
-      <td>${b.vencimento?fmtData(b.vencimento):'—'}</td>
-      <td class="vl-total">${brl(b.valor)}</td>
-      <td>${seloBoleto(b)}</td>
-      <td><div class="acoes">
-        ${b.linhaDigitavel?`<button class="icon-btn" title="Copiar linha digitável" data-act="bol-copiar" data-id="${b.id}">📋</button>`:''}
-        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Cobrar no WhatsApp" data-act="bol-zap" data-id="${b.id}">💬</button><button class="icon-btn" title="Enviar modelo de mensagem" data-act="bol-modelo" data-id="${b.id}">📝</button><button class="icon-btn" title="Régua de cobrança (antes/no dia/depois)" data-act="bol-regua" data-id="${b.id}">📨</button><button class="icon-btn" title="Pix copia-e-cola + QR" data-act="bol-pix" data-id="${b.id}">⚡</button>`:''}
-        ${['aberto','vence-hoje','vencido'].includes(st)?`<button class="icon-btn" title="Marcar como pago" data-act="bol-pagar" data-id="${b.id}">💵</button>`:''}
-        <button class="icon-btn" title="Editar" data-act="bol-editar" data-id="${b.id}">✏️</button>
-        ${st!=='cancelado'&&st!=='pago'?`<button class="icon-btn" title="Cancelar boleto" data-act="bol-cancelar" data-id="${b.id}">🚫</button>`:''}
-        <button class="icon-btn del" title="Excluir" data-act="bol-excluir" data-id="${b.id}">🗑️</button>
-      </div></td>
-    </tr>`;
-  }).join('') + `<tr><td colspan="2" style="font-weight:700">Total filtrado (${l.length})</td><td style="font-weight:700">${brl(total)}</td><td colspan="2"></td></tr>`;
+  return gruposBoletosHTML(l, linhaBoletoHTML, (rotulo,itens)=>
+    `<tr class="bol-grupo-linha"><td colspan="5">${rotulo} <span>${itens.length} · ${brl(somaBoletos(itens))}</span></td></tr>`);
+}
+function cardsBoletosHTML(){
+  const l = listaBoletosFiltrada();
+  if(!listaBoletos().length)
+    return `<div class="vazio"><span class="big">🧾</span>Nenhum boleto registrado ainda.<br>Emita no Inter Empresas e registre aqui.</div>`;
+  if(!l.length) return `<div class="vazio"><span class="big">🔍</span>Nenhum boleto com esses filtros.</div>`;
+  return gruposBoletosHTML(l, cardBoletoHTML, (rotulo,itens)=>
+    `<div class="bol-grupo">${rotulo} <span>${itens.length} · ${brl(somaBoletos(itens))}</span></div>`);
 }
 function atualizarTabelaBol(){
   const tb = document.getElementById('tabelaBol'); if(!tb) return;
   tb.innerHTML = tabelaBoletosHTML();
+  const cards = document.getElementById('cardsBol');
+  if(cards) cards.innerHTML = cardsBoletosHTML();
+  const l = listaBoletosFiltrada();
+  const abertos = l.filter(b=>['vencido','hoje','proximos7','futuros'].includes(grupoBoleto(b)));
+  const pagos = l.filter(b=>b.status==='pago');
   const c = document.getElementById('contBol');
-  if(c) c.textContent = `${listaBoletosFiltrada().length} boleto(s)`;
+  if(c) c.innerHTML = `<b>${l.length} boleto(s)</b> · total filtrado <b>${brl(somaBoletos(l))}</b>`
+    + (abertos.length?` · em aberto ${brl(somaBoletos(abertos))}`:'')
+    + (pagos.length?` · pago ${brl(somaBoletos(pagos))}`:'');
 }
 function ligarFaturamentos(){
   if(!souAdmin()) return;
   const b = document.getElementById('buscaBol');
   if(b) b.addEventListener('input', ()=>{ filtroBol.busca=b.value; atualizarTabelaBol(); });
-  const f = document.getElementById('fStatusBol');
-  if(f) f.addEventListener('change', e=>{ filtroBol.status=e.target.value; atualizarTabelaBol(); });
-  const m = document.getElementById('fMesBol');
-  if(m) m.addEventListener('change', e=>{ filtroBol.mes=e.target.value; atualizarTabelaBol(); });
+  const ligar = (id, campo) => { const el=document.getElementById(id);
+    if(el) el.addEventListener('change', e=>{ filtroBol[campo]=e.target.value; render(); }); };
+  ligar('fStatusBol','status'); ligar('fMesBol','mes'); ligar('fClienteBol','cliente'); ligar('fOrdemBol','ordem');
+  const limpar = document.getElementById('limparFiltroBol');
+  if(limpar) limpar.addEventListener('click', ()=>{
+    filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:filtroBol.ordem||'urgencia'}; render(); });
+  document.querySelectorAll('[data-bol-filtro]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const f = btn.dataset.bolFiltro, mesAtual = hojeISO().slice(0,7);
+    if(f==='mes'){ filtroBol.status='todos'; filtroBol.mes = filtroBol.mes===mesAtual?'':mesAtual; }
+    else if(f==='pagos-mes'){ const on = filtroBol.status==='pago'&&filtroBol.mes===mesAtual;
+      filtroBol.status = on?'todos':'pago'; filtroBol.mes = on?'':mesAtual; }
+    else { filtroBol.mes=''; filtroBol.status = filtroBol.status===f?'todos':f; }
+    render();
+  }));
   atualizarTabelaBol();
 }
-function formBoleto(id){
+/* ---- Linha digitável / código de barras (FEBRABAN) ---- */
+function dvMod10Bol(digitos){
+  let soma=0, peso=2;
+  for(let i=digitos.length-1;i>=0;i--){
+    let v = Number(digitos[i])*peso;
+    if(v>9) v = Math.floor(v/10)+(v%10);
+    soma += v; peso = peso===2?1:2;
+  }
+  return String((10-(soma%10))%10);
+}
+function formatarLinhaDigitavel(valor){
+  const d = soDig(valor);
+  if(d.length!==47) return String(valor||'').trim();
+  const c1=d.slice(0,10), c2=d.slice(10,21), c3=d.slice(21,32);
+  return `${c1.slice(0,5)}.${c1.slice(5)} ${c2.slice(0,5)}.${c2.slice(5)} ${c3.slice(0,5)}.${c3.slice(5)} ${d[32]} ${d.slice(33)}`;
+}
+function codigoBarrasParaLinha(d){
+  if(d.length!==44) return '';
+  const campo1 = d.slice(0,4)+d.slice(19,24);
+  const campo2 = d.slice(24,34), campo3 = d.slice(34,44);
+  return campo1+dvMod10Bol(campo1)+campo2+dvMod10Bol(campo2)+campo3+dvMod10Bol(campo3)+d[4]+d.slice(5,19);
+}
+function analisarLinhaDigitavel(entrada){
+  let d = soDig(entrada);
+  if(!d) return {ok:true, vazia:true, digitos:'', formatada:'', valor:0, vencimento:''};
+  if(d.length===44) d = codigoBarrasParaLinha(d);
+  if(d.length!==47 && d.length!==48)
+    return {ok:false, digitos:d, erro:`Linha digitável com ${d.length} dígitos (o esperado é 47). Confira se copiou inteira.`};
+  if(d.length===48) /* arrecadação/concessionária: aceita sem extrair valor/vencimento */
+    return {ok:true, digitos:d, formatada:d, valor:0, vencimento:''};
+  const dvsOk = dvMod10Bol(d.slice(0,9))===d[9] && dvMod10Bol(d.slice(10,20))===d[20]
+    && dvMod10Bol(d.slice(21,31))===d[31];
+  const fator = Number(d.slice(33,37));
+  const valor = Number(d.slice(37,47))/100;
+  let vencimento='';
+  if(fator>0){
+    /* Fator FEBRABAN: base 07/10/1997; reiniciou em 1000 = 22/02/2025.
+       Escolhe o ciclo cuja data fica mais perto de hoje. */
+    const base = Date.UTC(1997,9,7), hoje = Date.parse(hojeISO()+'T12:00:00Z');
+    const candidatos = [fator, fator+9000].map(f=>base+f*86400000);
+    const escolhido = candidatos.reduce((a,c)=>Math.abs(c-hoje)<Math.abs(a-hoje)?c:a);
+    vencimento = new Date(escolhido).toISOString().slice(0,10);
+  }
+  return {ok:dvsOk, digitos:d, formatada:formatarLinhaDigitavel(d), valor, vencimento,
+    erro:dvsOk?'':'Dígito verificador da linha digitável não confere — confira se não trocou nenhum número.'};
+}
+function somarMesesISO(iso, meses){
+  const [a,m,d] = String(iso||hojeISO()).split('-').map(Number);
+  const alvo = new Date(a, m-1+meses, 1);
+  const ultimoDia = new Date(alvo.getFullYear(), alvo.getMonth()+1, 0).getDate();
+  const dia = Math.min(d||1, ultimoDia);
+  return `${alvo.getFullYear()}-${String(alvo.getMonth()+1).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
+}
+function somarDiasISO(iso, dias){
+  const d = new Date((iso||hojeISO())+'T12:00:00');
+  d.setDate(d.getDate()+dias);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function duplicidadeBoleto(novo, ignorarId){
+  const nn = soDig(novo.nossoNumero);
+  return listaBoletos().find(b=>{
+    if(b.id===ignorarId || b.status==='cancelado') return false;
+    if(nn && soDig(b.nossoNumero)===nn) return true;
+    return semAcento(b.cliente)===semAcento(novo.cliente)
+      && Math.abs((Number(b.valor)||0)-(Number(novo.valor)||0))<0.005
+      && String(b.vencimento||'')===String(novo.vencimento||'');
+  }) || null;
+}
+function formBoleto(id, prefill){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const b = id ? listaBoletos().find(x=>x.id===id) : null;
-  const v = b || {cliente:'', clienteId:'', descricao:'', valor:'', vencimento:'', emissao:hojeISO(), nossoNumero:'', linhaDigitavel:'', status:'aberto', dataPagamento:'', obs:''};
-  const clientes = [...db.clientes].sort((a,c)=>String(a.nome||'').localeCompare(String(c.nome||'')));
+  const v = b || Object.assign({cliente:'', clienteId:'', descricao:'', valor:'', vencimento:somarDiasISO(hojeISO(),7),
+    emissao:hojeISO(), nossoNumero:'', linhaDigitavel:'', status:'aberto', dataPagamento:'', obs:''}, prefill||{});
+  const clientes = [...db.clientes].sort((a,c)=>String(a.nome||'').localeCompare(String(c.nome||''),'pt-BR'));
+  const vinculo = b ? rotuloVinculoBoleto(b) : '';
   abrirModal(`
   <div class="modal-h"><h2>${id?'✏️ Editar boleto':'🧾 Novo boleto — Inter Empresas'}</h2><button type="button" class="x" data-fechar>×</button></div>
   <div class="modal-b">
-    <form id="fBoleto">
-      <div class="linha-campos">
-        <div class="campo"><label>Cliente cadastrado (opcional)</label>
-          <select name="clienteId" id="bolClienteId">
-            <option value="">— digitar nome ao lado —</option>
-            ${clientes.map(c=>`<option value="${c.id}" ${v.clienteId===c.id?'selected':''}>${esc(c.nome)}${c.empresa?' · '+esc(c.empresa):''}</option>`).join('')}
-          </select></div>
-        <div class="campo"><label>Nome do cliente *</label><input name="cliente" id="bolClienteNome" maxlength="120" required value="${esc(v.cliente||'')}" placeholder="Nome de quem vai pagar"></div>
-      </div>
-      <div class="campo"><label>Descrição</label><input name="descricao" maxlength="160" value="${esc(v.descricao||'')}" placeholder="Ex.: Mensalidade monitoramento, Serviço OS 123..."></div>
-      <div class="linha-campos">
-        <div class="campo"><label>Valor (R$) *</label><input type="number" step="0.01" min="0" name="valor" value="${v.valor!==''&&v.valor!=null?esc(String(v.valor)):''}" required></div>
-        <div class="campo"><label>Vencimento *</label><input type="date" name="vencimento" value="${esc(v.vencimento||'')}" required></div>
-        <div class="campo"><label>Emissão</label><input type="date" name="emissao" value="${esc(v.emissao||hojeISO())}"></div>
-      </div>
-      <div class="linha-campos">
-        <div class="campo"><label>Nosso número</label><input name="nossoNumero" maxlength="40" value="${esc(v.nossoNumero||'')}" placeholder="Número do boleto no Inter"></div>
-        <div class="campo"><label>Situação</label>
-          <select name="status">
-            <option value="aberto" ${v.status==='aberto'?'selected':''}>Em aberto</option>
-            <option value="pago" ${v.status==='pago'?'selected':''}>Pago</option>
-            <option value="cancelado" ${v.status==='cancelado'?'selected':''}>Cancelado</option>
-          </select></div>
-        <div class="campo"><label>Data do pagamento</label><input type="date" name="dataPagamento" value="${esc(v.dataPagamento||'')}"></div>
-      </div>
-      <div class="campo"><label>Linha digitável / código de barras</label><input name="linhaDigitavel" maxlength="80" value="${esc(v.linhaDigitavel||'')}" placeholder="Cole a linha digitável do boleto"></div>
-      <div class="campo"><label>Observações</label><input name="obs" maxlength="180" value="${esc(v.obs||'')}"></div>
-      <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
+    <form id="fBoleto" novalidate>
+      <div class="bol-erro" id="bolErro" role="alert" hidden></div>
+      <fieldset class="bol-bloco"><legend>👤 Cliente</legend>
+        <div class="campo"><label>Buscar cliente cadastrado</label>
+          <input id="bolBuscaCliente" placeholder="Digite para filtrar a lista abaixo..." autocomplete="off"></div>
+        <div class="linha-campos">
+          <div class="campo"><label>Cliente cadastrado (opcional)</label>
+            <select name="clienteId" id="bolClienteId">
+              <option value="">— digitar nome ao lado —</option>
+              ${clientes.map(c=>`<option value="${c.id}" ${v.clienteId===c.id?'selected':''}>${esc(c.nome)}${c.empresa?' · '+esc(c.empresa):''}</option>`).join('')}
+            </select></div>
+          <div class="campo"><label>Nome de quem vai pagar *</label>
+            <input name="cliente" id="bolClienteNome" maxlength="120" value="${esc(v.cliente||'')}" placeholder="Nome do cliente" autocomplete="off"></div>
+        </div>
+        ${vinculo?`<div class="bol-vinculo">🔗 Vinculado a: <b>${esc(vinculo)}</b> (o vínculo é mantido ao salvar)</div>`:''}
+        <div class="campo"><label>Descrição</label><input name="descricao" maxlength="160" value="${esc(v.descricao||'')}" placeholder="Ex.: Mensalidade monitoramento, Serviço OS 123..."></div>
+      </fieldset>
+      <fieldset class="bol-bloco"><legend>💰 Valor e vencimento</legend>
+        <div class="linha-campos">
+          <div class="campo"><label>Valor (R$) *</label>
+            <input name="valor" id="bolValor" inputmode="decimal" autocomplete="off"
+              value="${v.valor!==''&&v.valor!=null?esc(brl(v.valor).replace('R$','').trim()):''}" placeholder="0,00"></div>
+          <div class="campo"><label>Vencimento *</label><input type="date" name="vencimento" id="bolVencimento" value="${esc(v.vencimento||'')}"></div>
+          <div class="campo"><label>Emissão</label><input type="date" name="emissao" value="${esc(v.emissao||hojeISO())}"></div>
+        </div>
+        <div class="bol-chips" aria-label="Vencimento rápido">
+          <span class="mini">Vencimento rápido:</span>
+          <button type="button" class="chip bol-chip" data-bol-venc="0">Hoje</button>
+          <button type="button" class="chip bol-chip" data-bol-venc="7">+7 dias</button>
+          <button type="button" class="chip bol-chip" data-bol-venc="15">+15 dias</button>
+          <button type="button" class="chip bol-chip" data-bol-venc="30">+30 dias</button>
+          <button type="button" class="chip bol-chip" data-bol-venc="mes">+1 mês</button>
+        </div>
+        ${!id?`<label class="bol-repetir"><input type="checkbox" id="bolRepetir">
+          <span>Repetir mensalmente por
+          <select id="bolRepetirQtd" aria-label="Quantidade de meses">${[2,3,4,5,6,9,12].map(n=>`<option value="${n}" ${n===6?'selected':''}>${n} meses</option>`).join('')}</select>
+          <small>(cria um boleto por mês, sem nosso número/linha — você completa ao emitir no Inter; meses já existentes não duplicam)</small></span></label>`:''}
+      </fieldset>
+      <fieldset class="bol-bloco"><legend>🧾 Dados do boleto (Inter)</legend>
+        <div class="linha-campos">
+          <div class="campo"><label>Nosso número</label>
+            <input name="nossoNumero" inputmode="numeric" maxlength="40" value="${esc(v.nossoNumero||'')}" placeholder="Número do boleto no Inter"></div>
+          <div class="campo"><label>Situação</label>
+            <select name="status" id="bolStatus">
+              <option value="aberto" ${v.status==='aberto'?'selected':''}>Em aberto</option>
+              <option value="pago" ${v.status==='pago'?'selected':''}>Pago</option>
+              <option value="cancelado" ${v.status==='cancelado'?'selected':''}>Cancelado</option>
+            </select></div>
+          <div class="campo" id="bolCampoPagamento" ${v.status==='pago'?'':'hidden'}><label>Data do pagamento</label>
+            <input type="date" name="dataPagamento" value="${esc(v.dataPagamento||'')}"></div>
+        </div>
+        <div class="campo"><label>Linha digitável / código de barras</label>
+          <input name="linhaDigitavel" id="bolLinha" inputmode="numeric" maxlength="80" autocomplete="off"
+            value="${esc(v.linhaDigitavel||'')}" placeholder="Cole a linha digitável do boleto">
+          <div class="bol-linha-info" id="bolLinhaInfo" aria-live="polite"></div></div>
+      </fieldset>
+      <fieldset class="bol-bloco"><legend>📝 Observações</legend>
+        <div class="campo"><input name="obs" maxlength="180" value="${esc(v.obs||'')}" placeholder="Opcional"></div>
+      </fieldset>
+      <div class="btn-linha bol-form-acoes">
         <button type="button" class="btn ghost" data-fechar>Cancelar</button>
-        <button type="submit" class="btn primary">Salvar boleto</button>
+        ${!id?`<button type="button" class="btn ghost" id="bolSalvarOutro">Salvar e cadastrar outro</button>`:''}
+        <button type="submit" class="btn primary">💾 Salvar boleto</button>
       </div>
     </form>
   </div>`, true);
+  const erroEl = document.getElementById('bolErro');
+  const mostrarErro = (msg, campoId) => {
+    erroEl.textContent = '⚠️ '+msg; erroEl.hidden = false;
+    erroEl.scrollIntoView({block:'nearest'});
+    const campo = campoId && document.getElementById(campoId);
+    if(campo) campo.focus();
+  };
   const sel = document.getElementById('bolClienteId');
+  const nomeEl = document.getElementById('bolClienteNome');
   if(sel) sel.addEventListener('change', ()=>{
     const c = buscarCli(sel.value);
-    const nome = document.getElementById('bolClienteNome');
-    if(c && nome && !nome.value.trim()) nome.value = c.nome||'';
+    if(c && nomeEl) nomeEl.value = c.nome||'';
   });
-  document.getElementById('fBoleto').addEventListener('submit', e=>{
-    e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target).entries());
-    const val = Math.abs(Number(d.valor)||0);
-    if(!(val>0)) return toast('Informe um valor maior que zero.','erro');
-    if(!d.vencimento) return toast('Informe o vencimento do boleto.','erro');
+  const buscaCli = document.getElementById('bolBuscaCliente');
+  if(buscaCli && sel) buscaCli.addEventListener('input', ()=>{
+    const q = semAcento(buscaCli.value.trim());
+    [...sel.options].forEach(op=>{ op.hidden = !!q && op.value!=='' && !semAcento(op.textContent).includes(q); });
+  });
+  const valorEl = document.getElementById('bolValor');
+  if(valorEl) valorEl.addEventListener('blur', ()=>{
+    const val = parseValorBR(valorEl.value);
+    if(val>0) valorEl.value = brl(val).replace('R$','').trim();
+  });
+  document.querySelectorAll('[data-bol-venc]').forEach(btn=>btn.addEventListener('click', ()=>{
+    const venc = document.getElementById('bolVencimento');
+    if(!venc) return;
+    venc.value = btn.dataset.bolVenc==='mes'
+      ? somarMesesISO(hojeISO(),1) : somarDiasISO(hojeISO(), Number(btn.dataset.bolVenc));
+  }));
+  const statusEl = document.getElementById('bolStatus');
+  if(statusEl) statusEl.addEventListener('change', ()=>{
+    document.getElementById('bolCampoPagamento').hidden = statusEl.value!=='pago';
+  });
+  const linhaEl = document.getElementById('bolLinha');
+  const linhaInfo = document.getElementById('bolLinhaInfo');
+  const conferirLinha = () => {
+    const a = analisarLinhaDigitavel(linhaEl.value);
+    if(a.vazia){ linhaInfo.innerHTML=''; return a; }
+    if(!a.ok){ linhaInfo.innerHTML = `<span class="bol-linha-erro">⚠️ ${esc(a.erro)}</span>`; return a; }
+    linhaEl.value = a.formatada;
+    const partes = ['✅ Linha digitável válida'];
+    if(a.valor>0) partes.push('valor '+brl(a.valor));
+    if(a.vencimento) partes.push('vencimento '+fmtData(a.vencimento));
+    linhaInfo.innerHTML = `<span class="bol-linha-ok">${partes.join(' · ')}</span>`
+      + ((a.valor>0||a.vencimento)?` <button type="button" class="chip bol-chip" id="bolUsarLinha">Usar valor/vencimento da linha</button>`:'');
+    const usar = document.getElementById('bolUsarLinha');
+    if(usar) usar.addEventListener('click', ()=>{
+      if(a.valor>0) valorEl.value = brl(a.valor).replace('R$','').trim();
+      if(a.vencimento) document.getElementById('bolVencimento').value = a.vencimento;
+      toast('Valor e vencimento preenchidos pela linha digitável.');
+    });
+    return a;
+  };
+  if(linhaEl){ linhaEl.addEventListener('blur', conferirLinha); if(linhaEl.value) conferirLinha(); }
+  const salvarBoleto = (cadastrarOutro) => {
+    erroEl.hidden = true;
+    const form = document.getElementById('fBoleto');
+    const d = Object.fromEntries(new FormData(form).entries());
+    const val = parseValorBR(d.valor);
     const cli = d.clienteId ? buscarCli(d.clienteId) : null;
     const nome = String(d.cliente||'').trim() || (cli?cli.nome:'');
-    if(!nome) return toast('Informe o nome do cliente.','erro');
-    const novo = id ? b : {id:uid(), criadoEm:agoraDT()};
-    Object.assign(novo, {
+    if(!nome) return mostrarErro('Informe o nome de quem vai pagar.','bolClienteNome');
+    if(!(val>0)) return mostrarErro('Informe um valor maior que zero (ex.: 350,00).','bolValor');
+    if(!d.vencimento) return mostrarErro('Informe o vencimento do boleto.','bolVencimento');
+    const linha = analisarLinhaDigitavel(d.linhaDigitavel);
+    if(!linha.ok && !confirm(linha.erro+'\n\nSalvar mesmo assim?')) return mostrarErro(linha.erro,'bolLinha');
+    const dados = {
       cliente:nome, clienteId:d.clienteId||'', descricao:String(d.descricao||'').trim(),
       valor:val, vencimento:d.vencimento, emissao:d.emissao||hojeISO(),
       nossoNumero:String(d.nossoNumero||'').trim(),
-      linhaDigitavel:String(d.linhaDigitavel||'').trim(),
+      linhaDigitavel: linha.digitos ? linha.formatada : '',
       banco:'Inter Empresas',
       status:['aberto','pago','cancelado'].includes(d.status)?d.status:'aberto',
       dataPagamento: d.status==='pago' ? (d.dataPagamento||hojeISO()) : '',
-      obs:String(d.obs||'').trim(), contratoId:d.contratoId||'', orcamentoId:d.orcamentoId||'', osId:d.osId||'', atualizadoEm:agoraDT()
-    });
+      obs:String(d.obs||'').trim(), atualizadoEm:agoraDT()
+    };
+    const dup = duplicidadeBoleto(dados, id||'');
+    if(dup && !confirm(`Já existe um boleto parecido: ${brl(dup.valor)} de "${dup.cliente||''}", venc. ${dup.vencimento?fmtData(dup.vencimento):'—'}${dup.nossoNumero?' (nosso número '+dup.nossoNumero+')':''}.\n\nSalvar mesmo assim?`))
+      return mostrarErro('Cadastro cancelado para não duplicar o boleto. Confira a lista de Faturamentos.');
+    const novo = id ? b : {id:uid(), criadoEm:agoraDT(), contratoId:'', orcamentoId:'', osId:''};
+    /* Vínculos existentes são preservados: editar nunca apaga contrato/orçamento/OS. */
+    Object.assign(novo, dados);
     if(!id) listaBoletos().unshift(novo);
-    auditar('faturamento', `${id?'Boleto editado':'Boleto registrado'}: ${brl(val)} — ${nome}, venc. ${fmtData(novo.vencimento)}`);
-    salvar(); fecharModal(); render();
-    toast(id?'Boleto atualizado.':'Boleto registrado.');
-  });
+    let repetidos = 0, pulados = 0;
+    const repetir = !id && document.getElementById('bolRepetir')?.checked;
+    if(repetir){
+      const qtd = Number(document.getElementById('bolRepetirQtd')?.value)||1;
+      for(let i=1;i<qtd;i++){
+        const copia = Object.assign({}, dados, {id:uid(), criadoEm:agoraDT(),
+          vencimento:somarMesesISO(dados.vencimento,i), nossoNumero:'', linhaDigitavel:'',
+          status:'aberto', dataPagamento:'', contratoId:'', orcamentoId:'', osId:''});
+        if(duplicidadeBoleto(copia,'')){ pulados++; continue; }
+        listaBoletos().unshift(copia); repetidos++;
+      }
+    }
+    auditar('faturamento', `${id?'Boleto editado':'Boleto registrado'}: ${brl(val)} — ${nome}, venc. ${fmtData(novo.vencimento)}${repetidos?` (+${repetidos} mensal(is))`:''}`);
+    salvar();
+    if(cadastrarOutro && !id){
+      toast('Boleto registrado. Cadastre o próximo. ✅');
+      formBoleto(null, {cliente:nome, clienteId:dados.clienteId, descricao:dados.descricao,
+        valor:val, vencimento:somarMesesISO(dados.vencimento,1), obs:dados.obs});
+      return;
+    }
+    fecharModal(); render();
+    toast(id?'Boleto atualizado. ✅'
+      : `Boleto registrado. ✅${repetidos?` +${repetidos} mensal(is) criado(s).`:''}${pulados?` ${pulados} mês(es) já existia(m) e não dupliquei.`:''}`);
+  };
+  document.getElementById('fBoleto').addEventListener('submit', e=>{ e.preventDefault(); salvarBoleto(false); });
+  const outro = document.getElementById('bolSalvarOutro');
+  if(outro) outro.addEventListener('click', ()=>salvarBoleto(true));
 }
 function formPagarBoleto(id){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
