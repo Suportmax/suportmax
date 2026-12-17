@@ -7267,12 +7267,12 @@ function gerarPdfOrc(o){
     const largEmp=Math.max(30,xDir-3.5-xEmp);
     let yEmp=yTopo+4;
     quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
-      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10.5,true,AZUL); yEmp+=4.6; });
+      .forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,10.5,true,AZUL,'center'); yEmp+=4.6; });
     [textoCabecalho(textoLimpo(em.endereco)),
      textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
      textoCabecalho(textoLimpo(em.email)), textoLimpo(em.doc)
     ].filter(Boolean).forEach((d)=>{
-      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
+      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,8.5,false,CINZA,'center'); yEmp+=3.8; });
     });
     let yDir=yTopo+4.5;
     const tit=ajustar(titulo,largDir,12.5,true);
@@ -7837,12 +7837,12 @@ function gerarPdfOS(os){
     const largEmp=Math.max(30,xDir-3.5-xEmp);
     let yEmp=yTopo+4;
     quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
-      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10.5,true,AZUL); yEmp+=4.6; });
+      .forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,10.5,true,AZUL,'center'); yEmp+=4.6; });
     [textoCabecalho(textoLimpo(em.endereco)),
      textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
      textoCabecalho(textoLimpo(em.email)), textoLimpo(em.doc)
     ].filter(Boolean).forEach((d)=>{
-      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
+      quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,8.5,false,CINZA,'center'); yEmp+=3.8; });
     });
     let yDir=yTopo+4.5;
     const tit=ajustar(titulo,largDir,12.5,true);
@@ -18220,11 +18220,11 @@ function gerarPdfBoleto(b){
   const largEmp = Math.max(30,xDir-3.5-xEmp);
   let yEmp = y+4;
   quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
-    .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp += 4.4; });
+    .forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,10,true,AZUL,'center'); yEmp += 4.4; });
   [textoLimpo(em.doc)||('CNPJ '+cnpj),
    textoLimpo(em.telefone)&&('Tel./WhatsApp: '+textoLimpo(em.telefone)),
    textoCabecalho(textoLimpo(em.email))].filter(Boolean).forEach((d)=>{
-    quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp += 3.8; });
+    quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp+largEmp/2,yEmp,8.5,false,CINZA,'center'); yEmp += 3.8; });
   });
   let yDir = y+4.5;
   textoEm('BOLETO DE COBRANÇA',x1,yDir,12.5,true,AZUL,'right'); yDir += 5;

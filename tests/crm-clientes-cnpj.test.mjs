@@ -327,5 +327,5 @@ test('UI: botão admin, modal com opções/progresso/prévia/relatório, backup 
     '3 consultas por minuto', 'cnpj-ie-escolha', 'cnpj-ie-isento', 'Sem IE localizada',
     'IE inativa', 'IE pendente', 'IE preenchida', 'contribuinte'])
     assert.ok(app.includes(trechoUI), trechoUI);
-  assert.ok(sw.includes('suportmax-crm-v115'));
+  assert.ok(sw.includes('suportmax-crm-v116'));
 });

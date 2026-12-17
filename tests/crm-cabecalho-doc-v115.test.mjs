@@ -43,6 +43,17 @@ test('PDF: logo maior e sem forçar caixa alta no nome/e-mail', () => {
   assert.ok(!app.includes('(textoLimpo(em.nome)||MARCA_NOME).toUpperCase()'));
 });
 
-test('cache v115', () => {
-  assert.ok(sw.includes('suportmax-crm-v115'));
+test('cache v116', () => {
+  assert.ok(sw.includes('suportmax-crm-v116'));
+});
+
+test('v116: letras do cabeçalho centralizadas (tela, mobile, impressão, PDF)', () => {
+  const bloco = css.slice(css.lastIndexOf('v116: letras'));
+  assert.match(bloco, /justify-content:center;text-align:center/);
+  assert.match(bloco, /align-items:center/);
+  assert.match(bloco, /@media print\{[\s\S]*text-align:center/);
+  // PDF orçamento/OS (2 geradores) + boleto: nome e dados centrados na coluna
+  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,10\.5,true,AZUL,'center'\)/g)||[]).length, 2);
+  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,10,true,AZUL,'center'\)/g)||[]).length, 1);
+  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,8\.5,false,CINZA,'center'\)/g)||[]).length, 3);
 });

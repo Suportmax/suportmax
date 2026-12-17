@@ -2174,3 +2174,18 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
   .orc-doc .topo,.orc-doc .orc-orcamento .orc-head,.rc-topo{flex-wrap:nowrap}
   .orc-doc .emissor,.orc-doc .doc-titulo,.orc-doc .orc-orcamento .orc-head-right,.rc-valor{flex:0 0 auto;max-width:38%}
 }
+/* v116: letras do cabeçalho centralizadas — nome/telefone/e-mail/
+   endereço/CNPJ centrados em relação à logo/bloco da empresa, na tela,
+   no celular, na impressão e no link público. Título/número seguem à
+   direita no desktop (equilíbrio) e centrados no celular. */
+.orc-doc .marca-txt,.orc-doc .orc-orcamento .orc-emp,.rc-marca>div{justify-content:center;text-align:center}
+.orc-doc .marca-txt>div,.orc-doc .orc-orcamento .orc-emp>div,.rc-marca>div>div{text-align:center}
+@media screen and (max-width:640px){
+  .orc-doc .marca-doc,.orc-doc .orc-orcamento .orc-head-left,.rc-marca{align-items:center}
+  .orc-doc .doc-logo,.orc-doc .orc-orcamento .orc-logo,.rc-logo{margin-left:auto;margin-right:auto}
+  .orc-doc .doc-titulo,.orc-doc .emissor,.orc-doc .orc-orcamento .orc-head-right,.rc-valor{text-align:center;width:100%}
+}
+@media print{
+  .orc-doc .marca-txt,.orc-doc .orc-orcamento .orc-emp,.rc-marca>div{justify-content:center;text-align:center}
+  .orc-doc .marca-txt>div,.orc-doc .orc-orcamento .orc-emp>div,.rc-marca>div>div{text-align:center}
+}
