@@ -2130,3 +2130,16 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
 .stat.clicavel{cursor:pointer}
 .stat.clicavel:active{transform:scale(.98)}
 @media(max-width:700px){#buscaContrato,#fStatusContrato,#fVencContrato,#fOrdemContrato{font-size:16px;min-height:46px}.cont-linha .btn{min-height:46px}}
+
+/* v114: impressão limpa — nenhum elemento de interface vaza para o papel.
+   Vale para contrato (inclusive link público), orçamento, OS, comprovante,
+   recibo, cobrança Pix, relatórios e listas, com ou sem modo imprimindo. */
+@media print{
+  .fab-novo,.fab-hoje,.mobile-bottom-nav,.sidebar,.topbar,.menu-backdrop,
+  .overlay,.login-screen,#toast,#pwaNovaVersao,.menu-pop,.busca-resultados,
+  .prod-pick,.btn-acoes-toggle,.doc-acoes,.modal-f,.pub-acoes,#pubAssBox,
+  .offline-banner,.banner-festas,.toolbar,.rel-chips,.rel-filtros,.rel-acoes,
+  .btn,.icon-btn,button:not(.rel-secao-h){display:none !important}
+  /* botões dentro do documento também não imprimem; links do rodapé ficam */
+  .orc-doc button{display:none !important}
+}

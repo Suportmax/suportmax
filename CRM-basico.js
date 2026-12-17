@@ -14831,28 +14831,70 @@ function textoServicosContrato(c){
     .map((i,n)=>`${n+1}. ${String(i.desc).trim()}${Number(i.qtd)>0?` — quantidade: ${Number(i.qtd)}`:''}`)
     .join('\n') || 'Serviços não especificados no quadro de itens.';
 }
-/* Texto final do contrato: troca os marcadores {{...}} pelos dados reais */
+/* Data por extenso: 17 de dezembro de 2026 */
+function dataExtenso(iso){
+  const dt=dataDeISO(iso||hojeISO());
+  if(!dt) return fmtData(iso||hojeISO());
+  const meses=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  return dt.getDate()+' de '+meses[dt.getMonth()]+' de '+dt.getFullYear();
+}
+/* Substitui marcadores {{tag}} sem diferenciar maiúsculas/minúsculas,
+   espaços ou acentos ({{TOTAL}}, {{ total }} e {{Total}} funcionam).
+   Tag desconhecida ou sem dado vira linha limpa para preencher à mão —
+   nunca aparece {{TAG}} crua no documento do cliente. */
+function chaveTagContrato(k){
+  return String(k||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+}
+function substituirTagsContrato(t, mapa){
+  const m={};
+  Object.keys(mapa||{}).forEach(k=>{ m[chaveTagContrato(k)]=mapa[k]; });
+  return String(t||'').replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(todo,nome)=>{
+    const v=m[chaveTagContrato(nome)];
+    return (v==null || String(v).trim()==='') ? '________________' : String(v);
+  });
+}
+/* Texto final do contrato: troca os marcadores {{...}} pelos dados reais.
+   Vale na renderização, então contrato já existente também sai preenchido
+   ao abrir/imprimir, sem precisar recriar. */
 function textoContratoFinal(c){
   const em=db.emissor||{};
+  const cli=buscarCli(c.clienteId);
   let t = (c.clausulas==null || c.clausulas==='') ? modeloContratoTexto() : String(c.clausulas);
   t=t
-    .replace('de um lado {{empresa}}, doravante denominada CONTRATANTE, e de outro lado {{cliente}}, doravante denominada CONTRATADA',
+    .replace(/de um lado \{\{\s*empresa\s*\}\}, doravante denominada CONTRATANTE, e de outro lado \{\{\s*cliente\s*\}\}, doravante denominada CONTRATADA/i,
       'de um lado {{cliente}}, doravante denominada CONTRATANTE, e de outro lado {{empresa}}, doravante denominada CONTRATADA')
     .replace('a prestação, pela CONTRATANTE, dos serviços relacionados na planilha de valores deste instrumento.',
       'a prestação, pela CONTRATADA, dos serviços relacionados na planilha de valores deste instrumento.');
-  if(!t.includes('{{servicos}}') && !/SERVIÇOS CONTRATADOS|DESCRIÇÃO DOS SERVIÇOS/i.test(t)){
+  if(!/\{\{\s*servi[cç]os\s*\}\}/i.test(t) && !/SERVIÇOS CONTRATADOS|DESCRIÇÃO DOS SERVIÇOS/i.test(t)){
     const bloco='\n\nSERVIÇOS CONTRATADOS\n{{servicos}}';
     t=t.includes('\n2. VALORES') ? t.replace('\n2. VALORES',`${bloco}\n\n2. VALORES`) : t+bloco;
   }
+  const docCli=docCliente(cli);
+  const total=totalCT(c);
   const mapa={
-    cliente:nomeClienteCT(c), empresa:em.nome||MARCA_NOME, cnpj:em.doc||'',
-    total:brl(totalCT(c)), prazo:c.prazo||'a combinar', pagamento:c.pagamento||'a combinar',
-    garantia:c.garantia||'conforme combinado', data:fmtData(c.data||hojeISO()),
-    servicos:textoServicosContrato(c),
-    endereco:em.endereco||'', telefone:em.telefone||'', email:em.email||''
+    cliente:nomeClienteCT(c), contratante:nomeClienteCT(c),
+    empresa:em.nome||MARCA_NOME, contratada:em.nome||MARCA_NOME,
+    empresa_cliente:(cli&&cli.empresa)||'', cliente_empresa:(cli&&cli.empresa)||'',
+    razao_social:(cli&&cli.razaoSocial)||(cli&&cli.empresa)||nomeClienteCT(c),
+    cnpj:em.doc||'', cnpj_empresa:em.doc||'', documento_empresa:em.doc||'',
+    documento:docCli?docCli.valor:'', cpf_cnpj:docCli?docCli.valor:'',
+    cnpj_cliente:(cli&&cli.cnpj)?fmtDoc(cli.cnpj,'cnpj'):'', cpf_cliente:(cli&&cli.cpf)?fmtDoc(cli.cpf,'cpf'):'',
+    endereco:em.endereco||'', endereco_empresa:em.endereco||'',
+    endereco_cliente:cli?enderecoClienteTexto(cli):'',
+    telefone:em.telefone||'', telefone_cliente:(cli&&cli.telefone)||'',
+    email:em.email||'', email_cliente:(cli&&cli.email)||'',
+    numero:c.numero||'', numero_contrato:c.numero||'', contrato:c.numero||'',
+    total:brl(total), valor:brl(total), valor_total:brl(total),
+    total_extenso:valorEmTexto(total), valor_extenso:valorEmTexto(total),
+    prazo:c.prazo||'a combinar', vigencia:c.vigencia||c.prazo||'a combinar',
+    pagamento:c.pagamento||'a combinar', forma_pagamento:c.pagamento||'a combinar',
+    garantia:c.garantia||'conforme combinado',
+    data:dataExtenso(c.data||hojeISO()), data_contrato:dataExtenso(c.data||hojeISO()),
+    cidade:'Lauro de Freitas/BA',
+    servicos:textoServicosContrato(c), escopo:textoServicosContrato(c), itens:textoServicosContrato(c)
   };
-  Object.keys(mapa).forEach(k=>{ t=t.split('{{'+k+'}}').join(mapa[k]); });
-  return t;
+  return substituirTagsContrato(t, mapa);
 }
 function itensContratoDaOS(os){
   const itens=(itensOS(os)||[]).map(i=>Object.assign({},i));
@@ -15337,10 +15379,12 @@ function formAssinaturaCT(id){
 /* ---------- Envio: WhatsApp, e-mail e link ---------- */
 function ctParaLink(c){
   const em=db.emissor||{};
-  const tx = String(c.clausulas==null||c.clausulas==='' ? modeloContratoTexto() : c.clausulas);
+  const tx = textoContratoFinal(c);
   const dados={
     n:c.numero, em:em.nome||MARCA_NOME, et:em.telefone||'', ee:em.email||'', ed:em.endereco||'', ec:em.doc||'',
     cl:nomeClienteCT(c), dt:c.data,
+    ce:(buscarCli(c.clienteId)||{}).empresa||'', cd:(docCliente(buscarCli(c.clienteId))||{}).valor||'',
+    cend:buscarCli(c.clienteId)?enderecoClienteTexto(buscarCli(c.clienteId)):'',
     it:(c.itens||[]).map(i=>({d:i.desc,q:Number(i.qtd)||0,u:Number(i.unit)||0})),
     fr:ctFrete(c), dg:ctDescGeral(c), dgt:c.descGeralTipo||'R$', dgv:Number(c.desconto)||0, tt:totalCT(c),
     pr:c.prazo||'', pg:c.pagamento||'', ga:c.garantia||'',
@@ -16146,7 +16190,24 @@ function htmlContratoPublico(d){
   const em=db.emissor||{};
   const itens=(d.it||[]).map(i=>`<tr><td>${esc(i.d||'—')}</td><td class="num">${Number(i.q)||0}</td><td class="num">${brl(i.u)}</td><td class="num">${brl((Number(i.q)||0)*(Number(i.u)||0))}</td></tr>`).join('');
   const sub=(d.it||[]).reduce((s,i)=>s+(Number(i.q)||0)*(Number(i.u)||0),0);
-  const tx=String(d.tx||'');
+  const tx=substituirTagsContrato(String(d.tx||''), {
+    cliente:d.cl||'', contratante:d.cl||'', empresa:d.em||em.nome||MARCA_NOME,
+    contratada:d.em||em.nome||MARCA_NOME, empresa_cliente:d.ce||'', cliente_empresa:d.ce||'',
+    cnpj:d.ec||em.doc||'', documento:d.cd||'', cpf_cnpj:d.cd||'',
+    endereco:d.ed||em.endereco||'', endereco_cliente:d.cend||'',
+    telefone:d.et||em.telefone||'', email:d.ee||em.email||'',
+    numero:d.n||'', numero_contrato:d.n||'', contrato:d.n||'',
+    total:brl(d.tt), valor:brl(d.tt), valor_total:brl(d.tt),
+    total_extenso:valorEmTexto(d.tt), valor_extenso:valorEmTexto(d.tt),
+    prazo:d.pr||'a combinar', vigencia:d.pr||'a combinar',
+    pagamento:d.pg||'a combinar', forma_pagamento:d.pg||'a combinar',
+    garantia:d.ga||'conforme combinado',
+    data:dataExtenso(d.dt||hojeISO()), data_contrato:dataExtenso(d.dt||hojeISO()),
+    cidade:'Lauro de Freitas/BA',
+    servicos:(d.it||[]).map((i,n)=>`${n+1}. ${i.d||'Serviço'}${Number(i.q)>0?` — quantidade: ${Number(i.q)}`:''}`).join('\n')||'Serviços não especificados no quadro de itens.',
+    escopo:(d.it||[]).map((i,n)=>`${n+1}. ${i.d||'Serviço'}`).join('\n'),
+    itens:(d.it||[]).map((i,n)=>`${n+1}. ${i.d||'Serviço'}`).join('\n')
+  });
   return `<div class="pub-wrap">
     <div class="orc-doc" style="border:1px solid var(--borda);border-radius:14px;padding:26px;box-shadow:var(--sombra);background:#fff">
       <div class="topo">

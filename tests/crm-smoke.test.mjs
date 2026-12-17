@@ -115,11 +115,17 @@ test('service contracts describe their items and identify the parties correctly'
     totalCT: () => 850,
     brl: (value) => `R$ ${Number(value).toFixed(2)}`,
     fmtData: (value) => value,
-    hojeISO: () => '2026-12-10'
+    hojeISO: () => '2026-12-10',
+    buscarCli: () => null,
+    docCliente: () => null,
+    enderecoClienteTexto: () => '',
+    fmtDoc: (v) => v,
+    valorEmTexto: (v) => 'extenso ' + v,
+    dataDeISO: (iso) => { const p = String(iso).slice(0,10).split('-'); return new Date(+p[0], +p[1]-1, +p[2]); }
   };
   runInNewContext(
     `${model[0]}\nfunction modeloContratoTexto(){return MODELO_CONTRATO_PADRAO;}\n` +
-      `${getFunction('textoServicosContrato')}\n${getFunction('textoContratoFinal')}\n` +
+      `${getFunction('textoServicosContrato')}\n${getFunction('dataExtenso')}\n${getFunction('chaveTagContrato')}\n${getFunction('substituirTagsContrato')}\n${getFunction('textoContratoFinal')}\n` +
     `const contrato={data:'2026-12-10',itens:[{desc:'Suporte remoto',qtd:2}]};\n` +
     `globalThis.resultado = textoContratoFinal(contrato);\n` +
     `globalThis.legado = textoContratoFinal({...contrato,clausulas:` +
