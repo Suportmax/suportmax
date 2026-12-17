@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v107'));
+  assert.ok(sw.includes('suportmax-crm-v108'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -340,11 +340,11 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
     'sem linha digitável o documento funciona igual');
   assert.ok(!sem.includes('cobr-linha-sec') && !sem.includes('linha digitável'), 'sem bloco de linha');
   assert.equal(ctx.__nome, 'Cobranca-condominio-alphaville-litoral-2026-12-20.pdf', 'nome de arquivo claro');
-  assert.ok(css.includes('.orc-doc .cobr-doc .cobr-cnpj{font-size:22px'), 'CNPJ grande para digitar');
+  assert.ok(css.includes('.orc-doc .cobr-doc .cobr-cnpj{font-size:19px'), 'CNPJ grande para digitar');
   assert.ok(css.includes('word-break:break-all'), 'copia-e-cola quebrável dentro da margem');
 });
 
-test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v107', () => {
+test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v108', () => {
   const acoes = extrair('acoesBoletoHTML');
   for (const t of ['bol-imprimir','🖨️ Imprimir','bol-pdf-zap','📄 Enviar PDF no WhatsApp','bol-pdf-baixar','⬇ Baixar PDF'])
     assert.ok(acoes.includes(t), 'ação no card/tabela: '+t);
@@ -357,7 +357,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(extrair('imprimirBoleto').includes('imprimirDoc(docCobrancaBoletoHTML(b))'), 'impressão HTML equivalente');
   const pdf = extrair('gerarPdfBoleto');
   for (const t of ['window.jspdf','const margem = 15','LOGO_DATA_URI','qrDataURL(codigo,7)','addImage(qr',
-      'Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):','textoEm(cnpj','Pix copia e cola:',
+      'Se não conseguir ler o QR Code,','digite a chave Pix (CNPJ):','textoEm(cnpj','Pix copia e cola:',
       'Não é boleto bancário registrado','identificacaoBoleto(b)','txidPixBoleto(b)','BOLETO DE COBRANÇA','PAGAMENTO VIA PIX','Beneficiário / Cedente','Pagador / Sacado','Valor do documento','FICHA DE PAGAMENTO VIA PIX','corte aqui','Espécie','Aceite'])
     assert.ok(pdf.includes(t), 'PDF tem '+t);
   assert.ok(pdf.indexOf('addImage(qr') < pdf.indexOf('textoEm(cnpj'), 'no PDF o CNPJ vai abaixo do QR');
@@ -368,5 +368,19 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v107'), 'cache v107');
+  assert.ok(sw.includes('suportmax-crm-v108'), 'cache v108');
+});
+
+test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {
+  const pdf = extrair('gerarPdfBoleto');
+  assert.ok(pdf.includes('const tamQr = 38'), 'QR do PDF reduzido para 38mm');
+  assert.ok(pdf.includes('largColQr') && pdf.includes('xDados'), 'PDF em duas colunas');
+  assert.ok(!pdf.includes(',13,'), 'campos do PDF compactados (11mm)');
+  const doc = extrair('docCobrancaBoletoHTML');
+  assert.ok(doc.includes('cobr-pix-cols') && doc.includes('cobr-pix-qr') && doc.includes('cobr-pix-dados'),
+    'HTML em duas colunas');
+  assert.ok(doc.indexOf('cobr-qr') < doc.indexOf('cobr-cnpj'), 'CNPJ continua abaixo do QR');
+  assert.ok(css.includes('.orc-doc .cobr-doc .cobr-qr{width:36mm}'), 'QR de impressão 36mm');
+  assert.ok(css.includes('.orc-doc .bol-doc{break-inside:avoid'), 'documento sem quebra na impressão');
+  assert.ok(css.includes('.orc-doc .cobr-doc .cobr-pix-cols{display:flex'), 'colunas no CSS');
 });

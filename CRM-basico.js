@@ -17862,13 +17862,19 @@ function docCobrancaBoletoHTML(b){
     </div>
     <div class="cobr-pix">
       <div class="cobr-pix-titulo">⚡ Pague pelo Pix — valor já preenchido</div>
-      ${qr?`<img class="cobr-qr" src="${qr}" alt="QR Code Pix de ${esc(brl(b.valor))} para a Suport Max">`:''}
-      <div class="cobr-cnpj-rotulo">Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):</div>
-      <div class="cobr-cnpj">${esc(cnpj)}</div>
-      <div class="cobr-instrucoes">Abra o app do banco &gt; Pix &gt; Ler QR Code ou Pix copia e cola.<br>
-      Depois envie o comprovante no WhatsApp <b>${esc(tel)}</b>.</div>
-      <div class="cobr-copia-rotulo">Pix copia e cola:</div>
-      <div class="cobr-copia">${esc(codigo)}</div>
+      <div class="cobr-pix-cols">
+        <div class="cobr-pix-qr">
+          ${qr?`<img class="cobr-qr" src="${qr}" alt="QR Code Pix de ${esc(brl(b.valor))} para a Suport Max">`:''}
+          <div class="cobr-cnpj-rotulo">Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):</div>
+          <div class="cobr-cnpj">${esc(cnpj)}</div>
+        </div>
+        <div class="cobr-pix-dados">
+          <div class="cobr-instrucoes">Abra o app do banco &gt; Pix &gt; Ler QR Code ou Pix copia e cola.<br>
+          Depois envie o comprovante no WhatsApp <b>${esc(tel)}</b>.</div>
+          <div class="cobr-copia-rotulo">Pix copia e cola:</div>
+          <div class="cobr-copia">${esc(codigo)}</div>
+        </div>
+      </div>
     </div>
     ${b.linhaDigitavel?`<div class="cobr-linha-sec">Se preferir boleto do Inter, linha digitável:<br><span>${esc(b.linhaDigitavel)}</span></div>`:''}
     <p class="cobr-aviso">Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.</p>
@@ -17941,7 +17947,7 @@ function gerarPdfBoleto(b){
   function textoLimpo(v){ const t = String(v==null?'':v).trim(); return /^(undefined|null|nan)$/i.test(t) ? '' : t; }
   let y = margem;
   /* Cabeçalho lado a lado, igual orçamento/OS: logo inteira + empresa | título */
-  const largDir = 58, xDir = x1-largDir, largLogo = 26, altLogo = largLogo*248/600;
+  const largDir = 58, xDir = x1-largDir, largLogo = 22, altLogo = largLogo*248/600;
   let temLogo = true;
   try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,largLogo,altLogo); }
   catch(e){ temLogo = false; console.warn('Logo nao desenhado no PDF.',e); }
@@ -17964,7 +17970,7 @@ function gerarPdfBoleto(b){
   const yBase = Math.max(y+(temLogo?altLogo:0), yEmp-1, yDir-1);
   borda(AZUL); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.6);
   pdf.line(x0,yBase+2.5,x1,yBase+2.5);
-  y = yBase+6.5;
+  y = yBase+5;
   /* Grade estilo boleto: campos com rótulo pequeno e valor, como boleto bancário */
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
   const benef = (textoLimpo(em.nome)||MARCA_NOME) + ' — CNPJ ' + cnpj;
@@ -17973,68 +17979,76 @@ function gerarPdfBoleto(b){
   function campo(x,yy,w,h,rotulo,valor,opts){
     opts = opts||{};
     retangulo(x,yy,w,h,BORDA,opts.fundo||null);
-    textoEm(rotulo.toUpperCase(),x+2,yy+3.6,6.5,true,CINZA);
+    textoEm(rotulo.toUpperCase(),x+2,yy+3.2,6.5,true,CINZA);
     const linhas = quebrar(valor,w-4,opts.tam||9.5,!!opts.negrito).slice(0,2);
-    linhas.forEach((l,i)=>textoEm(l,opts.centro?x+w/2:x+2,yy+8.2+i*4.2,opts.tam||9.5,!!opts.negrito,opts.cor||PRETO,opts.centro?'center':undefined));
+    linhas.forEach((l,i)=>textoEm(l,opts.centro?x+w/2:x+2,yy+7.0+i*3.6,opts.tam||9.5,!!opts.negrito,opts.cor||PRETO,opts.centro?'center':undefined));
   }
   const w3 = larguraConteudo*0.72, w1 = larguraConteudo-w3;
-  campo(x0,y,w3,13,'Beneficiário / Cedente',benef,{negrito:true});
-  campo(x0+w3,y,w1,13,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
-  y += 13;
-  campo(x0,y,w3,13,'Pagador / Sacado',pagador,{negrito:true});
-  campo(x0+w3,y,w1,13,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
-  y += 13;
+  campo(x0,y,w3,11,'Beneficiário / Cedente',benef,{negrito:true});
+  campo(x0+w3,y,w1,11,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 11;
+  campo(x0,y,w3,11,'Pagador / Sacado',pagador,{negrito:true});
+  campo(x0+w3,y,w1,11,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 11;
   const wq = larguraConteudo/4;
-  campo(x0,y,wq,13,'Data de emissão',b.emissao?fmtData(b.emissao):'—');
-  campo(x0+wq,y,wq,13,'Nº do documento',identificacaoBoleto(b));
-  campo(x0+2*wq,y,wq/2,13,'Espécie','R$',{centro:true});
-  campo(x0+2*wq+wq/2,y,wq/2,13,'Aceite','N',{centro:true});
-  campo(x0+3*wq,y,wq,13,'Identificação Pix',txidPixBoleto(b));
-  y += 13;
-  campo(x0,y,larguraConteudo/2,13,'Referente a',[b.descricao,rotuloVinculoBoleto(b)].filter(Boolean).join(' · ')||'—');
-  campo(x0+larguraConteudo/2,y,larguraConteudo/2,13,'Instruções','Pague pelo Pix (QR abaixo) e envie o comprovante no WhatsApp '+tel+'.',{tam:8.5});
-  y += 13+4;
+  campo(x0,y,wq,11,'Data de emissão',b.emissao?fmtData(b.emissao):'—');
+  campo(x0+wq,y,wq,11,'Nº do documento',identificacaoBoleto(b));
+  campo(x0+2*wq,y,wq/2,11,'Espécie','R$',{centro:true});
+  campo(x0+2*wq+wq/2,y,wq/2,11,'Aceite','N',{centro:true});
+  campo(x0+3*wq,y,wq,11,'Identificação Pix',txidPixBoleto(b));
+  y += 11;
+  campo(x0,y,larguraConteudo/2,11,'Referente a',[b.descricao,rotuloVinculoBoleto(b)].filter(Boolean).join(' · ')||'—');
+  campo(x0+larguraConteudo/2,y,larguraConteudo/2,11,'Instruções','Pague pelo Pix (QR abaixo) e envie o comprovante no WhatsApp '+tel+'.',{tam:8.5});
+  y += 11+3;
   /* Linha de corte + ficha de pagamento (parte destacável) */
   borda(CINZA); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.3);
   if(typeof pdf.setLineDashPattern==='function') pdf.setLineDashPattern([2,2],0);
   pdf.line(x0,y,x1,y);
   if(typeof pdf.setLineDashPattern==='function') pdf.setLineDashPattern([],0);
   textoEm('corte aqui',x0,y-1.2,7.5,false,CINZA);
-  y += 4;
+  y += 3;
   textoEm('FICHA DE PAGAMENTO VIA PIX',x0,y+3.5,9.5,true,AZUL);
-  y += 6;
-  campo(x0,y,w3,13,'Beneficiário / Cedente',benef,{negrito:true});
-  campo(x0+w3,y,w1,13,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
-  y += 13;
-  campo(x0,y,w3,13,'Pagador / Sacado',pagador,{negrito:true});
-  campo(x0+w3,y,w1,13,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
-  y += 13+4;
-  /* Onde ficaria o código de barras: QR Pix grande, CNPJ logo abaixo, copia-e-cola */
+  y += 5;
+  campo(x0,y,w3,11,'Beneficiário / Cedente',benef,{negrito:true});
+  campo(x0+w3,y,w1,11,'Vencimento',vencTxt,{negrito:true,tam:12,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 11;
+  campo(x0,y,w3,11,'Pagador / Sacado',pagador,{negrito:true});
+  campo(x0+w3,y,w1,11,'Valor do documento',brl(b.valor),{negrito:true,tam:13,cor:AZUL,fundo:AZUL_CLARO,centro:true});
+  y += 11+3;
+  /* Onde ficaria o código de barras: QR Pix (38mm, legível impresso) à
+     esquerda com o CNPJ logo abaixo; instruções e copia-e-cola à direita.
+     Duas colunas = documento inteiro em 1 página A4, mesmo com dados longos. */
   let qr = '';
   try{ qr = qrDataURL(codigo,7); }catch(e){}
-  const linhasCopia = quebrar(codigo,larguraConteudo-14,7.5,false);
+  const tamQr = 38, largColQr = 52, xDados = x0+largColQr+4, largDados = larguraConteudo-largColQr-9;
+  const linhasCopia = quebrar(codigo,largDados,7.5,false);
+  const linhasInstr = quebrar('Abra o app do banco > Pix > Ler QR Code ou Pix copia e cola. Envie o comprovante no WhatsApp '+tel+'.',largDados,8.5,false);
   const linhasLinha = b.linhaDigitavel ? quebrar('Se preferir boleto do Inter, linha digitável: '+b.linhaDigitavel,larguraConteudo-10,8,false) : [];
-  const tamQr = 50;
-  const altPix = 9 + tamQr + 5 + 7 + 6 + 5 + linhasCopia.length*3.6 + 4;
+  const altColQr = tamQr + 4 + 7 + 6; /* QR + rótulo CNPJ (2 linhas) + CNPJ */
+  const altColDados = linhasInstr.length*4 + 5 + 4 + linhasCopia.length*3.6;
+  const altPix = 7 + 3 + Math.max(altColQr,altColDados) + 3;
   retangulo(x0,y,larguraConteudo,altPix,BORDA,null);
   retangulo(x0,y,larguraConteudo,7,BORDA,AZUL_CLARO);
   textoEm('PAGUE PELO PIX — VALOR JÁ PREENCHIDO',x0+larguraConteudo/2,y+4.8,9,true,AZUL,'center');
-  let yPix = y+9;
+  let yPix = y+10;
   if(qr){
-    try{ pdf.addImage(qr,'PNG',x0+(larguraConteudo-tamQr)/2,yPix,tamQr,tamQr); }
+    try{ pdf.addImage(qr,'PNG',x0+(largColQr-tamQr)/2,yPix,tamQr,tamQr); }
     catch(e){ console.warn('QR nao desenhado no PDF.',e); }
   }
-  yPix += tamQr+5;
-  textoEm('Se não conseguir ler o QR Code, digite a chave Pix (CNPJ):',x0+larguraConteudo/2,yPix,9,false,CINZA,'center');
-  yPix += 7;
-  textoEm(cnpj,x0+larguraConteudo/2,yPix,16,true,PRETO,'center');
+  const xCentroQr = x0+largColQr/2;
+  yPix += tamQr+4;
+  textoEm('Se não conseguir ler o QR Code,',xCentroQr,yPix,8,false,CINZA,'center');
+  yPix += 3.6;
+  textoEm('digite a chave Pix (CNPJ):',xCentroQr,yPix,8,false,CINZA,'center');
   yPix += 6;
-  textoEm('Abra o app do banco > Pix > Ler QR Code ou Pix copia e cola. Envie o comprovante no WhatsApp '+tel+'.',x0+larguraConteudo/2,yPix,8.5,false,PRETO,'center');
-  yPix += 6;
-  textoEm('Pix copia e cola:',x0+5,yPix,8,true,AZUL);
-  yPix += 4;
-  linhasCopia.forEach((l)=>{ textoEm(l,x0+5,yPix,7.5,false,CINZA); yPix += 3.6; });
-  y += altPix+4;
+  textoEm(cnpj,xCentroQr,yPix,13.5,true,PRETO,'center');
+  let yDados = y+13;
+  linhasInstr.forEach((l)=>{ textoEm(l,xDados,yDados,8.5,false,PRETO); yDados += 4; });
+  yDados += 5;
+  textoEm('Pix copia e cola:',xDados,yDados,8,true,AZUL);
+  yDados += 4;
+  linhasCopia.forEach((l)=>{ textoEm(l,xDados,yDados,7.5,false,CINZA); yDados += 3.6; });
+  y += altPix+3;
   linhasLinha.forEach((l)=>{ textoEm(l,x0,y,8,false,CINZA); y += 4; });
   if(linhasLinha.length) y += 1;
   textoEm('Documento de cobrança emitido pela Suport Max, com pagamento via Pix. Não é boleto bancário registrado.',x0,y,8,false,CINZA);

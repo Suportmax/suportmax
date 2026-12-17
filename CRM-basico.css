@@ -2012,19 +2012,19 @@ body.tema-escuro .bol-linha-ok{color:#6ee7b7}
 
 /* Boleto de cobrança via Pix (v107): grade estilo boleto + ficha destacável.
    QR onde ficaria o código de barras, CNPJ logo abaixo para digitar. */
-.orc-doc .bol-doc .bol-titulo{font-size:19px}
+.orc-doc .bol-doc .bol-titulo{font-size:17px}
 .orc-doc .bol-doc .bol-subtitulo{font-size:12px;font-weight:800;letter-spacing:1.5px;color:#1d6fe0;margin-top:1px}
-.orc-doc .bol-doc .bol-grade{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #b9d2ee;border-left:1px solid #b9d2ee;margin-top:10px}
-.orc-doc .bol-doc .bol-campo{border-right:1px solid #b9d2ee;border-bottom:1px solid #b9d2ee;padding:4px 8px 6px;min-width:0;box-sizing:border-box}
+.orc-doc .bol-doc .bol-grade{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #b9d2ee;border-left:1px solid #b9d2ee;margin-top:7px}
+.orc-doc .bol-doc .bol-campo{border-right:1px solid #b9d2ee;border-bottom:1px solid #b9d2ee;padding:3px 7px 4px;min-width:0;box-sizing:border-box}
 .orc-doc .bol-doc .bol-span2{grid-column:span 2}
 .orc-doc .bol-doc .bol-span3{grid-column:span 3}
 .orc-doc .bol-doc .bol-span4{grid-column:span 4}
 .orc-doc .bol-doc .bol-campo-rotulo{font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#64748b}
-.orc-doc .bol-doc .bol-campo-valor{font-size:12.5px;font-weight:600;color:#0f172a;line-height:1.35;overflow-wrap:anywhere}
+.orc-doc .bol-doc .bol-campo-valor{font-size:11.5px;font-weight:600;color:#0f172a;line-height:1.35;overflow-wrap:anywhere}
 .orc-doc .bol-doc .bol-destaque{background:#e3eefc;text-align:center}
-.orc-doc .bol-doc .bol-destaque .bol-campo-valor{font-size:16px;font-weight:800;color:#0b4ea2}
-.orc-doc .bol-doc .bol-valor-doc .bol-campo-valor{font-size:18px}
-.orc-doc .bol-doc .bol-corte{border-top:2px dashed #94a3b8;margin:16px 0 8px;position:relative}
+.orc-doc .bol-doc .bol-destaque .bol-campo-valor{font-size:14px;font-weight:800;color:#0b4ea2}
+.orc-doc .bol-doc .bol-valor-doc .bol-campo-valor{font-size:16px}
+.orc-doc .bol-doc .bol-corte{border-top:2px dashed #94a3b8;margin:11px 0 5px;position:relative}
 .orc-doc .bol-doc .bol-corte span{position:absolute;top:-9px;left:0;background:#fff;padding-right:8px;font-size:10.5px;color:#64748b}
 @media(max-width:640px){
   .orc-doc .bol-doc .bol-campo{padding:4px 5px 6px}
@@ -2033,18 +2033,33 @@ body.tema-escuro .bol-linha-ok{color:#6ee7b7}
   .orc-doc .bol-doc .bol-valor-doc .bol-campo-valor{font-size:14px}
 }
 .orc-doc .bol-doc .bol-ficha-titulo{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:#0b4ea2;margin-top:4px}
-.orc-doc .cobr-doc .cobr-pix{border:1px solid #b9d2ee;text-align:center;padding:0 14px 12px;margin-top:10px;break-inside:avoid;page-break-inside:avoid}
-.orc-doc .cobr-doc .cobr-pix-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;margin:0 -14px 10px;padding:5px 7px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
-.orc-doc .cobr-doc .cobr-qr{width:min(200px,62vw);height:auto;aspect-ratio:1;background:#fff;display:block;margin:0 auto;box-sizing:border-box}
-.orc-doc .cobr-doc .cobr-cnpj-rotulo{margin-top:8px;font-size:11px;color:#475569}
-.orc-doc .cobr-doc .cobr-cnpj{font-size:22px;font-weight:800;letter-spacing:.5px;color:#0f172a;line-height:1.25;overflow-wrap:anywhere}
-.orc-doc .cobr-doc .cobr-instrucoes{margin-top:6px;font-size:11.5px;line-height:1.5}
-.orc-doc .cobr-doc .cobr-copia-rotulo{margin-top:10px;text-align:left;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#0b4ea2}
-.orc-doc .cobr-doc .cobr-copia{text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;line-height:1.5;word-break:break-all;overflow-wrap:anywhere;background:#f2f7fd;border:1px solid #d7e4f3;padding:6px 8px;margin-top:3px}
-.orc-doc .cobr-doc .cobr-linha-sec{margin-top:10px;font-size:10.5px;color:#475569;line-height:1.5;overflow-wrap:anywhere}
+.orc-doc .cobr-doc .cobr-pix{border:1px solid #b9d2ee;text-align:center;padding:0 12px 9px;margin-top:7px;break-inside:avoid;page-break-inside:avoid}
+.orc-doc .cobr-doc .cobr-pix-titulo{background:#e3eefc;color:#0b4ea2;border-bottom:1px solid #b9d2ee;margin:0 -12px 8px;padding:4px 7px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}
+.orc-doc .cobr-doc .cobr-qr{width:min(150px,52vw);height:auto;aspect-ratio:1;background:#fff;display:block;margin:0 auto;box-sizing:border-box}
+.orc-doc .cobr-doc .cobr-cnpj-rotulo{margin-top:5px;font-size:10.5px;color:#475569}
+.orc-doc .cobr-doc .cobr-cnpj{font-size:19px;font-weight:800;letter-spacing:.5px;color:#0f172a;line-height:1.25;overflow-wrap:anywhere}
+.orc-doc .cobr-doc .cobr-instrucoes{margin-top:2px;font-size:11px;line-height:1.45;text-align:left}
+.orc-doc .cobr-doc .cobr-copia-rotulo{margin-top:7px;text-align:left;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#0b4ea2}
+.orc-doc .cobr-doc .cobr-copia{text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:9.5px;line-height:1.45;word-break:break-all;overflow-wrap:anywhere;background:#f2f7fd;border:1px solid #d7e4f3;padding:6px 8px;margin-top:3px}
+.orc-doc .cobr-doc .cobr-linha-sec{margin-top:7px;font-size:10.5px;color:#475569;line-height:1.5;overflow-wrap:anywhere}
 .orc-doc .cobr-doc .cobr-linha-sec span{font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
-.orc-doc .cobr-doc .cobr-aviso{margin-top:10px;font-size:10.5px;color:#64748b}
+.orc-doc .cobr-doc .cobr-aviso{margin-top:7px;font-size:10.5px;color:#64748b}
+.orc-doc .cobr-doc .cobr-pix-cols{display:flex;gap:16px;align-items:flex-start}
+.orc-doc .cobr-doc .cobr-pix-qr{flex:0 0 auto;text-align:center}
+.orc-doc .cobr-doc .cobr-pix-dados{flex:1 1 auto;min-width:0}
+@media(max-width:640px){
+  .orc-doc .cobr-doc .cobr-pix-cols{flex-direction:column;align-items:center}
+  .orc-doc .cobr-doc .cobr-pix-dados{width:100%}
+}
+/* Boleto Pix sempre em 1 página A4: medidas em mm na impressão, QR 36mm
+   (legível para escanear) e documento sem quebra de página. */
 @media print{
+  .orc-doc .bol-doc{break-inside:avoid;page-break-inside:avoid}
   .orc-doc .cobr-doc .cobr-pix,.orc-doc .bol-doc .bol-grade{break-inside:avoid;page-break-inside:avoid}
-  .orc-doc .cobr-doc .cobr-qr{width:170px}
+  .orc-doc .bol-doc .orc-logo{width:72px;max-width:72px}
+  .orc-doc .cobr-doc .cobr-qr{width:36mm}
+  .orc-doc .cobr-doc .cobr-pix-cols{flex-direction:row;align-items:flex-start}
+  .orc-doc .bol-doc .bol-campo{padding:2.5px 6px 3.5px}
+  .orc-doc .bol-doc .bol-corte{margin:9px 0 4px}
+  .orc-doc .bol-doc .orc-rodape{margin-top:8px;padding-top:5px}
 }
