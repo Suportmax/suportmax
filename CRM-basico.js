@@ -3777,6 +3777,7 @@ document.getElementById('view').addEventListener('click', e=>{
     salvar(); render();
     toast(`Orçamento ${o.numero||''} devolvido para a lista de orçamentos.`);
   }
+  else if(btn.dataset.act==='os-contrato') gerarContratoDaOS(id);
   else if(btn.dataset.act==='os-ver') verOrdem(id);
   else if(btn.dataset.act==='os-pdf-zap') enviarPdfOSZap(id);
   else if(btn.dataset.act==='os-venda') converterOSemVenda(id);
@@ -8744,6 +8745,7 @@ function tabelaOSHTML(){
           ? `<button class="icon-btn" title="Ver comprovante da venda" data-act="os-comprovante" data-id="${os.id}">🧾</button>`
           : `<button class="icon-btn" title="Converter em venda" data-act="os-venda" data-id="${os.id}">💰</button>`}
         ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="os-sebrae" data-id="${os.id}">🧾</button>`:''}
+        <button class="icon-btn" title="Gerar contrato de serviço" aria-label="Gerar contrato de serviço a partir da OS" data-act="os-contrato" data-id="${os.id}">📝</button>
         <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF da OS no WhatsApp" data-act="os-pdf-zap" data-id="${os.id}">📄</button>
         <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${os.id}">👁️</button>
         <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${os.id}">✏️</button>
@@ -8776,6 +8778,7 @@ function cardsOSHTML(){
       <div class="mobile-record-actions">
         <button class="btn sm primary" data-act="os-ver" data-id="${id}">👁️ Visualizar</button>
         <button class="btn sm ghost" data-act="os-pdf-zap" data-id="${id}">📄 PDF no WhatsApp</button>
+        <button class="btn sm ghost" data-act="os-contrato" data-id="${id}">📝 Contrato</button>
         <button class="btn sm ghost" data-act="os-editar" data-id="${id}">✏️ Editar</button>
         ${venda
           ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
@@ -9379,6 +9382,7 @@ async function verOrdem(id){
         ? `<button type="button" class="btn ghost" id="btnCompOS">🧾 Comprovante da venda</button>`
         : `<button type="button" class="btn primary" id="btnVendaOS">💰 Converter em venda</button>`}
       ${(typeof souAdmin==='function'&&souAdmin())?`<button type="button" class="btn ghost" id="btnSebraeOS">🧾 Enviar pro Sebrae</button>`:''}
+      <button type="button" class="btn ghost" id="btnContratoOS">📝 ${contratoDaOS(os.id)?'Contrato '+(contratoDaOS(os.id).numero||''):'Gerar contrato'}</button>
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
       <button type="button" class="btn ok" id="btnPdfZapOS">📄 Enviar PDF no WhatsApp</button>
       <button type="button" class="btn primary" id="btnPrintOS">🖨️ Imprimir</button>
@@ -9391,6 +9395,7 @@ async function verOrdem(id){
   if(btnVendaOS) btnVendaOS.onclick = ()=>{ fecharModal(); converterOSemVenda(id); };
   const btnSebraeOS = document.getElementById('btnSebraeOS');
   if(btnSebraeOS) btnSebraeOS.onclick = ()=>{ fecharModal(); formNotaFiscalOS(id); };
+  document.getElementById('btnContratoOS').onclick = ()=>{ fecharModal(); gerarContratoDaOS(id); };
   document.getElementById('btnPrintOS').onclick = ()=>imprimirDoc(documento);
   document.getElementById('btnPdfZapOS').onclick = ()=>enviarPdfOSZap(id);
 }
@@ -14783,16 +14788,39 @@ function textoContratoFinal(c){
   Object.keys(mapa).forEach(k=>{ t=t.split('{{'+k+'}}').join(mapa[k]); });
   return t;
 }
-function ctRascunho(orc){
+function itensContratoDaOS(os){
+  const itens=(itensOS(os)||[]).map(i=>Object.assign({},i));
+  const servico=valorServicoOS(os);
+  const desc=String((os&&os.descricao)||'').trim();
+  if(servico>0) itens.push({id:uid(), produtoId:'', desc:desc||'Serviço executado', qtd:1, unit:servico, descItem:0, descTipo:'%'});
+  else if(!itens.length && desc) itens.push({id:uid(), produtoId:'', desc, qtd:1, unit:0, descItem:0, descTipo:'%'});
+  return itens;
+}
+function contratoDaOS(osId){ return listaCT().find(c=>c.ordemId===osId) || null; }
+function gerarContratoDaOS(osId){
+  const os=buscarOrdem(osId); if(!os) return;
+  const existente=contratoDaOS(osId);
+  if(existente){
+    if(confirm(`Esta OS já tem o contrato ${existente.numero||''} vinculado.\n\nOK = abrir o contrato existente\nCancelar = criar outro contrato a partir desta OS`)){
+      verContrato(existente.id); return;
+    }
+  }
+  formContratoServico(null, null, osId);
+}
+function ctRascunho(orc, os){
   const o=orc||null;
+  const ordem=os||null;
   return {
-    id:null, numero:'', orcamentoId:o?o.id:'', clienteId:o?o.clienteId:'', clienteNome:o?nomeClienteOrc(o):'',
+    id:null, numero:'', orcamentoId:o?o.id:'', ordemId:ordem?ordem.id:'',
+    clienteId:o?o.clienteId:(ordem?ordem.clienteId:''), clienteNome:o?nomeClienteOrc(o):(ordem?nomeClienteOrdem(ordem):''),
     data:hojeISO(), status:'rascunho',
-    itens:o?(o.itens||[]).map(i=>Object.assign({},i)):[],
+    itens:o?(o.itens||[]).map(i=>Object.assign({},i)):(ordem?itensContratoDaOS(ordem):[]),
     frete:o?freteOrc(o):0,
     desconto:o?Number(o.desconto)||0:0,
     descGeralTipo:o?(o.descGeralTipo||'R$'):'R$',
-    prazo:'', pagamento:'', garantia:'',
+    prazo:ordem&&ordem.prazo?('entrega até '+fmtData(ordem.prazo)):'',
+    pagamento:'',
+    garantia:ordem&&ordem.garantiaAte?('garantia até '+fmtData(ordem.garantiaAte)):'',
     clausulas:modeloContratoTexto(), assinatura:null, criadoEm:agoraDT()
   };
 }
@@ -14811,6 +14839,7 @@ function contratoDocHTML(c){
   const em=db.emissor||emissorVazio();
   const cli=buscarCli(c.clienteId);
   const orc=c.orcamentoId?buscarOrc(c.orcamentoId):null;
+  const ordemCT=c.ordemId?buscarOrdem(c.ordemId):null;
   const corpo=textoContratoFinal(c);
   return `
     <div class="topo">
@@ -14828,6 +14857,7 @@ function contratoDocHTML(c){
         <div class="num">CONTRATO ${esc(c.numero||'')}</div>
         <div style="color:#64748b;font-size:13px;margin-top:3px">Emitido em ${fmtData(c.data)}</div>
         ${orc?`<div style="color:#64748b;font-size:13px">Orçamento ${esc(orc.numero||'')}</div>`:''}
+        ${ordemCT?`<div style="color:#64748b;font-size:13px">Ordem de serviço ${esc(ordemCT.numero||'')}</div>`:''}
         <div style="margin-top:7px">${seloCT(c)}</div>
       </div>
     </div>
@@ -14896,11 +14926,12 @@ function imprimirContrato(id){
 }
 
 /* ---------- Formulário do contrato ---------- */
-function formContratoServico(id, orcId){
+function formContratoServico(id, orcId, osId){
   const ct0 = id?buscarCT(id):null;
   if(id && !ct0) return;
   const orc = orcId?buscarOrc(orcId):null;
-  const v = ct0 ? JSON.parse(JSON.stringify(ct0)) : ctRascunho(orc);
+  const ordemOrigem = osId?buscarOrdem(osId):(ct0&&ct0.ordemId?buscarOrdem(ct0.ordemId):null);
+  const v = ct0 ? JSON.parse(JSON.stringify(ct0)) : ctRascunho(orc, ordemOrigem);
   if(!Array.isArray(v.itens)) v.itens=[];
   const clientes = db.clientes.slice();
   const cliNome = (clientes.find(x=>x.id===v.clienteId)||{}).nome || '';
@@ -14921,6 +14952,7 @@ function formContratoServico(id, orcId){
             </div>
           </div>
           ${orc?`<div class="campo full"><div class="mini" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:8px 10px">📎 Gerado a partir do orçamento <b>${esc(orc.numero||'')}</b> — os itens e o total já vieram preenchidos.</div></div>`:''}
+          ${ordemOrigem?`<div class="campo full"><div class="mini" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:8px 10px">📎 Gerado a partir da ordem de serviço <b>${esc(ordemOrigem.numero||'')}</b> — cliente, itens e total já vieram preenchidos. Ajuste vigência e cláusulas antes de salvar.</div></div>`:''}
           <div class="campo"><label>Data do contrato</label><input type="date" name="data" value="${esc(v.data||hojeISO())}"></div>
           <div class="campo"><label>Status</label>
             <select name="status">${STATUS_CT.map(s=>`<option value="${s.id}" ${(v.status||'rascunho')===s.id?'selected':''}>${s.label}</option>`).join('')}</select>
@@ -14951,6 +14983,7 @@ function formContratoServico(id, orcId){
             <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:9px;flex-wrap:wrap">
               <button type="button" class="btn ghost sm" id="ctAddItem">＋ Adicionar item</button>
               ${orc?`<button type="button" class="btn ghost sm" id="ctCopiarOrc">📋 Recarregar itens do orçamento ${esc(orc.numero||'')}</button>`:''}
+              ${ordemOrigem?`<button type="button" class="btn ghost sm" id="ctCopiarOS">📋 Recarregar itens da OS ${esc(ordemOrigem.numero||'')}</button>`:''}
             </div>
             <div class="totais">
               <span class="linha">Subtotal: <b id="ctSub">—</b></span>
@@ -15031,6 +15064,12 @@ function formContratoServico(id, orcId){
   elFrete.addEventListener('input', atualizarTotais);
   elDesc.addEventListener('input', atualizarTotais);
   elDescTipo.addEventListener('change', atualizarTotais);
+  const btnCopiarOS=document.getElementById('ctCopiarOS');
+  if(btnCopiarOS) btnCopiarOS.onclick=()=>{
+    if(!ordemOrigem) return;
+    v.itens=itensContratoDaOS(ordemOrigem);
+    repintar(); toast('Itens recarregados da ordem de serviço.');
+  };
   const btnCopiar=document.getElementById('ctCopiarOrc');
   if(btnCopiar) btnCopiar.onclick=()=>{
     if(!orc) return;
@@ -15053,7 +15092,7 @@ function formContratoServico(id, orcId){
     if(!clienteId){ toast('Escolha o cliente do contrato.','erro'); return null; }
     const cli=buscarCli(clienteId);
     return {
-      clienteId, clienteNome: cli?cli.nome:'', orcamentoId: v.orcamentoId||'',
+      clienteId, clienteNome: cli?cli.nome:'', orcamentoId: v.orcamentoId||'', ordemId: v.ordemId||'',
       data: f.querySelector('[name="data"]').value || hojeISO(),
       status: f.querySelector('[name="status"]').value || 'rascunho',
       itens: v.itens,
@@ -15342,7 +15381,8 @@ function contratosCTFiltrados(){
     if(filtroCT.status!=='todos' && c.status!==filtroCT.status) return false;
     if(!t) return true;
     const cli=buscarCli(c.clienteId);
-    const alvo=[c.numero, c.clienteNome, cli&&cli.nome, cli&&cli.empresa, cli&&cli.telefone, c.prazo, c.pagamento].filter(Boolean).join(' ').toLowerCase();
+    const ordemBusca=c.ordemId?buscarOrdem(c.ordemId):null;
+    const alvo=[c.numero, c.clienteNome, cli&&cli.nome, cli&&cli.empresa, cli&&cli.telefone, c.prazo, c.pagamento, ordemBusca&&ordemBusca.numero].filter(Boolean).join(' ').toLowerCase();
     return alvo.indexOf(t)>=0;
   });
 }
@@ -15381,7 +15421,7 @@ function htmlContratosServico(){
   <div class="cards-mobile" id="cardsCT"></div>
 
   <div class="nota-rodape" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
-    <b>Como usar:</b> abra um <b>🧾 Orçamento</b> e toque em <b>📜</b> — o contrato já nasce preenchido com os itens, o total e as condições. Depois é só enviar por <b>💬 WhatsApp</b>, <b>✉️ e-mail</b> ou <b>🔗 link</b> para o cliente assinar no celular.
+    <b>Como usar:</b> abra um <b>🧾 Orçamento</b> ou uma <b>🛠️ Ordem de serviço</b> e toque em <b>📝 Contrato</b> — o contrato já nasce preenchido com cliente, itens e total. Depois é só enviar por <b>💬 WhatsApp</b>, <b>✉️ e-mail</b> ou <b>🔗 link</b> para o cliente assinar no celular.
   </div>`;
 }
 function atualizarTabelaCT(){
@@ -15392,8 +15432,8 @@ function atualizarTabelaCT(){
   if(cont) cont.textContent = todos.length ? `${l.length} de ${todos.length} contrato(s)` : 'Nenhum contrato ainda';
   const cardsVazio=document.getElementById('cardsCT');
   if(!todos.length){
-    tbody.innerHTML=`<tr><td colspan="5"><div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento e toque em <b>📜</b> para gerar o contrato.</div></td></tr>`;
-    if(cardsVazio) cardsVazio.innerHTML=`<div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento e toque em <b>📜</b> para gerar o contrato.</div>`;
+    tbody.innerHTML=`<tr><td colspan="5"><div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento ou uma ordem de serviço e toque em <b>📝 Contrato</b> para gerar o contrato.</div></td></tr>`;
+    if(cardsVazio) cardsVazio.innerHTML=`<div class="vazio"><span class="big">📜</span>Nenhum contrato ainda.<br>Abra um orçamento ou uma ordem de serviço e toque em <b>📝 Contrato</b> para gerar o contrato.</div>`;
     return;
   }
   if(!l.length){

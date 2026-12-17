@@ -175,5 +175,5 @@ test('ações recolhíveis: CSS esconde só no mobile; desktop e impressão inta
     'expandido com rolagem própria até 60% da tela');
   assert.match(bloco, /min-height:48px/, 'barra com alvo de toque grande');
   assert.match(bloco, /min-height:46px/, 'botões expandidos com alvo ≥46px');
-  assert.match(sw, /suportmax-crm-v110/, 'cache v100');
+  assert.match(sw, /suportmax-crm-v111/, 'cache v100');
 });
