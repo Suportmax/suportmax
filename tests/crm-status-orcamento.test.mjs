@@ -66,7 +66,7 @@ function montarContexto() {
 test('status: "Aguardando pagamento" existe logo após Aprovado, com badge próprio', () => {
   const { __api } = montarContexto();
   const ids = __api.STATUS_ORC.map((s) => s.id);
-  assert.equal(ids.join(','), 'rascunho,enviado,aguardando,aprovado,aguardando_pagamento,recusado');
+  assert.equal(ids.join(','), 'rascunho,enviado,aguardando,aprovado,aguardando_entrega,aguardando_pagamento,recusado');
   const st = __api.statusOrc('aguardando_pagamento');
   assert.equal(st.label, 'Aguardando pagamento');
   assert.ok(st.cor && st.cor !== __api.statusOrc('aprovado').cor);

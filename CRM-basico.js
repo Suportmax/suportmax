@@ -52,14 +52,18 @@ const STATUS_ORC = [
   {id:'enviado',  label:'Enviado',  cor:'#2563eb'},
   {id:'aguardando', label:'Aguardando aprovação do cliente', cor:'#f59e0b'},
   {id:'aprovado', label:'Aprovado', cor:'#10b981'},
+  {id:'aguardando_entrega', label:'Aguardando entrega', cor:'#0d9488'},
   {id:'aguardando_pagamento', label:'Aguardando pagamento', cor:'#ea580c'},
   {id:'recusado', label:'Recusado', cor:'#ef4444'}
 ];
-/* "Aguardando pagamento" é venda aprovada/fechada, só falta receber:
-   conta como aprovado nos totais e libera OS/NF/XML/recibo como o aprovado. */
+/* "Aguardando pagamento" e "Aguardando entrega" são venda aprovada:
+   o primeiro só falta receber; o segundo ele já recebeu/separou e só
+   falta entregar ao cliente (marcado manualmente). Ambos contam como
+   aprovado nos totais e liberam OS/NF/XML/recibo como o aprovado. */
 function orcAprovadoOuAguardandoPagamento(o){
-  return !!o && (o.status==='aprovado' || o.status==='aguardando_pagamento');
+  return !!o && ['aprovado','aguardando_pagamento','aguardando_entrega'].includes(o.status);
 }
+function orcAguardandoEntrega(o){ return !!(o && o.status==='aguardando_entrega'); }
 function orcVendaFechada(o){
   return orcAprovadoOuAguardandoPagamento(o) || (!!o && o.status==='entregue');
 }
@@ -2640,6 +2644,7 @@ function render(){
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='abertas'?'primary':''}" data-osr="abertas">Abertas</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='vencer'?'primary':''}" data-osr="vencer">Vencem hoje</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='vencidas'?'primary':''}" data-osr="vencidas">Vencidas</button>
+        <button type="button" class="btn sm ghost ${filtroOS.rapido==='aguardando_entrega'?'primary':''}" data-osr="aguardando_entrega">🚚 Aguardando entrega</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='aguardando_pagamento'?'primary':''}" data-osr="aguardando_pagamento">💸 Aguardando pagamento</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='minhas'?'primary':''}" data-osr="minhas">Minhas</button>
       `;
@@ -2700,6 +2705,8 @@ function irPainel(acao){
   else if(acao==='financeiro'&&admin){ view='financeiro'; }
   else if(acao==='os-atrasadas'){ filtroOS.rapido='vencidas'; filtroOS.status='todos'; filtroOS.arquivadas=false; view='ordens'; }
   else if(acao==='os-aguardando-pagamento'){ filtroOS.rapido='aguardando_pagamento'; filtroOS.status='todos'; filtroOS.arquivadas=false; view='ordens'; }
+  else if(acao==='os-aguardando-entrega'){ filtroOS.rapido='aguardando_entrega'; filtroOS.status='todos'; filtroOS.arquivadas=false; view='ordens'; }
+  else if(acao==='orc-aguardando-entrega'){ filtroOrc.aba='ativos'; filtroOrc.status='aguardando_entrega'; view='orcamentos'; }
   else if(acao==='ordens'){ filtroOS.rapido='abertas'; view='ordens'; }
   else if(acao==='clientes'){ view='clientes'; }
   else if(acao==='clientes-incompletos'){ filtro.cadastro='incompleto'; filtro.situacao='todos'; view='clientes'; }
@@ -2741,6 +2748,8 @@ function painelIndicadores(admin){
     nfPendentes:orcs.filter(nfPendente).length,
     osAbertas:osAbertas.length,
     osAguardandoPagamento:(()=>{ const l=listaOrdens().filter(osAguardandoPagamento); return {qtd:l.length, valor:l.reduce((soma,o)=>soma+totalOS(o),0)}; })(),
+    osAguardandoEntrega:listaOrdens().filter(osAguardandoEntrega).length,
+    orcAguardandoEntrega:orcs.filter(orcAguardandoEntrega).length,
     osAtrasadas:pend.ordensAtrasadas.length,
     garantias:garantiasAlertas().length,
     contratos:{ativos:contratos.ativos, mrr:contratos.mrr, vencidos:contratos.vencidos,
@@ -2802,6 +2811,10 @@ function htmlPainel(){
       `💸 ${ind.aguardandoPagamento.qtd} orçamento(s) aguardando pagamento${ind.admin?` — ${brl(ind.aguardandoPagamento.valor)} em aberto`:''}`));
     if(ind.osAguardandoPagamento && ind.osAguardandoPagamento.qtd) linhas.push(alertaPainel('os-aguardando-pagamento','vence',
       `💸 ${ind.osAguardandoPagamento.qtd} ordem(ns) de serviço aguardando pagamento${ind.admin?` — ${brl(ind.osAguardandoPagamento.valor)} em aberto`:''}`));
+    if(ind.osAguardandoEntrega) linhas.push(alertaPainel('os-aguardando-entrega','info',
+      `🚚 ${ind.osAguardandoEntrega} ordem(ns) de serviço aguardando entrega ao cliente`));
+    if(ind.orcAguardandoEntrega) linhas.push(alertaPainel('orc-aguardando-entrega','info',
+      `🚚 ${ind.orcAguardandoEntrega} orçamento(s) aprovado(s) aguardando entrega ao cliente`));
     if(ind.contasVencidas && ind.contasVencidas.qtd) linhas.push(alertaPainel('contas-vencidas','vence',
       `💰 ${ind.contasVencidas.qtd} conta(s) a receber vencida(s) — ${brl(ind.contasVencidas.valor)}`));
     if(ind.contratos.hoje || ind.contratos.em7) linhas.push(alertaPainel('contratos','info',
@@ -3830,6 +3843,8 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='os-desarquivar-todas') desarquivarTodasOS();
   else if(btn.dataset.act==='os-ver-arquivadas'){ filtroOS.arquivadas=!filtroOS.arquivadas; render(); }
   else if(btn.dataset.act==='os-filtrar-aguardando-pagamento'){ filtroOS.arquivadas=false; filtroOS.status='todos'; filtroOS.rapido='aguardando_pagamento'; render(); }
+  else if(btn.dataset.act==='os-filtrar-aguardando-entrega'){ filtroOS.arquivadas=false; filtroOS.status='todos'; filtroOS.rapido='aguardando_entrega'; render(); }
+  else if(btn.dataset.act==='orc-filtrar-entrega'){ filtroOrc.aba='ativos'; filtroOrc.status='aguardando_entrega'; render(); }
   else if(btn.dataset.act==='cli-ficha') fichaCliente(id);
   else if(btn.dataset.act==='cli-orc') formOrcamento(null, id);
   else if(btn.dataset.act==='cli-os') formOrdem(null, id);
@@ -6030,7 +6045,7 @@ function listaOrcFiltrada(){
     if(filtroOrc.venc==='vencendo'){ const v=validadeInfo(o); if(!v || v.dias<0 || v.dias>5) return false; }
     if(filtroOrc.venc==='vencidos'){ const v=validadeInfo(o); if(!v || v.dias>=0) return false; }
     if(!q) return true;
-    return [o.numero, nomeClienteOrc(o), o.obs, o.arquivadoOS, (buscarCli(o.clienteId)||{}).telefone]
+    return [o.numero, nomeClienteOrc(o), o.obs, o.arquivadoOS, statusOrc(o.status).label, (buscarCli(o.clienteId)||{}).telefone]
       .some(v=>String(v||'').toLowerCase().includes(q));
   }).sort((a,b)=>String(b.criadoEm||b.data||'').localeCompare(String(a.criadoEm||a.data||'')));
 }
@@ -6057,6 +6072,7 @@ function htmlOrcamentos(){
       ${stat('Em aberto', abertos.length, '📤')}
       ${stat('Valor em aberto', brl(valorAberto), '⏳')}
       ${stat('Aprovados', aprovados.length, '✅')}
+      ${stat('Aguardando entrega', orcs.filter(orcAguardandoEntrega).length, '🚚', orcs.some(orcAguardandoEntrega), 'data-act="orc-filtrar-entrega" title="Ver orçamentos aguardando entrega"')}
       ${stat('Valor aprovado', brl(valorAprov), '💰')}
       ${stat('Recusados', recusados.length, '❌')}
       ${stat('Vencendo / vencidos', orcamentosVencendo(5).length, '⏳', orcamentosVencendo(5).length>0)}
@@ -8610,6 +8626,7 @@ const STATUS_OS = [
   {id:'aberta',     label:'Aberta',        cor:'#2563eb'},
   {id:'andamento',  label:'Em andamento',  cor:'#f59e0b'},
   {id:'aguardando', label:'Aguardando cliente', cor:'#8b5cf6'},
+  {id:'aguardando_entrega', label:'Aguardando entrega', cor:'#0d9488'},
   {id:'aguardando_pagamento', label:'Aguardando pagamento', cor:'#ea580c'},
   {id:'vendida',    label:'Vendida',      cor:'#0d9488'},
   {id:'concluida',  label:'Concluída',     cor:'#10b981'},
@@ -8655,8 +8672,11 @@ function desarquivarTodasOS(){
   filtroOS.arquivadas = false;
   salvar(); render(); toast(`${arquivadas.length} ordem(ns) devolvida(s) para a lista. 📤`);
 }
-function badgeOS(id){ const s=statusOS(id); return `<span class="badge" style="--c:${s.cor}">${s.id==='aguardando_pagamento'?'💸 ':''}${s.label}</span>`; }
+function badgeOS(id){ const s=statusOS(id); return `<span class="badge" style="--c:${s.cor}">${s.id==='aguardando_pagamento'?'💸 ':s.id==='aguardando_entrega'?'🚚 ':''}${s.label}</span>`; }
 function osAguardandoPagamento(o){ return !!(o && o.status==='aguardando_pagamento'); }
+/* Já recebeu/separou, só falta entregar ao cliente (manual dele):
+   continua aberta na lista, não conta concluída e não arquiva. */
+function osAguardandoEntrega(o){ return !!(o && o.status==='aguardando_entrega'); }
 /* Boleto/faturamento vinculado à OS: só indicação, baixa continua manual. */
 function seloBoletoOS(os){
   if(!osAguardandoPagamento(os) || !(typeof souAdmin==='function'&&souAdmin())) return '';
@@ -8760,6 +8780,7 @@ function htmlOrdens(){
     ${stat('Ordens abertas', abertas.length, '🛠️')}
     ${stat('Concluídas', todas.filter(o=>o.status==='concluida'&&!osArquivada(o)).length, '✅')}
     ${stat('Aguardando pagamento', todas.filter(osAguardandoPagamento).length, '💸', todas.some(osAguardandoPagamento), 'data-act="os-filtrar-aguardando-pagamento" title="Ver ordens aguardando pagamento"')}
+    ${stat('Aguardando entrega', todas.filter(osAguardandoEntrega).length, '🚚', todas.some(osAguardandoEntrega), 'data-act="os-filtrar-aguardando-entrega" title="Ver ordens aguardando entrega"')}
     ${stat('Valor concluído', brl(valor), '💰')}
     ${stat('Vendas', vendidas.length, '🧾')}
     ${stat('Valor vendido', brl(vendidas.reduce((s,o)=>s+totalOS(o),0)), '💳')}
@@ -8781,7 +8802,7 @@ function htmlOrdens(){
   </div>
   ${filtroOS.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só ordens arquivadas (${arquivadasOS.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista. Relatórios e vínculos continuam contando.</p>`:''}
   <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px">
-    ${[['todas','Todas'],['abertas','Abertas'],['aguardando_pagamento','💸 Aguardando pagamento'],['vencer','Vencem hoje'],['vencidas','Vencidas'],['minhas','Minhas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroOS.rapido===id?'primary':''}" data-osr="${id}">${rot}</button>`).join('')}
+    ${[['todas','Todas'],['abertas','Abertas'],['aguardando_entrega','🚚 Aguardando entrega'],['aguardando_pagamento','💸 Aguardando pagamento'],['vencer','Vencem hoje'],['vencidas','Vencidas'],['minhas','Minhas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroOS.rapido===id?'primary':''}" data-osr="${id}">${rot}</button>`).join('')}
   </div>
   <div class="contagem" id="contOS"></div>
   <div class="tabela-wrap tabela-os-desktop"><table>
@@ -8808,6 +8829,7 @@ function listaOSFiltrada(){
     if(filtroOS.fornecedor && o.fornecedorId!==filtroOS.fornecedor) return false;
     if(filtroOS.rapido==='abertas' && ['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status)) return false;
     if(filtroOS.rapido==='aguardando_pagamento' && !osAguardandoPagamento(o)) return false;
+    if(filtroOS.rapido==='aguardando_entrega' && !osAguardandoEntrega(o)) return false;
     if(filtroOS.rapido==='vencidas'){
       if(!o.prazo) return false;
       if(o.prazo >= hoje) return false;
@@ -9744,7 +9766,7 @@ function enviarFollowupZap(id, ehCliente){
 }
 function acompanhamentoOrcPendente(o){
   const acompanhamento=o&&o.acompanhamento;
-  if(!acompanhamento||!acompanhamento.proximoContato||['aprovado','aguardando_pagamento','entregue','recusado','cancelado'].includes(o.status)) return false;
+  if(!acompanhamento||!acompanhamento.proximoContato||['aprovado','aguardando_pagamento','aguardando_entrega','entregue','recusado','cancelado'].includes(o.status)) return false;
   const dias=diasAte(acompanhamento.proximoContato);
   return Number.isFinite(dias)&&dias<=0;
 }
@@ -9961,8 +9983,11 @@ function ligarCatalogo(){
   renderFornecedores();
 }
 /* =========================================================
-   REQUISIÇÕES DE COMPRA (v123)
-   Fluxo: pendente → aprovada → em compra → comprada → recebida
+   REQUISIÇÕES DE COMPRA (v123, rótulo v124)
+   Fluxo: pendente → aprovada → em compra → aguardando entrega
+   → recebida. O id interno continua 'comprada' (dados já salvos
+   e sync intactos); só o rótulo ficou claro: já comprou, falta
+   o fornecedor entregar.
    (ou cancelada). Campos novos (fornecedorId, osId, prioridade,
    prazo, valorEstimado, arquivadaEm, estoqueLancadoEm) viajam no
    JSON do crm_state — sync sem coluna nova e sem quebrar dados
@@ -9975,7 +10000,7 @@ const STATUS_REQ_COMPRA = [
   {id:'pendente',  label:'Pendente',  cor:'#f59e0b'},
   {id:'aprovada',  label:'Aprovada',  cor:'#2563eb'},
   {id:'comprando', label:'Em compra', cor:'#8b5cf6'},
-  {id:'comprada',  label:'Comprada',  cor:'#0d9488'},
+  {id:'comprada',  label:'Aguardando entrega', cor:'#0d9488'},
   {id:'recebida',  label:'Recebida',  cor:'#10b981'},
   {id:'cancelada', label:'Cancelada', cor:'#ef4444'}
 ];
@@ -10017,8 +10042,12 @@ function seloPrazoReqCompra(r){
   if(!r||!r.prazo||!reqCompraAberta(r)) return '';
   const d = diasAte(r.prazo);
   if(d===null) return '';
-  if(d<0) return `<span class="selo vencido">⏰ prazo atrasado ${Math.abs(d)}d</span>`;
-  if(d===0) return `<span class="selo vence">⏰ prazo hoje</span>`;
+  if(d<0) return r.status==='comprada'
+    ? `<span class="selo vencido">🚚 entrega atrasada ${Math.abs(d)}d</span>`
+    : `<span class="selo vencido">⏰ prazo atrasado ${Math.abs(d)}d</span>`;
+  if(d===0) return r.status==='comprada'
+    ? `<span class="selo vence">🚚 entrega prevista hoje</span>`
+    : `<span class="selo vence">⏰ prazo hoje</span>`;
   if(d<=3) return `<span class="selo vence">⏰ prazo ${rotuloPrazo(r.prazo)}</span>`;
   return `<span class="selo info">📅 prazo ${fmtData(r.prazo)}</span>`;
 }
@@ -10130,6 +10159,7 @@ function listaReqCompraFiltrada(){
     if(!q) return true;
     const forn = nomeFornecedorReqCompra(r);
     const texto = [r.numero, r.solicitante, forn, rotuloOrdemReqCompra(r), statusReqCompra(r.status).label,
+      r.status==='comprada'?'comprada comprado aguardando entrega':'',
       r.prioridade==='urgente'?'urgente':'', ...itensReqCompra(r).map(i=>i.nome||i.desc||'')].join(' ');
     return semAcento(texto).includes(q);
   }).sort((a,b)=>{
@@ -10156,7 +10186,7 @@ function htmlRequisicoesCompra(){
   <div class="grid-stats">
     ${statReq('Pendentes', ativas.filter(r=>(r.status||'pendente')==='pendente').length, '🛒', 'pendente')}
     ${statReq('Aprovadas / em compra', ativas.filter(r=>['aprovada','comprando'].includes(r.status)).length, '🧾', 'andamento')}
-    ${statReq('Compradas (aguardando receber)', ativas.filter(r=>r.status==='comprada').length, '🚚', 'comprada')}
+    ${statReq('Aguardando entrega', ativas.filter(r=>r.status==='comprada').length, '🚚', 'comprada')}
     ${statReq('Recebidas', ativas.filter(r=>r.status==='recebida').length, '✅', 'recebida')}
     ${statReq('Urgentes / atrasadas', urgentes, '⏰', 'urgentes', urgentes>0)}
     ${admin?stat('Valor estimado em aberto', brl(valorAberto), '💰'):stat('Requisições', ativas.length, '📋')}
@@ -10174,7 +10204,7 @@ function htmlRequisicoesCompra(){
   </div>
   ${filtroReqCompra.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só requisições arquivadas (${arquivadas.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista.</p>`:''}
   <div class="toolbar" style="margin:-6px 0 12px;gap:8px">
-    ${[['todas','Todas'],['pendente','Pendentes'],['andamento','Aprovadas / em compra'],['comprada','Compradas'],['recebida','Recebidas'],['urgentes','⏰ Urgentes/atrasadas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroReqCompra.rapido===id?'primary':''}" data-req-rapido="${id}">${rot}</button>`).join('')}
+    ${[['todas','Todas'],['pendente','Pendentes'],['andamento','Aprovadas / em compra'],['comprada','🚚 Aguardando entrega'],['recebida','Recebidas'],['urgentes','⏰ Urgentes/atrasadas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroReqCompra.rapido===id?'primary':''}" data-req-rapido="${id}">${rot}</button>`).join('')}
   </div>
   <div class="contagem" id="contReqCompra" aria-live="polite"></div>
   <div class="tabela-wrap tabela-desktop">
@@ -17680,7 +17710,7 @@ function gerarXmlNFeOrc(id, opcoes){
   if(typeof souAdmin==='function' && !souAdmin()){ toast('Acesso somente do administrador.','erro'); return false; }
   const o = buscarOrc(id);
   if(!o){ toast('Orçamento não encontrado.','erro'); return false; }
-  const okStatus = ['aprovado','aguardando_pagamento','fechado','entregue','venda','concluida','concluída','convertido'];
+  const okStatus = ['aprovado','aguardando_pagamento','aguardando_entrega','fechado','entregue','venda','concluida','concluída','convertido'];
   if(!okStatus.includes(String(o.status||'').toLowerCase())){
     toast('Gere o XML apenas para orçamento aprovado ou aguardando pagamento.','erro'); return false;
   }
