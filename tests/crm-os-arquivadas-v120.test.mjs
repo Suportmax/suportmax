@@ -6,7 +6,7 @@ import test from 'node:test';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
-test('cache v120', () => assert.ok(sw.includes('suportmax-crm-v124')));
+test('cache v120', () => assert.ok(sw.includes('suportmax-crm-v125')));
 test('arquivar só concluída, campo arquivadaEm no JSON (sync sem coluna nova)', () => {
   assert.ok(app.includes("function osArquivada(o){ return !!(o && o.arquivadaEm); }"));
   assert.ok(app.includes("o.status==='concluida' && !osArquivada(o)"));

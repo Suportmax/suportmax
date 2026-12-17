@@ -2264,3 +2264,43 @@ button,a,input,select,textarea,label{touch-action:manipulation}
   .req-item-row input[data-campo="obs"]{grid-column:1/-2}
   .req-entrada-row{flex-wrap:wrap}
 }
+
+/* v125: auditoria mobile — nenhuma tela balança/corre pro lado.
+   Causa raiz: filhos de flex/grid sem min-width:0 não encolhem abaixo
+   do conteúdo (nome/e-mail longo empurrava o cartão e a página), e
+   texto sem espaço (e-mail) não quebrava. Correção geral, sem esconder
+   conteúdo: encolher + quebrar palavra longa onde ela aparece. */
+.app,.main,.view{min-width:0;max-width:100%}
+.view img,.modal img{max-width:100%}
+.contr-card .cc-top>*,.linha-lista>*,.prod-item>*,.registro-card-topo>*,
+.rel-secao-h>*,.card-b>*,.lanc-info,.prod-pick>*,.busca-resultados .br-main{min-width:0}
+.contr-card .nm,.contr-card .mt,.linha-lista .nm,.linha-lista .mt,
+.prod-item .nm,.prod-item .mt,.registro-card-topo .nm,.registro-card-topo .mt,
+.card-cli .nm,.card-cli .mt{overflow-wrap:anywhere}
+.prod-item>div{flex:1 1 auto}
+.linha-lista .end{flex:0 0 auto}
+@media(max-width:900px){
+  .contr-card,.cli-card,.registro-card{max-width:100%}
+  .cc-valor{white-space:normal;overflow-wrap:anywhere}
+  .rel-secao-h{flex-wrap:wrap}
+  .topbar .sub{max-width:100%}
+}
+.registro-card-topo>div:first-child{flex:1 1 auto}
+.registro-card-topo .vl-total{flex:0 0 auto;white-space:nowrap}
+.registro-card-topo>div:last-child{flex:0 1 auto;text-align:right}
+.registro-card-topo .badge,.registro-card-topo .selo{white-space:normal;text-align:center}
+.prod-item>div:first-child{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.registro-card-topo>div:last-child{flex:0 0 auto}
+.rel-secao-h{max-width:100%;overflow-wrap:anywhere}
+.rel-secao-h>span:first-child{flex:1 1 auto}
+.rel-secao-h{flex-wrap:nowrap}
+.rel-secao-h .rel-secao-seta{flex:0 0 auto}
+#toast{max-width:calc(100vw - 24px)}
+.toast{min-width:0;overflow-wrap:anywhere}
+.toast>*{min-width:0}
+@media(max-width:760px){
+  #toast{left:12px;right:12px;width:auto;max-width:none}
+  .toast{width:100%;max-width:100%;flex-wrap:wrap}
+}
+@keyframes slide{from{opacity:0}to{opacity:1}}
+@media(max-width:760px){.toast{animation:none}}

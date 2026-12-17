@@ -168,5 +168,5 @@ test('UI: botão ajuste fino, modal com opções, MEI/CRT e cache v93', () => {
   assert.ok(app.includes("filtroEstoque.filtro='zerado'"), 'depois filtra zerado para ajustar quantidades');
   assert.ok(app.includes('CRT (1=Simples Nacional/MEI)'));
   assert.ok(app.includes("['','MEI','Simples Nacional'"), 'MEI é opção em Dados');
-  assert.ok(sw.includes('suportmax-crm-v124'));
+  assert.ok(sw.includes('suportmax-crm-v125'));
 });
