@@ -2918,8 +2918,8 @@ function htmlPainel(){
     </div>
   </div>`:''}`;
 }
-function stat(lbl,val,ico,aviso){
-  return `<div class="stat ${aviso?'aviso':''}"><span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div></div>`;
+function stat(lbl,val,ico,aviso,attr){
+  return `<div class="stat ${aviso?'aviso':''} ${attr?'clicavel':''}" ${attr||''} ${attr?'role="button" tabindex="0"':''}><span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div></div>`;
 }
 function cartaoLigado(nome){
   const c = prefs().cartoes;
@@ -11924,7 +11924,7 @@ function linhaCentralRenovacao(c){
       <div class="mt">${esc(c.descricao||'')} · vence ${fmtData(c.proximoVenc)} ${seloVencContrato(c)} · ciclo ${rotuloCicloContrato(c)} · dia ${c.diaVenc==='ultimo'?'último do mês':c.diaVenc}${c.formaPagamento?' · '+esc(c.formaPagamento):''}${plano.reajusteDevido?` · <b>reajuste de ${c.reajustePct}% devido</b>`:''}${plano.ciclosAtrasados>1?` · ${plano.ciclosAtrasados} ciclos atrasados`:''}</div>
     </div>
     <div class="end">
-      <span class="vl-total">${brl(valorMensalContrato(c))}/mês</span>
+      ${souAdmin()?`<span class="vl-total">${brl(valorMensalContrato(c))}/mês</span>`:''}
       <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
         <button class="btn primary sm" data-act="cont-renovar" data-id="${esc(c.id)}">🔄 Renovar</button>
         <button class="btn ghost sm" data-act="cont-lembrete" data-id="${esc(c.id)}">💬 WhatsApp</button>
@@ -11943,7 +11943,7 @@ function linhaChecklistContrato(c, mes){
     <input type="checkbox" class="cont-check" data-cob-check="${esc(c.id)}" aria-label="Selecionar cobrança de ${esc(c.clienteNome||'')}">
     <div style="flex:1;min-width:0">
       <div class="nm">${esc(c.clienteNome||nomeClienteOrc(c)||'—')}</div>
-      <div class="mt">${esc(c.descricao||'')} · vence dia ${c.diaVenc==='ultimo'?'último':c.diaVenc} (${fmtData(vencimentoContratoNoMes(c,mes))}) · ${brl(valorCobrancaContrato(c))}${cicloMesesContrato(c)>1?' por ciclo':'/mês'}${c.formaPagamento?' · '+esc(c.formaPagamento):''}</div>
+      <div class="mt">${esc(c.descricao||'')} · vence dia ${c.diaVenc==='ultimo'?'último':c.diaVenc} (${fmtData(vencimentoContratoNoMes(c,mes))}) ${admin?' · '+brl(valorCobrancaContrato(c))+(cicloMesesContrato(c)>1?' por ciclo':'/mês'):''}${c.formaPagamento?' · '+esc(c.formaPagamento):''}</div>
       <div class="mt">Boleto: ${boletoTxt} · Recibo: ${chk.recibo?'<span class="selo ok">✅ gerado</span>':'<span class="selo">não gerado</span>'}${admin&&chk.pago?' · <span class="selo ok">pago</span>':admin&&chk.vencido?' · <span class="selo vencido">inadimplente</span>':''}</div>
     </div>
     <div class="end"><span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
@@ -11967,27 +11967,28 @@ function htmlContratos(){
 
   return `
   <div class="grid-stats">
-    ${stat('Contratos ativos', r.ativos, '🔁')}
-    ${stat('Receita mensal (MRR)', brl(r.mrr), '💵')}
-    ${stat('Receita anual est.', brl(r.anual), '📈')}
-    ${stat('Ticket médio', brl(r.ticket), '🎯')}
-    ${stat('Vencidos', r.vencidos, '🚨', r.vencidos>0)}
-    ${stat('Vencendo hoje', r.hoje, '⏰', r.hoje>0)}
-    ${stat('Vencendo em 7 dias', r.em7, '⏳', r.em7>0)}
-    ${stat('Vencendo em 30 dias', r.em30, '📅')}
+    ${stat('Contratos ativos', r.ativos, '🔁', false, 'data-contr-filtro="ativo:todos" title="Ver contratos ativos"')}
+    ${admin?stat('Receita mensal (MRR)', brl(r.mrr), '💵'):''}
+    ${admin?stat('Receita anual est.', brl(r.anual), '📈'):''}
+    ${admin?stat('Ticket médio', brl(r.ticket), '🎯'):''}
+    ${stat('Vencidos', r.vencidos, '🚨', r.vencidos>0, 'data-contr-filtro="ativo:vencidos" title="Filtrar vencidos"')}
+    ${stat('Vencendo hoje', r.hoje, '⏰', r.hoje>0, 'data-contr-filtro="ativo:0" title="Filtrar vencendo hoje"')}
+    ${stat('Vencendo em 7 dias', r.em7, '⏳', r.em7>0, 'data-contr-filtro="ativo:7" title="Filtrar próximos 7 dias"')}
+    ${stat('Vencendo em 30 dias', r.em30, '📅', false, 'data-contr-filtro="ativo:30" title="Filtrar próximos 30 dias"')}
+    ${stat('Pausados', pausados, '🟡', false, 'data-contr-filtro="pausado:todos" title="Ver pausados"')}
   </div>
 
   <div class="card" style="margin-bottom:16px">
     <div class="card-h"><h2>💰 Cobrança de ${esc(nomeMes)}</h2><span class="mini" style="margin-left:auto">Nada é cobrado ou enviado automaticamente — você confere e dispara.</span></div>
     <div class="card-b">
       <div class="grid-stats" style="margin-bottom:12px">
-        ${stat('A receber no mês', brl(r.aReceberMes), '🧾')}
+        ${admin?stat('A receber no mês', brl(r.aReceberMes), '🧾'):stat('Contratos no mês', ativos.length, '🧾')}
         ${admin?stat('Já cobrado (boletos)', brl(r.cobradoMes), '📨'):''}
         ${admin?stat('Recebido no mês', brl(r.recebidoMes), '✅'):''}
         ${admin?stat('Inadimplente (boletos vencidos)', brl(r.inadimplente), '🚨', r.inadimplente>0):''}
       </div>
       ${timeline.length?`<div class="mini" style="margin-bottom:6px"><b>Próximos vencimentos do mês:</b></div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">${timeline.map(x=>`<span class="selo info" title="${esc(x.contrato.descricao||'')}">${fmtData(x.data).slice(0,5)} · ${esc(x.contrato.clienteNome||'—')} · ${brl(valorCobrancaContrato(x.contrato))}</span>`).join('')}</div>`
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${timeline.map(x=>`<span class="selo info" title="${esc(x.contrato.descricao||'')}">${fmtData(x.data).slice(0,5)} · ${esc(x.contrato.clienteNome||'—')} ${admin?' · '+brl(valorCobrancaContrato(x.contrato)):''}</span>`).join('')}</div>`
       :'<p class="mini">Nenhum contrato ativo com vencimento neste mês.</p>'}
     </div>
   </div>
@@ -12053,6 +12054,17 @@ function idsSelecionadosContrato(attr){
   return [...document.querySelectorAll('input['+attr+']:checked')].map(x=>x.getAttribute(attr));
 }
 function ligarContratos(){
+  document.querySelectorAll('[data-contr-filtro]').forEach(el=>{
+    const aplicar=()=>{
+      const [status,venc]=String(el.getAttribute('data-contr-filtro')||'').split(':');
+      filtroContrato.status=status||'todos'; filtroContrato.venc=venc||'todos';
+      render();
+      const alvo=document.getElementById('buscaContrato');
+      if(alvo) alvo.scrollIntoView({behavior:'smooth',block:'start'});
+    };
+    el.addEventListener('click',aplicar);
+    el.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); aplicar(); } });
+  });
   const b = document.getElementById('buscaContrato');
   if(b) b.addEventListener('input', ()=>{ filtroContrato.busca=b.value; atualizarTabelaContrato(); });
   const f = document.getElementById('fStatusContrato');
@@ -12082,7 +12094,8 @@ function ligarContratos(){
   atualizarTabelaContrato();
 }
 function listaContratoFiltrada(){
-  const q = filtroContrato.busca.trim().toLowerCase();
+  const q = semAcento(filtroContrato.busca.trim().toLowerCase());
+  const qDig = q.replace(/\D/g,'');
   let l = (db.contratos||[]).filter(c=>{
     if(filtroContrato.status!=='todos' && c.status!==filtroContrato.status) return false;
     if(filtroContrato.venc!=='todos'){
@@ -12092,8 +12105,9 @@ function listaContratoFiltrada(){
     }
     if(!q) return true;
     const cl = buscarCli(c.clienteId);
-    return [c.clienteNome, c.descricao, cl&&cl.nome, cl&&cl.empresa, cl&&cl.telefone, cl&&cl.email]
-      .some(v=>String(v||'').toLowerCase().includes(q));
+    const campos = [c.clienteNome, c.descricao, cl&&cl.nome, cl&&cl.empresa, cl&&cl.telefone, cl&&cl.email];
+    return campos.some(v=>semAcento(String(v||'').toLowerCase()).includes(q))
+      || (qDig.length>=4 && campos.some(v=>String(v||'').replace(/\D/g,'').includes(qDig)));
   });
   const ordem = filtroContrato.ordem;
   l.sort((a,b)=>{
@@ -12120,7 +12134,7 @@ function tabelaContratoHTML(){
     return `<tr>
       <td><div class="nm">${esc(c.clienteNome||nomeClienteOrc(c)||'—')}</div><div class="mt">${c.inicio?'desde '+fmtData(c.inicio):''}${c.formaPagamento?' · '+esc(c.formaPagamento):''}</div></td>
       <td><div class="mt">${esc(c.descricao||'—')}</div>${c.renovacaoAutomatica?'<span class="selo info">🔁 renovação automática</span>':''}</td>
-      <td class="vl-total">${brl(valorMensalContrato(c))}<div class="mt">/mês${cicloMesesContrato(c)>1?' · '+brl(valorCobrancaContrato(c))+' no ciclo':''}</div></td>
+      <td class="vl-total">${souAdmin()?brl(valorMensalContrato(c))+'<div class="mt">/mês'+(cicloMesesContrato(c)>1?' · '+brl(valorCobrancaContrato(c))+' no ciclo':'')+'</div>':'—'}</td>
       <td>${rotuloCicloContrato(c)}<div class="mt">dia ${c.diaVenc==='ultimo'?'último do mês':c.diaVenc}${c.reajustePct>0?' · reajuste '+c.reajustePct+'%':''}</div></td>
       <td>${c.proximoVenc?`${fmtData(c.proximoVenc)} ${contratoAtivo(c)?seloVencContrato(c):''}`:'—'}${c.fimVigencia&&c.fimVigencia!==c.proximoVenc?`<div class="mt">fim vigência ${fmtData(c.fimVigencia)}</div>`:''}</td>
       <td><select class="filtro" aria-label="Status do contrato de ${esc(c.clienteNome||nomeClienteOrc(c)||'')}" style="min-width:130px;padding:6px 8px" data-act="cont-status" data-id="${esc(c.id)}">${STATUS_CONTRATO.map(([v,r])=>`<option value="${v}" ${c.status===v?'selected':''}>${r}</option>`).join('')}</select></td>
@@ -12146,7 +12160,7 @@ function cardContratoHTML(c){
         <div class="nm">${esc(c.clienteNome||nomeClienteOrc(c)||'—')}</div>
         <div class="mt">${esc(c.descricao||'—')}</div>
       </div>
-      <div class="cc-valor">${brl(valorMensalContrato(c))}<div class="cc-periodo">/mês</div></div>
+      ${souAdmin()?`<div class="cc-valor">${brl(valorMensalContrato(c))}<div class="cc-periodo">/mês</div></div>`:''}
     </div>
     <div class="cc-meta">
       ${statusContratoSelo(c.status)}
@@ -14656,7 +14670,7 @@ function atualizarPrecosCSV(texto){
    PWA — instalável no celular + OFFLINE REAL (service worker)
    ========================================================= */
 let promptInstalar = null;
-const CRM_VERSAO = 'v112';
+const CRM_VERSAO = 'v113';
 let pwaRecarregou = false;
 let pwaAtualizacaoPendente = false;
 let pwaUltimaChecagem = 0;

@@ -2125,3 +2125,8 @@ button.rel-bar-wrap{background:none;border:0;padding:0;font:inherit;cursor:point
 }
 .rel-secao p.mini{display:block;padding:8px 10px;margin-bottom:12px;line-height:1.5}
 body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
+
+/* v113 contratos: resumo clicável + alvos mobile */
+.stat.clicavel{cursor:pointer}
+.stat.clicavel:active{transform:scale(.98)}
+@media(max-width:700px){#buscaContrato,#fStatusContrato,#fVencContrato,#fOrdemContrato{font-size:16px;min-height:46px}.cont-linha .btn{min-height:46px}}
