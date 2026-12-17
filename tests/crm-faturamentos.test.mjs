@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v109'));
+  assert.ok(sw.includes('suportmax-crm-v110'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -345,7 +345,7 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   assert.ok(css.includes('word-break:break-all'), 'copia-e-cola quebrável dentro da margem');
 });
 
-test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v109', () => {
+test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, cache v110', () => {
   const acoes = extrair('acoesBoletoHTML');
   for (const t of ['bol-imprimir','🖨️ Imprimir','bol-pdf-zap','📄 Enviar PDF no WhatsApp','bol-pdf-baixar','⬇ Baixar PDF'])
     assert.ok(acoes.includes(t), 'ação no card/tabela: '+t);
@@ -369,7 +369,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v109'), 'cache v109');
+  assert.ok(sw.includes('suportmax-crm-v110'), 'cache v110');
 });
 
 test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {

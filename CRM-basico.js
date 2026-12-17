@@ -10890,6 +10890,40 @@ function iniciarOrcPublico(d){
    RELATÓRIOS
    ========================================================= */
 let relFiltro = { ini:'', fim:'', status:'todos', cliente:'todos' };
+/* Períodos rápidos dos Relatórios (celular): devolve {ini,fim} em ISO */
+function relPeriodoRapido(tipo, refISO){
+  const ref = refISO ? new Date(refISO+'T12:00:00') : new Date();
+  const iso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const hoje = iso(ref);
+  if(tipo==='este-mes') return { ini: iso(new Date(ref.getFullYear(), ref.getMonth(), 1)), fim: hoje };
+  if(tipo==='mes-passado') return { ini: iso(new Date(ref.getFullYear(), ref.getMonth()-1, 1)), fim: iso(new Date(ref.getFullYear(), ref.getMonth(), 0)) };
+  if(tipo==='30d'){ const d=new Date(ref); d.setDate(d.getDate()-29); return { ini: iso(d), fim: hoje }; }
+  if(tipo==='90d'){ const d=new Date(ref); d.setDate(d.getDate()-89); return { ini: iso(d), fim: hoje }; }
+  if(tipo==='ano') return { ini: ref.getFullYear()+'-01-01', fim: hoje };
+  return { ini:'', fim:'' };
+}
+function relPeriodoAtivo(){
+  for(const t of ['este-mes','mes-passado','30d','90d','ano','tudo']){
+    const r = relPeriodoRapido(t);
+    if((relFiltro.ini||'')===r.ini && (relFiltro.fim||'')===r.fim) return t;
+  }
+  return '';
+}
+/* Seções dos Relatórios recolhíveis no celular (desktop sempre aberto).
+   Guarda quais ele abriu para não fechar ao aplicar filtro. */
+const relSecoesAbertas = new Set(['rel-sec-faturamento']);
+function relSecao(id, titulo, corpo, abertaPadrao){
+  const aberta = relSecoesAbertas.has(id);
+  return `<section class="op-card rel-secao${aberta?' aberta':''}" id="${id}">
+    <button type="button" class="rel-secao-h" data-rel-secao="${id}" aria-expanded="${aberta?'true':'false'}">
+      <span>${titulo}</span><span class="rel-secao-seta" aria-hidden="true">▾</span>
+    </button>
+    <div class="rel-secao-corpo">${corpo}</div>
+  </section>`;
+}
+function statRel(lbl, val, ico, secao, aviso){
+  return `<button type="button" class="stat stat-link rel-stat${aviso?' aviso':''}" data-rel-ir="${secao}" title="Ver seção"><span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div></button>`;
+}
 
 function relOrcamentosFiltrados(){
   const { ini, fim, status, cliente } = relFiltro;
@@ -12647,6 +12681,7 @@ function menuMensagens(ctx){
 }
 
 function htmlRelatorios(){
+  const admin = souAdmin();
   const os = relOrcamentosFiltrados();
   const todos = listaOrcamentos();
   /* vendas realizadas a partir das Ordens de Serviço (Ordens de serviço -> Vender) */
@@ -12762,69 +12797,79 @@ function htmlRelatorios(){
   const clientes = db.clientes.slice().sort(ordenarPorNome);
   const opcoesCliente = ['<option value="todos">Todos os clientes</option>', ...clientes.map(c=>`<option value="${c.id}" ${relFiltro.cliente===c.id?'selected':''}>${esc(c.nome)}</option>`)].join('');
 
+  const periodoAtivo = relPeriodoAtivo();
+  const chip = (tipo, rotulo)=>`<button type="button" class="rel-chip${periodoAtivo===tipo?' ativo':''}" data-rel-periodo="${tipo}" aria-pressed="${periodoAtivo===tipo?'true':'false'}">${rotulo}</button>`;
+  const rotuloMes = m=>{ const [mes,ano]=String(m.label).split('/'); return `${mes}<span class="rel-bar-ano">/${ano||''}</span>`; };
+  const barra = (m, valor, cls, detalhe)=>`
+      <button type="button" class="rel-bar-wrap" data-rel-bar="${esc(detalhe)}" title="${esc(detalhe)}" aria-label="${esc(detalhe)}">
+        <span class="rel-bar ${cls}" style="height:${Math.max(2, Math.round(Math.abs(valor)/Math.max(1,cls?maiorLucro:maiorMes)*100))}%"></span>
+        <span class="rel-bar-lbl">${rotuloMes(m)}</span>
+      </button>`;
+
   return `
+  <div class="rel-chips" role="group" aria-label="Período rápido">
+    ${chip('este-mes','Este mês')}${chip('mes-passado','Mês passado')}${chip('30d','30 dias')}${chip('90d','90 dias')}${chip('ano','Este ano')}${chip('tudo','Tudo')}
+  </div>
   <div class="rel-filtros">
     <div class="campo"><label>De</label><input type="date" id="relIni" value="${esc(relFiltro.ini||'')}"></div>
     <div class="campo"><label>Até</label><input type="date" id="relFim" value="${esc(relFiltro.fim||'')}"></div>
     <div class="campo"><label>Status</label><select id="relStatus">${opcoesStatus}</select></div>
     <div class="campo"><label>Cliente</label><select id="relCliente">${opcoesCliente}</select></div>
-    <div class="campo" style="justify-content:flex-end"><div style="display:flex;gap:8px">
-      <button class="btn ghost sm" data-act="rel-limpar">Limpar</button>
-      <button class="btn primary sm" data-act="rel-aplicar">Aplicar</button>
-    </div></div>
+    <div class="campo rel-filtro-limpar"><button class="btn ghost" data-act="rel-limpar" type="button">Limpar filtros</button></div>
   </div>
-  <div class="rel-acoes">
-    <button class="btn ghost sm" data-act="rel-print">🖨️ PDF / Imprimir</button>
-    <button class="btn ghost sm" data-act="rel-csv">⬇ Exportar CSV</button>
+  ${admin?`<div class="rel-acoes">
+    <button class="btn ghost" data-act="rel-print" type="button">🖨️ PDF / Imprimir</button>
+    <button class="btn ghost" data-act="rel-csv" type="button">⬇ Exportar CSV</button>
+  </div>`:''}
+
+  <div class="grid-stats rel-stats">
+    ${statRel('Orçamentos no filtro', os.length, '🧾', 'rel-sec-orcamentos')}
+    ${statRel('Vendas (OS)', vendas.length, '🛠️', 'rel-sec-vendas')}
+    ${admin?statRel('Valor total', brl(total), '💰', 'rel-sec-faturamento'):''}
+    ${statRel('Aprovados', aprov.length, '✅', 'rel-sec-status')}
+    ${admin?statRel('Faturamento aprovado', brl(totalAprov), '📈', 'rel-sec-faturamento'):''}
+    ${admin?statRel('Ticket médio (aprov.)', brl(ticket), '🎯', 'rel-sec-faturamento'):''}
+    ${statRel('Taxa de aprovação', taxa+'%', '📊', 'rel-sec-status')}
   </div>
 
-  <div class="grid-stats">
-    ${stat('Orçamentos no filtro', os.length, '🧾')}
-    ${stat('Vendas (OS)', vendas.length, '🛠️')}
-    ${stat('Valor total', brl(total), '💰')}
-    ${stat('Aprovados', aprov.length, '✅')}
-    ${stat('Faturamento aprovado', brl(totalAprov), '📈')}
-    ${stat('Ticket médio (aprov.)', brl(ticket), '🎯')}
-    ${stat('Taxa de aprovação', taxa+'%', '📊')}
-  </div>
+  ${admin?relSecao('rel-sec-faturamento','📈 Faturamento por mês', `
+    <p class="mini">Orçamentos aprovados + vendas das OS. Toque numa barra para ver o valor.</p>
+    ${mesesArr.some(m=>m.valor>0) ? `<div class="rel-chart">${mesesArr.map(m=>barra(m, m.valor, '', `${m.label}: ${brl(m.valor)} (${m.qtd} venda${m.qtd===1?'':'s'})`)).join('')}</div>
+      <div class="rel-chart-info" data-rel-chart-info>Total no período: <b>${brl(mesesArr.reduce((s,m)=>s+m.valor,0))}</b></div>`
+    : `<div class="vazio"><span class="big">📈</span>Nenhuma venda no período.<br>Aprove orçamentos ou registre vendas em Ordens de serviço.</div>`}`):''}
 
-  <div class="op-card" style="margin-bottom:16px">
-    <h4>📈 Faturamento por mês (orçamentos aprovados + vendas das OS)</h4>
-    ${maiorMes>0 ? `<div class="rel-chart">${mesesArr.map(m=>`
-      <div class="rel-bar-wrap" title="${m.label}: ${brl(m.valor)} (${m.qtd})">
-        <div class="rel-bar" style="height:${Math.max(2, Math.round(m.valor/maiorMes*100))}%"></div>
-        <span class="rel-bar-lbl">${m.label}</span>
-      </div>`).join('')}</div>
-      <div class="rel-chart-base">Total no período: <b>${brl(mesesArr.reduce((s,m)=>s+m.valor,0))}</b></div>`
-    : `<div class="vazio"><span class="big">📈</span>Nenhuma venda no período.<br>Aprove orçamentos ou registre vendas em Ordens de serviço.</div>`}
-  </div>
-
-  <div class="op-card" style="margin-bottom:16px">
-    <h4>💵 Lucro real por mês (faturamento − custo)</h4>
+  ${admin?relSecao('rel-sec-lucro','💵 Lucro real por mês', `
+    <p class="mini">Faturamento − custo dos itens. Toque numa barra para ver o valor.</p>
     ${!temCusto
-      ? `<div class="vazio"><span class="big">💰</span>Cadastre o <b>custo</b> dos itens no <b>Catálogo</b> para ver o lucro real.<br>Enquanto isso, o gráfico abaixo fica zerado.</div>`
+      ? `<div class="vazio"><span class="big">💰</span>Cadastre o <b>custo</b> dos itens no <b>Catálogo</b> para ver o lucro real.</div>`
       : (maiorLucro>1
-        ? `<div class="rel-chart">${lucroArr.map(m=>{
-            const h = Math.max(2, Math.round(Math.abs(m.lucro)/maiorLucro*100));
-            const cls = m.lucro>=0 ? 'rel-bar lucro-pos' : 'rel-bar lucro-neg';
-            return `<div class="rel-bar-wrap" title="${m.label}: lucro ${brl(m.lucro)} (receita ${brl(m.receita)} · custo ${brl(m.custo)})">
-              <div class="${cls}" style="height:${h}%"></div>
-              <span class="rel-bar-lbl">${m.label}</span>
-            </div>`;
-          }).join('')}</div>
+        ? `<div class="rel-chart">${lucroArr.map(m=>barra(m, m.lucro, m.lucro>=0?'lucro-pos':'lucro-neg', `${m.label}: lucro ${brl(m.lucro)} (receita ${brl(m.receita)} · custo ${brl(m.custo)})`)).join('')}</div>
+          <div class="rel-chart-info" data-rel-chart-info>Lucro no período: <b style="color:${totalLucroPeriodo>=0?'#15803d':'#b91c1c'}">${brl(totalLucroPeriodo)}</b></div>
           <div class="rel-lista" style="margin-top:12px">
             <div class="rel-linha"><span class="rel-nome">Receita no período</span><b class="rel-valor">${brl(totalReceitaPeriodo)}</b></div>
             <div class="rel-linha"><span class="rel-nome">Custo no período</span><b class="rel-valor">${brl(totalCustoPeriodo)}</b></div>
             <div class="rel-linha"><span class="rel-nome"><b>Lucro no período</b></span><b class="rel-valor" style="color:${totalLucroPeriodo>=0?'#15803d':'#b91c1c'}">${brl(totalLucroPeriodo)}</b></div>
             <div class="rel-linha"><span class="rel-nome">Margem média</span><b class="rel-valor">${margemPeriodo.toFixed(1)}%</b></div>
           </div>`
-        : `<div class="vazio"><span class="big">💵</span>Sem vendas no período.</div>`)}
-  </div>
+        : `<div class="vazio"><span class="big">💵</span>Sem vendas no período.</div>`)}`):''}
 
-  <div class="op-card" style="margin-bottom:16px">
-    <h4>🛠️ Resultado estimado por ordem de serviço</h4>
+  ${admin?relSecao('rel-sec-os','🛠️ Resultado estimado por ordem de serviço', `
     <p class="mini">Valor da OS menos o custo dos itens conforme o Catálogo. Itens sem custo cadastrado são considerados com custo zero; não inclui despesas gerais.</p>
-    ${ordensComLucro.length?`<div class="tabela-wrap"><table>
+    ${ordensComLucro.length?`
+    <div class="rel-os-cards">${ordensComLucro.map(o=>{
+        const custo=custoOS(o), valor=(o.status==='vendida'?valorVendaOS(o):totalOS(o)), resultado=valor-custo;
+        return `<div class="rel-os-card">
+          <div class="rel-os-topo"><b>${esc(o.numero||'—')}</b><span class="badge" style="--c:${o.status==='vendida'?'#15803d':'#2563eb'}">${o.status==='vendida'?'Vendida':'Concluída'}</span></div>
+          <div class="rel-os-cliente">${esc(nomeClienteOrdem(o))}</div>
+          <div class="rel-os-linhas">
+            <span>Data</span><b>${fmtData(dataVendaOS(o))}</b>
+            <span>Valor da OS</span><b>${brl(valor)}</b>
+            <span>Custo dos itens</span><b>${brl(custo)}</b>
+            <span>Resultado estimado</span><b style="color:${resultado>=0?'#15803d':'#b91c1c'}">${brl(resultado)}</b>
+          </div>
+        </div>`;
+      }).join('')}</div>
+    <div class="tabela-wrap rel-os-tabela"><table>
       <thead><tr><th>Ordem</th><th>Data</th><th>Cliente</th><th>Valor da OS</th><th>Custo dos itens</th><th>Resultado estimado</th></tr></thead>
       <tbody>${ordensComLucro.map(o=>{
         const custo=custoOS(o), resultado=(o.status==='vendida'?valorVendaOS(o):totalOS(o))-custo;
@@ -12837,59 +12882,51 @@ function htmlRelatorios(){
           <td class="vl-total" style="color:${resultado>=0?'#15803d':'#b91c1c'}">${brl(resultado)}</td>
         </tr>`;
       }).join('')}</tbody>
-    </table></div>`:`<div class="vazio"><span class="big">🛠️</span>Nenhuma ordem concluída ou vendida no período selecionado.</div>`}
-  </div>
+    </table></div>`:`<div class="vazio"><span class="big">🛠️</span>Nenhuma ordem concluída ou vendida no período selecionado.</div>`}`):''}
 
-  <div class="op-card" style="margin-bottom:16px">
-    <h4>🧾 Vendas das Ordens de Serviço</h4>
+  ${relSecao('rel-sec-vendas','🧾 Vendas das Ordens de Serviço', `
     ${vendas.length ? `
       <div class="rel-lista">
         <div class="rel-linha">
           <span class="rel-nome"><b>Total vendido</b> (${vendas.length} venda${vendas.length>1?'s':''})</span>
-          <b class="rel-valor" style="color:#15803d">${brl(totalVendas)}</b>
+          ${admin?`<b class="rel-valor" style="color:#15803d">${brl(totalVendas)}</b>`:''}
         </div>
         ${vendasPorClienteArr.map(c=>`
           <div class="rel-linha">
             <span class="rel-nome">${esc(c.nome)}</span>
             <span class="rel-qtd">${c.qtd} venda${c.qtd>1?'s':''}</span>
-            <b class="rel-valor">${brl(c.valor)}</b>
+            ${admin?`<b class="rel-valor">${brl(c.valor)}</b>`:''}
           </div>`).join('')}
       </div>`
-    : `<div class="vazio"><span class="big">🧾</span>Nenhuma venda de OS no período selecionado.<br>Em <b>Ordens de serviço</b>, use <b>Vender</b> para registrar a venda.</div>`}
-  </div>
+    : `<div class="vazio"><span class="big">🧾</span>Nenhuma venda de OS no período selecionado.<br>Em <b>Ordens de serviço</b>, use <b>Vender</b> para registrar a venda.</div>`}`)}
 
   <div class="rel-duas">
-    <div class="op-card">
-      <h4>🏆 Ranking de itens e serviços</h4>
+    ${relSecao('rel-sec-ranking','🏆 Ranking de itens e serviços', `
       ${ranking.length ? `<div class="rel-lista">${ranking.map((p,ix)=>`
         <div class="rel-linha">
           <span class="rel-pos">${ix+1}</span>
           <span class="rel-nome">${esc(p.nome)}</span>
           <span class="rel-qtd">${p.qtd} un</span>
-          <b class="rel-valor">${brl(p.valor)}</b>
+          ${admin?`<b class="rel-valor">${brl(p.valor)}</b>`:''}
         </div>`).join('')}</div>`
-      : `<div class="vazio"><span class="big">🏆</span>Sem itens no período.</div>`}
-    </div>
+      : `<div class="vazio"><span class="big">🏆</span>Sem itens no período.</div>`}`)}
 
-    <div class="op-card">
-      <h4>📊 Resumo por status</h4>
+    ${relSecao('rel-sec-status','📊 Resumo por status', `
       <div class="rel-lista">${porStatus.map(s=>`
         <div class="rel-linha">
           <span class="badge" style="--c:${s.cor}">${s.label}</span>
           <span class="rel-nome"></span>
           <span class="rel-qtd">${s.qtd} orç.</span>
-          <b class="rel-valor">${brl(s.valor)}</b>
-        </div>`).join('')}</div>
-    </div>
+          ${admin?`<b class="rel-valor">${brl(s.valor)}</b>`:''}
+        </div>`).join('')}</div>`)}
   </div>
 
   <div class="rel-duas">
-    <div class="op-card">
-      <h4>💰 Comissão e meta</h4>
+    ${admin?relSecao('rel-sec-meta','💰 Comissão e meta', `
       <div class="form-grid" style="gap:10px">
-        <div class="campo"><label>Comissão (% sobre aprovados)</label><input type="number" id="metaComissao" min="0" max="100" step="0.1" value="${comissaoPct}"></div>
-        <div class="campo"><label>Meta de faturamento do mês (R$)</label><input type="number" id="metaValor" min="0" step="0.01" value="${metaMensal}"></div>
-        <div class="campo full"><button class="btn primary sm" data-act="rel-meta" type="button">💾 Salvar comissão e meta</button></div>
+        <div class="campo"><label>Comissão (% sobre aprovados)</label><input type="number" inputmode="decimal" id="metaComissao" min="0" max="100" step="0.1" value="${comissaoPct}"></div>
+        <div class="campo"><label>Meta de faturamento do mês (R$)</label><input type="number" inputmode="decimal" id="metaValor" min="0" step="0.01" value="${metaMensal}"></div>
+        <div class="campo full"><button class="btn primary" data-act="rel-meta" type="button">💾 Salvar comissão e meta</button></div>
       </div>
       <div class="rel-lista" style="margin-top:8px">
         <div class="rel-linha"><span class="rel-nome">Comissão sobre aprovados no filtro</span><b class="rel-valor">${brl(valorComissao)}</b></div>
@@ -12897,54 +12934,92 @@ function htmlRelatorios(){
       </div>
       ${metaMensal>0?`<div style="font-size:12.5px;color:var(--suave);margin-top:6px">Meta: ${brl(metaMensal)} · ${metaPct}% atingido</div>
         <div class="meta-barra"><i style="width:${metaPct}%"></i></div>`
-        :`<div style="font-size:12.5px;color:var(--suave);margin-top:6px">Defina uma meta para acompanhar o progresso do mês.</div>`}
-    </div>
+        :`<div style="font-size:12.5px;color:var(--suave);margin-top:6px">Defina uma meta para acompanhar o progresso do mês.</div>`}`):''}
 
-    <div class="op-card">
-      <h4>⏳ Orçamentos vencendo / vencidos</h4>
+    ${relSecao('rel-sec-vencendo','⏳ Orçamentos vencendo / vencidos', `
       ${(()=>{ const v = orcamentosVencendo(5); return v.length ? `<div class="rel-lista">${v.slice(0,8).map(o=>`
         <div class="rel-linha">
           <span class="rel-nome">${esc(o.numero||'')} · ${esc(nomeClienteOrc(o))}</span>
           ${seloValidade(o)}
-          <b class="rel-valor">${brl(totalOrc(o))}</b>
-        </div>`).join('')}</div>` : `<div class="vazio"><span class="big">✅</span>Nenhum orçamento vencendo nos próximos dias.</div>`; })()}
-    </div>
+          ${admin?`<b class="rel-valor">${brl(totalOrc(o))}</b>`:''}
+        </div>`).join('')}</div>` : `<div class="vazio"><span class="big">✅</span>Nenhum orçamento vencendo nos próximos dias.</div>`; })()}`)}
   </div>
 
-  <div class="op-card" style="margin-top:16px">
-    <h4>🧾 Orçamentos do período (${os.length})</h4>
+  ${relSecao('rel-sec-orcamentos',`🧾 Orçamentos do período (${os.length})`, `
     ${os.length ? `<div class="rel-lista">${os.slice().sort((a,b)=>String(b.data).localeCompare(String(a.data))).map(o=>`
       <div class="rel-linha">
         <span class="rel-nome">${esc(o.numero||'')} · ${esc(nomeClienteOrc(o))}</span>
         <span class="rel-qtd">${fmtData(o.data)}</span>
         ${badgeOrc(o.status)}
-        <b class="rel-valor">${brl(totalOrc(o))}</b>
+        ${admin?`<b class="rel-valor">${brl(totalOrc(o))}</b>`:''}
       </div>`).join('')}</div>`
-    : `<div class="vazio"><span class="big">🧾</span>Nenhum orçamento no período.</div>`}
-  </div>
+    : `<div class="vazio"><span class="big">🧾</span>Nenhum orçamento no período.</div>`}`)}
 
   <div class="nota-rodape">
-    <b>Como usar:</b> filtre por período, status ou cliente e use <b>PDF / Imprimir</b> para gerar um relatório ou <b>CSV</b> para abrir no Excel/Google Sheets.
+    <b>Como usar:</b> toque num período ou filtre por status/cliente${admin?' e use <b>PDF / Imprimir</b> para gerar um relatório ou <b>CSV</b> para abrir no Excel/Google Sheets':''}. No celular, toque no título de cada seção para abrir ou fechar.
   </div>`;
 }
-
 function ligarRelatorios(){
   const ini = document.getElementById('relIni');
   const fim = document.getElementById('relFim');
   const st = document.getElementById('relStatus');
   const cl = document.getElementById('relCliente');
-
-  document.querySelector('[data-act="rel-aplicar"]').onclick = ()=>{
-    relFiltro.ini = ini.value; relFiltro.fim = fim.value;
-    relFiltro.status = st.value; relFiltro.cliente = cl.value;
+  const aplicar = ()=>{
+    relFiltro.ini = ini ? ini.value : ''; relFiltro.fim = fim ? fim.value : '';
+    relFiltro.status = st ? st.value : 'todos'; relFiltro.cliente = cl ? cl.value : 'todos';
     render();
   };
-  document.querySelector('[data-act="rel-limpar"]').onclick = ()=>{
+  [ini, fim, st, cl].forEach(el=>{ if(el) el.onchange = aplicar; });
+  document.querySelectorAll('[data-rel-periodo]').forEach(b=>{
+    b.onclick = ()=>{
+      const r = relPeriodoRapido(b.dataset.relPeriodo);
+      relFiltro.ini = r.ini; relFiltro.fim = r.fim;
+      render();
+    };
+  });
+  const bLimpar = document.querySelector('[data-act="rel-limpar"]');
+  if(bLimpar) bLimpar.onclick = ()=>{
     relFiltro = { ini:'', fim:'', status:'todos', cliente:'todos' };
     render();
   };
-  document.querySelector('[data-act="rel-print"]').onclick = imprimirRelatorio;
-  document.querySelector('[data-act="rel-csv"]').onclick = exportarRelatorioCSV;
+  const bPrint = document.querySelector('[data-act="rel-print"]');
+  if(bPrint) bPrint.onclick = imprimirRelatorio;
+  const bCsv = document.querySelector('[data-act="rel-csv"]');
+  if(bCsv) bCsv.onclick = exportarRelatorioCSV;
+  /* Seções recolhíveis (o recolher só vale no celular, via CSS) */
+  document.querySelectorAll('[data-rel-secao]').forEach(b=>{
+    b.onclick = ()=>{
+      const id = b.dataset.relSecao;
+      const sec = document.getElementById(id);
+      if(!sec) return;
+      const aberta = sec.classList.toggle('aberta');
+      if(aberta) relSecoesAbertas.add(id); else relSecoesAbertas.delete(id);
+      b.setAttribute('aria-expanded', aberta?'true':'false');
+    };
+  });
+  /* KPI toca e rola até a seção (abrindo se estiver recolhida) */
+  document.querySelectorAll('[data-rel-ir]').forEach(b=>{
+    b.onclick = ()=>{
+      const sec = document.getElementById(b.dataset.relIr);
+      if(!sec) return;
+      if(!sec.classList.contains('aberta')){
+        sec.classList.add('aberta'); relSecoesAbertas.add(sec.id);
+        const h = sec.querySelector('[data-rel-secao]');
+        if(h) h.setAttribute('aria-expanded','true');
+      }
+      sec.scrollIntoView({behavior:'smooth', block:'start'});
+    };
+  });
+  /* Toque na barra do gráfico mostra o valor (celular não tem hover) */
+  document.querySelectorAll('[data-rel-bar]').forEach(b=>{
+    b.onclick = ()=>{
+      const sec = b.closest('.rel-secao');
+      const info = sec ? sec.querySelector('[data-rel-chart-info]') : null;
+      if(info) info.innerHTML = '<b>'+esc(b.dataset.relBar)+'</b>';
+      sec && sec.querySelectorAll('.rel-bar-wrap.ativa').forEach(x=>x.classList.remove('ativa'));
+      b.classList.add('ativa');
+    };
+  });
   const bMeta = document.querySelector('[data-act="rel-meta"]');
   if(bMeta) bMeta.onclick = ()=>{
     db.meta = db.meta || {};
@@ -12967,6 +13042,7 @@ function resumoRelatorio(){
     taxa: os.length ? Math.round(aprov.length/os.length*100) : 0 };
 }
 function imprimirRelatorio(){
+  if(!souAdmin()){ toast('Relatório com valores é só do administrador.','erro'); return; }
   const { os, vendas, total, totalVendas, aprov, totalAprov, ticket, taxa } = resumoRelatorio();
   const em = db.emissor || emissorVazio();
   const periodo = (relFiltro.ini||relFiltro.fim)
@@ -13029,6 +13105,7 @@ function imprimirRelatorio(){
   setTimeout(limpar, 1500);
 }
 function exportarRelatorioCSV(){
+  if(!souAdmin()){ toast('Exportar com valores é só do administrador.','erro'); return; }
   const { os, vendas } = resumoRelatorio();
   if(!os.length && !vendas.length){ toast('Nenhum orçamento ou venda no período para exportar.','erro'); return; }
   const linhas = [];
