@@ -73,7 +73,7 @@ test('monthly contract receipts include the selected company, service, and perio
   };
 
   runInNewContext(
-    `${getFunction('textoCompetenciaRecibo')}\n${getFunction('reciboMensalContratoHTML')}\n` +
+    `${getFunction('textoCabecalho')}\n${getFunction('textoCompetenciaRecibo')}\n${getFunction('reciboMensalContratoHTML')}\n` +
       `globalThis.resultado = reciboMensalContratoHTML(` +
       `{ id: 'contrato-123456', clienteId: 'cliente-1', descricao: 'Suporte mensal' }, ` +
       `{ competencia: '2026-12', dataPagamento: '2026-12-10', valor: 1500, forma: 'Pix' });`,
@@ -259,7 +259,7 @@ test('quotation PDF contains client, item, and total details', () => {
     nfDe: () => null
   };
   runInNewContext(
-    `${getFunction('dataBahiaISO')}\n${getFunction('mensagemFestasAtiva')}\n${getFunction('gerarPdfOrc')}\n` +
+    `${getFunction('textoCabecalho')}\n${getFunction('dataBahiaISO')}\n${getFunction('mensagemFestasAtiva')}\n${getFunction('gerarPdfOrc')}\n` +
       `globalThis.resultado = gerarPdfOrc({numero:'ORC-001',data:'2026-12-10',clienteId:'cli-1',itens:[{desc:'Suporte técnico',qtd:1,un:'UN',unit:120}]});`,
     context
   );

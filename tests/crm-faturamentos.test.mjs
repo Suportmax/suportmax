@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v114'));
+  assert.ok(sw.includes('suportmax-crm-v115'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -308,7 +308,7 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   ctx.qrDataURI = () => 'data:image/svg+xml,QR';
   ctx.buscarCli = () => null;
   const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto',
-    'chavePixFormatada','identificacaoBoleto','nomeArquivoCobrancaBoleto','docCobrancaBoletoHTML'].map(extrair).join('\n');
+    'textoCabecalho','chavePixFormatada','identificacaoBoleto','nomeArquivoCobrancaBoleto','docCobrancaBoletoHTML'].map(extrair).join('\n');
   runInNewContext(codigo + `
     globalThis.__com = docCobrancaBoletoHTML({id:'b1', cliente:'Condomínio Alphaville', descricao:'Monitoramento mensal',
       valor:1234.56, vencimento:'2026-12-20', emissao:'2026-12-01', nossoNumero:'12345678',
@@ -369,7 +369,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v114'), 'cache v110');
+  assert.ok(sw.includes('suportmax-crm-v115'), 'cache v110');
 });
 
 test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {

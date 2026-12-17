@@ -1714,6 +1714,27 @@ async function iniciarNuvem(){
 
 /* ---------- Utilidades ---------- */
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+/* Cabeçalho de documento: e-mail sempre minúsculo e texto cadastrado em
+   caixa alta vira caixa normal (preserva UF/siglas), para não gritar ao
+   lado da logo. */
+function textoCabecalho(v){
+  const t=String(v==null?'':v).trim();
+  if(!t) return '';
+  if(t.includes('@')) return t.toLowerCase();
+  const letras=t.replace(/[^A-Za-zÀ-ÿ]/g,'');
+  if(!letras || letras!==letras.toUpperCase()) return t;
+  const siglas=new Set(['BA','SP','RJ','MG','PE','CE','PR','SC','RS','GO','DF','ES','PA','MA','PB','RN','AL','SE','PI','MT','MS','RO','TO','AC','AP','AM','RR','CNPJ','CPF','LTDA','ME','EPP','TI','OS','NF','CEP','II','III','IV']);
+  const minusculas=new Set(['da','de','do','das','dos','e','em','a','o','ao','à']);
+  return t.toLowerCase().split(/(\s+|[-/])/).map((parte,i,arr)=>{
+    if(!/[a-zà-ÿ]/.test(parte)) return parte;
+    const up=parte.toUpperCase();
+    if(siglas.has(up)) return up;
+    if(i>0 && minusculas.has(parte)) return parte;
+    return parte.charAt(0).toUpperCase()+parte.slice(1);
+  }).join('');
+}
+
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 const logDbg = (...args)=>{ try{ if(typeof location!=='undefined' && location.search.includes('debug=1')) console.log('[DBG]', ...args); }catch(e){} };
 function hojeISO(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
@@ -6736,10 +6757,10 @@ function orcDocHTML(o){
       <div class="orc-head-left">
         <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="orc-emp">
-          <div class="orc-emp-nome">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
-          ${em.endereco?`<div class="orc-emp-info">${esc(em.endereco)}</div>`:''}
+          <div class="orc-emp-nome">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
+          ${em.endereco?`<div class="orc-emp-info">${esc(textoCabecalho(em.endereco))}</div>`:''}
           ${em.telefone?`<div class="orc-emp-info">Tel.: ${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
+          ${em.email?`<div class="orc-emp-info">${esc(textoCabecalho(em.email))}</div>`:''}
           ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:''}
           ${!temEm?`<div class="orc-emp-info" style="color:#64748b">Preencha seus dados na aba Dados</div>`:''}
         </div>
@@ -6957,7 +6978,7 @@ function reciboHTML(o){
   return `
   <div class="recibo">
     <div class="rc-topo">
-      <div><div class="rc-emp">${esc(em.nome||MARCA_NOME)}</div>
+      <div><div class="rc-emp">${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div>
         <div class="rc-emp-info">${[em.doc,em.telefone,em.email].filter(Boolean).map(esc).join(' · ')}</div></div>
       <div class="rc-valor"><div class="rc-lbl">Valor</div><div class="rc-num">${brl(total)}</div></div>
     </div>
@@ -6968,7 +6989,7 @@ function reciboHTML(o){
     <p class="rc-txt"><b>Forma de pagamento:</b> ${linhasPg}</p>
     ${o.obs?`<p class="rc-txt"><b>Observações:</b> ${esc(o.obs)}</p>`:''}
     <p class="rc-local">${new Date().toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'})}</p>
-    <div class="rc-assin"><div>${esc(em.nome||MARCA_NOME)}</div></div>
+    <div class="rc-assin"><div>${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div></div>
   </div>`;
 }
 function imprimirRecibo(id){
@@ -7238,18 +7259,18 @@ function gerarPdfOrc(o){
      à direita, linha azul embaixo (igual ao .orc-head). */
   function cabecalho(titulo,numero,datas,selo){
     const yTopo=y, largDir=58, xDir=x1-largDir;
-    const largLogo=26, altLogo=largLogo*248/600;
+    const largLogo=40, altLogo=largLogo*248/600;
     let temLogo=true;
     try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,yTopo,largLogo,altLogo); }
     catch(e){ temLogo=false; console.warn('Logo nao desenhado no PDF.',e); }
     const xEmp=temLogo?x0+largLogo+3.5:x0;
     const largEmp=Math.max(30,xDir-3.5-xEmp);
     let yEmp=yTopo+4;
-    quebrar((textoLimpo(em.nome)||MARCA_NOME).toUpperCase(),largEmp,10,true)
-      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp+=4.4; });
-    [textoLimpo(em.endereco),
+    quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
+      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10.5,true,AZUL); yEmp+=4.6; });
+    [textoCabecalho(textoLimpo(em.endereco)),
      textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
-     textoLimpo(em.email), textoLimpo(em.doc)
+     textoCabecalho(textoLimpo(em.email)), textoLimpo(em.doc)
     ].filter(Boolean).forEach((d)=>{
       quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
     });
@@ -7808,18 +7829,18 @@ function gerarPdfOS(os){
      à direita, linha azul embaixo (igual ao .orc-head). */
   function cabecalho(titulo,numero,datas,selo){
     const yTopo=y, largDir=58, xDir=x1-largDir;
-    const largLogo=26, altLogo=largLogo*248/600;
+    const largLogo=40, altLogo=largLogo*248/600;
     let temLogo=true;
     try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,yTopo,largLogo,altLogo); }
     catch(e){ temLogo=false; console.warn('Logo nao desenhado no PDF.',e); }
     const xEmp=temLogo?x0+largLogo+3.5:x0;
     const largEmp=Math.max(30,xDir-3.5-xEmp);
     let yEmp=yTopo+4;
-    quebrar((textoLimpo(em.nome)||MARCA_NOME).toUpperCase(),largEmp,10,true)
-      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp+=4.4; });
-    [textoLimpo(em.endereco),
+    quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
+      .forEach((l)=>{ textoEm(l,xEmp,yEmp,10.5,true,AZUL); yEmp+=4.6; });
+    [textoCabecalho(textoLimpo(em.endereco)),
      textoLimpo(em.telefone)&&`Tel.: ${textoLimpo(em.telefone)}`,
-     textoLimpo(em.email), textoLimpo(em.doc)
+     textoCabecalho(textoLimpo(em.email)), textoLimpo(em.doc)
     ].filter(Boolean).forEach((d)=>{
       quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp+=3.8; });
     });
@@ -9279,10 +9300,10 @@ function osDocHTML(os,fotos){
       <div class="orc-head-left">
         <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="orc-emp">
-          <div class="orc-emp-nome">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
-          ${em.endereco?`<div class="orc-emp-info">${esc(em.endereco)}</div>`:''}
+          <div class="orc-emp-nome">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
+          ${em.endereco?`<div class="orc-emp-info">${esc(textoCabecalho(em.endereco))}</div>`:''}
           ${em.telefone?`<div class="orc-emp-info">Tel.: ${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
+          ${em.email?`<div class="orc-emp-info">${esc(textoCabecalho(em.email))}</div>`:''}
           ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:''}
           ${!temEm?`<div class="orc-emp-info" style="color:#64748b">Preencha seus dados na aba Dados</div>`:''}
         </div>
@@ -9482,9 +9503,9 @@ function comprovanteVendaHTML(os){
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="marca-txt">
-          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
+          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
           ${em.telefone?`<div>${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div>${esc(em.email)}</div>`:''}
+          ${em.email?`<div>${esc(textoCabecalho(em.email))}</div>`:''}
           ${em.doc?`<div>${esc(em.doc)}</div>`:''}
         </div>
       </div>
@@ -10850,9 +10871,9 @@ function htmlOrcPublico(d){
         <div class="marca-doc">
           <img class="doc-logo" src="${LOGO_DATA_URI}" alt="">
           <div class="marca-txt">
-            <div style="font-size:16.5px;font-weight:800">${esc(em.nome||d.em||MARCA_NOME)}</div>
+            <div style="font-size:16.5px;font-weight:800">${esc(textoCabecalho(em.nome||d.em)||MARCA_NOME)}</div>
             ${em.telefone||d.et?`<div>${esc(em.telefone||d.et)}</div>`:''}
-            ${em.email?`<div>${esc(em.email)}</div>`:''}
+            ${em.email?`<div>${esc(textoCabecalho(em.email))}</div>`:''}
           </div>
         </div>
         <div class="doc-titulo"><div class="t">ORÇAMENTO</div><div class="n">${esc(d.n||'')}</div></div>
@@ -12360,9 +12381,9 @@ function contratosHTMLImpressao(){
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="marca-txt">
-          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
+          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
           ${em.telefone?`<div>${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div>${esc(em.email)}</div>`:''}
+          ${em.email?`<div>${esc(textoCabecalho(em.email))}</div>`:''}
           ${em.doc?`<div>${esc(em.doc)}</div>`:''}
         </div>
       </div>
@@ -12400,8 +12421,8 @@ function reciboMensalContratoHTML(c, dados){
   <div class="recibo">
     <div class="rc-topo">
       <div class="rc-marca">
-        <img class="rc-logo" src="${LOGO_DATA_URI}" alt="${esc(em.nome||MARCA_NOME)}">
-        <div><div class="rc-emp">${esc(em.nome||MARCA_NOME)}</div>
+        <img class="rc-logo" src="${LOGO_DATA_URI}" alt="${esc(textoCabecalho(em.nome)||MARCA_NOME)}">
+        <div><div class="rc-emp">${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div>
           <div class="rc-emp-info">${[em.doc&&`Documento: ${em.doc}`,em.telefone,em.email].filter(Boolean).map(esc).join(' · ')}</div></div>
       </div>
       <div class="rc-valor"><div class="rc-lbl">Valor recebido</div><div class="rc-num">${brl(valor)}</div></div>
@@ -12411,7 +12432,7 @@ function reciboMensalContratoHTML(c, dados){
     <p class="rc-txt"><b>Data do recebimento:</b> ${fmtData(dados.dataPagamento)}${forma?` · <b>Forma de pagamento:</b> ${esc(forma)}`:''}</p>
     <p class="rc-txt">Este recibo comprova o recebimento somente da mensalidade e competência indicadas. Não substitui nota fiscal quando exigida.</p>
     <p class="rc-local">${fmtData(dados.dataPagamento)}</p>
-    <div class="rc-assin"><div>${esc(em.nome||MARCA_NOME)}${em.doc?`<br><span>${esc(em.doc)}</span>`:''}</div></div>
+    <div class="rc-assin"><div>${esc(textoCabecalho(em.nome)||MARCA_NOME)}${em.doc?`<br><span>${esc(em.doc)}</span>`:''}</div></div>
   </div>`;
 }
 function formReciboMensalContrato(id){
@@ -14579,7 +14600,7 @@ function imprimirEtiquetas(){
       ${c.telefone?`<div class="et-lin">📞 ${esc(c.telefone)}</div>`:''}
       ${c.email?`<div class="et-lin">✉️ ${esc(c.email)}</div>`:''}
       ${(c.telefone||'')?'':''}
-      <div class="et-rod">${esc(em.nome||MARCA_NOME)}</div>
+      <div class="et-rod">${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div>
     </div>`).join('')}</div>`;
   imprimirDoc(html);
 }
@@ -14954,10 +14975,10 @@ function contratoDocHTML(c){
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="marca-txt">
-          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(em.nome):esc(MARCA_NOME)}</div>
+          <div style="font-size:16.5px;font-weight:800">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
           ${em.telefone?`<div>${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div>${esc(em.email)}</div>`:''}
-          ${em.endereco?`<div>${esc(em.endereco)}</div>`:''}
+          ${em.email?`<div>${esc(textoCabecalho(em.email))}</div>`:''}
+          ${em.endereco?`<div>${esc(textoCabecalho(em.endereco))}</div>`:''}
           ${em.doc?`<div>${esc(em.doc)}</div>`:''}
         </div>
       </div>
@@ -15627,7 +15648,7 @@ function imprimirListaContratos(){
     <div class="topo">
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="">
-        <div class="marca-txt"><div style="font-size:16.5px;font-weight:800">${esc((db.emissor||{}).nome||MARCA_NOME)}</div></div>
+        <div class="marca-txt"><div style="font-size:16.5px;font-weight:800">${esc(textoCabecalho((db.emissor||{}).nome)||MARCA_NOME)}</div></div>
       </div>
       <div class="emissor"><div class="num">CONTRATOS DE SERVIÇO</div><div style="color:#64748b;font-size:13px;margin-top:3px">Emitido em ${fmtData(hojeISO())}</div></div>
     </div>
@@ -16170,7 +16191,7 @@ function imprimirRoteiroSemana(){
       <div class="marca-doc">
         <img class="doc-logo" src="${LOGO_DATA_URI}" alt="">
         <div class="marca-txt">
-          <div style="font-size:16.5px;font-weight:800">${esc(em.nome||MARCA_NOME)}</div>
+          <div style="font-size:16.5px;font-weight:800">${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div>
           ${em.telefone?`<div>${esc(em.telefone)}</div>`:''}
         </div>
       </div>
@@ -16214,10 +16235,10 @@ function htmlContratoPublico(d){
         <div class="marca-doc">
           <img class="doc-logo" src="${LOGO_DATA_URI}" alt="">
           <div class="marca-txt">
-            <div style="font-size:16.5px;font-weight:800">${esc(d.em||em.nome||MARCA_NOME)}</div>
+            <div style="font-size:16.5px;font-weight:800">${esc(textoCabecalho(d.em||em.nome)||MARCA_NOME)}</div>
             ${d.et||em.telefone?`<div>${esc(d.et||em.telefone)}</div>`:''}
-            ${d.ee||em.email?`<div>${esc(d.ee||em.email)}</div>`:''}
-            ${d.ed||em.endereco?`<div>${esc(d.ed||em.endereco)}</div>`:''}
+            ${d.ee||em.email?`<div>${esc(textoCabecalho(d.ee||em.email))}</div>`:''}
+            ${d.ed||em.endereco?`<div>${esc(textoCabecalho(d.ed||em.endereco))}</div>`:''}
             ${d.ec||em.doc?`<div>${esc(d.ec||em.doc)}</div>`:''}
           </div>
         </div>
@@ -16243,7 +16264,7 @@ function htmlContratoPublico(d){
         <button class="btn primary" id="pubAssinar">✍️ Assinar contrato</button>
         <button class="btn ghost" id="pubImprimir">🖨️ Salvar em PDF</button>
       </div>
-      <div class="rodape-doc">Contrato ${esc(d.n||'')} — ${esc(d.em||em.nome||MARCA_NOME)}</div>
+      <div class="rodape-doc">Contrato ${esc(d.n||'')} — ${esc(textoCabecalho(d.em||em.nome)||MARCA_NOME)}</div>
     </div>
 
     <div id="pubAssBox" hidden style="margin-top:14px;border:1px solid var(--borda);border-radius:14px;padding:22px;background:#fff;box-shadow:var(--sombra)">
@@ -16268,7 +16289,7 @@ function htmlContratoPublico(d){
           <button class="btn ok" id="pubAssBaixar">⬇️ Baixar minha assinatura</button>
           <button class="btn ok" id="pubAssZap">💬 Avisar no WhatsApp</button>
         </div>
-        <p style="font-size:12.5px;color:var(--suave);margin:8px 0 0">Baixe a assinatura e envie para a ${esc(d.em||em.nome||MARCA_NOME)} pelo WhatsApp — ou, se estiver com a empresa, assine direto no atendimento.</p>
+        <p style="font-size:12.5px;color:var(--suave);margin:8px 0 0">Baixe a assinatura e envie para a ${esc(textoCabecalho(d.em||em.nome)||MARCA_NOME)} pelo WhatsApp — ou, se estiver com a empresa, assine direto no atendimento.</p>
       </div>
     </div>
   </div>`;
@@ -18071,10 +18092,10 @@ function docCobrancaBoletoHTML(b){
       <div class="orc-head-left">
         <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
         <div class="orc-emp">
-          <div class="orc-emp-nome">${esc(em.nome||MARCA_NOME)}</div>
+          <div class="orc-emp-nome">${esc(textoCabecalho(em.nome)||MARCA_NOME)}</div>
           <div class="orc-emp-info">CNPJ ${esc(cnpj)}</div>
           ${em.telefone?`<div class="orc-emp-info">Tel./WhatsApp: ${esc(em.telefone)}</div>`:''}
-          ${em.email?`<div class="orc-emp-info">${esc(em.email)}</div>`:''}
+          ${em.email?`<div class="orc-emp-info">${esc(textoCabecalho(em.email))}</div>`:''}
         </div>
       </div>
       <div class="orc-head-right">
@@ -18123,7 +18144,7 @@ function docCobrancaBoletoHTML(b){
     ${b.linhaDigitavel?`<div class="cobr-linha-sec">Se preferir boleto do Inter, linha digitável:<br><span>${esc(b.linhaDigitavel)}</span></div>`:''}
     <p class="cobr-aviso">Documento de cobrança emitido pela Suport Max - Tecnologia da Informação. Em caso de dúvida, fale no WhatsApp (71) 98158-9773.</p>
     <div class="orc-rodape">
-      <div>${esc(em.nome||MARCA_NOME)} · CNPJ ${esc(cnpj)} · WhatsApp ${esc(tel)}${em.email?' · '+esc(em.email):''}</div>
+      <div>${esc(textoCabecalho(em.nome)||MARCA_NOME)} · CNPJ ${esc(cnpj)} · WhatsApp ${esc(tel)}${em.email?' · '+esc(em.email):''}</div>
     </div>
   </div>`;
 }
@@ -18191,18 +18212,18 @@ function gerarPdfBoleto(b){
   function textoLimpo(v){ const t = String(v==null?'':v).trim(); return /^(undefined|null|nan)$/i.test(t) ? '' : t; }
   let y = margem;
   /* Cabeçalho lado a lado, igual orçamento/OS: logo inteira + empresa | título */
-  const largDir = 58, xDir = x1-largDir, largLogo = 22, altLogo = largLogo*248/600;
+  const largDir = 58, xDir = x1-largDir, largLogo = 34, altLogo = largLogo*248/600;
   let temLogo = true;
   try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,y,largLogo,altLogo); }
   catch(e){ temLogo = false; console.warn('Logo nao desenhado no PDF.',e); }
   const xEmp = temLogo ? x0+largLogo+3.5 : x0;
   const largEmp = Math.max(30,xDir-3.5-xEmp);
   let yEmp = y+4;
-  quebrar((textoLimpo(em.nome)||MARCA_NOME).toUpperCase(),largEmp,10,true)
+  quebrar(textoCabecalho(textoLimpo(em.nome))||MARCA_NOME,largEmp,10.5,true)
     .forEach((l)=>{ textoEm(l,xEmp,yEmp,10,true,AZUL); yEmp += 4.4; });
   [textoLimpo(em.doc)||('CNPJ '+cnpj),
    textoLimpo(em.telefone)&&('Tel./WhatsApp: '+textoLimpo(em.telefone)),
-   textoLimpo(em.email)].filter(Boolean).forEach((d)=>{
+   textoCabecalho(textoLimpo(em.email))].filter(Boolean).forEach((d)=>{
     quebrar(d,largEmp,8.5,false).forEach((l)=>{ textoEm(l,xEmp,yEmp,8.5,false,CINZA); yEmp += 3.8; });
   });
   let yDir = y+4.5;
@@ -18299,7 +18320,7 @@ function gerarPdfBoleto(b){
   /* Rodapé com contato */
   borda(BORDA_CLARA); if(typeof pdf.setLineWidth==='function') pdf.setLineWidth(0.25);
   pdf.line(x0,altura-margem-6,x1,altura-margem-6);
-  const rodape = [textoLimpo(em.nome)||MARCA_NOME,'CNPJ '+cnpj,'WhatsApp '+tel,textoLimpo(em.email)].filter(Boolean).join(' · ');
+  const rodape = [textoLimpo(em.nome)||MARCA_NOME,'CNPJ '+cnpj,'WhatsApp '+tel,textoCabecalho(textoLimpo(em.email))].filter(Boolean).join(' · ');
   quebrar(rodape,larguraConteudo,8,false).slice(0,2)
     .forEach((l,i)=>textoEm(l,x0+larguraConteudo/2,altura-margem-2+i*3.6,8,false,CINZA,'center'));
   if(typeof pdf.setProperties==='function')
