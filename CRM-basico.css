@@ -1937,6 +1937,8 @@ body.tema-escuro .bol-stat-ativo{background:#16305a}
 .bol-tabela td{vertical-align:middle}
 .bol-detalhe{overflow-wrap:anywhere}
 .bol-venc,.bol-valor{white-space:nowrap}
+.selo.bol-arquivado{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1}
+body.tema-escuro .selo.bol-arquivado{background:rgba(148,163,184,.16);color:#cbd5e1;border-color:rgba(148,163,184,.45)}
 .bol-grupo-linha td{background:var(--prim-cl);font-weight:800;color:var(--prim-esc);padding:9px 12px}
 .bol-grupo-linha span,.bol-grupo span{font-weight:600;color:var(--suave);margin-left:6px}
 body.tema-escuro .bol-grupo-linha td{background:#16305a;color:#bcd7f7}

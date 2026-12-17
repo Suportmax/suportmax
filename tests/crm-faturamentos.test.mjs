@@ -140,8 +140,59 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
   assert.equal(ctx.__m, '2026-02-28', '31/01 + 1 mês cai no último dia de fevereiro');
 });
 
-test('cache v103 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v103'));
+test('cache v104 e importação/conciliação intactas', () => {
+  assert.ok(sw.includes('suportmax-crm-v104'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
+});
+
+test('arquivamento de pagos: sai da lista, fica em Arquivados, desarquiva, nada apaga', () => {
+  const ctx = contexto();
+  ctx.db.boletos = [
+    {id:'1', cliente:'Pago Antigo', valor:100, vencimento:desloca(-20), status:'pago', dataPagamento:desloca(0), arquivadoEm:'2026-12-17T10:00:00'},
+    {id:'2', cliente:'Pago Novo', valor:200, vencimento:desloca(-5), status:'pago', dataPagamento:desloca(0)},
+    {id:'3', cliente:'Aberto', valor:300, vencimento:desloca(3), status:'aberto'},
+    {id:'4', cliente:'Cancelado Arq', valor:50, vencimento:desloca(-9), status:'cancelado', arquivadoEm:'2026-12-17T10:00:00'},
+  ];
+  const codigo = ['listaBoletos','boletoArquivado','statusBoleto','grupoBoleto','somaBoletos','resumoBoletos','ordenarBoletos','listaBoletosFiltrada'].map(extrair).join('\n');
+  const rodar = (filtro, expr) => { const c = contexto(); c.db = ctx.db; c.filtroBol = filtro;
+    runInNewContext(codigo + '\nglobalThis.__l = ' + expr + ';', c); return c.__l; };
+  const base = {busca:'', status:'todos', mes:'', cliente:'', ordem:'urgencia', incluirArquivados:false};
+  assert.deepEqual([...rodar(base, 'listaBoletosFiltrada().map(b=>b.id)')], ['3','2'], 'arquivados fora da lista principal');
+  assert.deepEqual([...rodar({...base, status:'arquivados'}, 'listaBoletosFiltrada().map(b=>b.id)')].sort(), ['1','4'], 'filtro Arquivados');
+  assert.deepEqual([...rodar({...base, status:'arquivados', busca:'pago antigo'}, 'listaBoletosFiltrada().map(b=>b.id)')], ['1'], 'busca acha arquivado no filtro');
+  assert.deepEqual([...rodar({...base, status:'pago'}, 'listaBoletosFiltrada().map(b=>b.id)')], ['2'], 'pagos sem arquivados');
+  const r = rodar(base, 'resumoBoletos()');
+  assert.equal(r.pagosMes.valor, 300, 'pagos no mês conta arquivado (dinheiro entrou)');
+  assert.equal(r.arquivados.qtd, 2); assert.equal(r.pagosArquivaveis.qtd, 1);
+  assert.equal(r.abertos.valor, 300);
+  for (const fn of ['arquivarBoleto','desarquivarBoleto','arquivarPagosBoletos'])
+    assert.ok(extrair(fn).includes('souAdmin()'), `${fn} admin-only`);
+  assert.ok(extrair('arquivarPagosBoletos').includes('confirm('), 'lote pede confirmação com qtd/total');
+  assert.ok(extrair('arquivarBoleto').includes("['pago','cancelado']"), 'só pago/cancelado arquiva');
+  assert.ok(extrair('desarquivarBoleto').includes('delete b.arquivadoEm'), 'desarquivar volta pra lista');
+  const acoes = extrair('acoesBoletoHTML');
+  for (const act of ['bol-arquivar','bol-desarquivar']) assert.ok(acoes.includes(`data-act="${act}"`), act);
+  assert.ok(app.includes('data-act="bol-arquivar-pagos"') && app.includes('data-act="bol-ver-arquivados"'), 'botões no topo');
+  assert.ok(app.includes("'arquivado_em'"), 'CSV leva coluna arquivado_em');
+  assert.ok(extrair('formBoleto').includes("if(novo.status==='aberto') delete novo.arquivadoEm"), 'editar p/ aberto desarquiva');
+});
+
+test('X dos modais sempre fecha (ligarFecharModal em abrirModal/abrirModal2)', () => {
+  assert.ok(extrair('abrirModal').includes('ligarFecharModal(modal, fecharModal)'), 'modal principal liga data-fechar');
+  assert.ok(extrair('abrirModal2').includes('ligarFecharModal(modal2'), 'modal2 liga data-fechar');
+  /* menuMensagens era o bug relatado: X sem ligação própria, agora coberto pelo global */
+  assert.ok(extrair('menuMensagens').includes('data-fechar'), 'mensagens tem X');
+  /* comportamento: ligarFecharModal atribui onclick que chama fechar */
+  const ctx = contexto();
+  let fechou = 0;
+  const botoes = [{}, {}];
+  const raiz = { querySelectorAll: (sel) => sel === '[data-fechar]' ? botoes : [] };
+  ctx.raiz = raiz; ctx.fechar = () => { fechou++; };
+  runInNewContext(extrair('ligarFecharModal') + '\nligarFecharModal(raiz, fechar);', ctx);
+  botoes.forEach(b => { assert.equal(typeof b.onclick, 'function'); b.onclick(); });
+  assert.equal(fechou, 2, 'X e Cancelar fecham');
+  /* Esc e tocar fora continuam padrão do app */
+  assert.ok(app.includes("if(e.key==='Escape')"), 'Esc fecha');
+  assert.ok(app.includes('if(e.target===overlay) fecharModal()'), 'tocar fora fecha');
 });

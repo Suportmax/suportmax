@@ -2409,10 +2409,15 @@ function prepararAcoesRecolhiveis(raiz){
     setTimeout(()=>{ if(rodape.isConnected) recolher(); }, 350);
   });
 }
-function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); prepararAcoesRecolhiveis(modal); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
+function ligarFecharModal(raiz, fechar){
+  /* O X/Cancelar (data-fechar) sempre fecha, mesmo se a tela esquecer de ligar.
+     Quem precisa de comportamento próprio sobrescreve o onclick depois. */
+  raiz.querySelectorAll('[data-fechar]').forEach(b=>{ b.onclick = fechar; });
+}
+function abrirModal(html, wide){ focoAnteriorModal=document.activeElement; modal.innerHTML = html; modal.classList.toggle('wide', !!wide); overlay.classList.add('open'); ligarFecharModal(modal, fecharModal); prepararAcoesRecolhiveis(modal); focarPrimeiro(modal); try{ maiusculasEmTudo(); maiusculasEmTudo(modal); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal); }catch(e){} }, 250); }catch(e){} }
 function fecharModal(){ const devolver=focoAnteriorModal; focoAnteriorModal=null; overlay.classList.remove('open','cadastro-overlay'); modal.classList.remove('wide','cadastro-compacto'); modal.innerHTML=''; limparEspelho(); fecharModal2(); if(devolver&&devolver.isConnected) requestAnimationFrame(()=>devolver.focus()); }
 /* Segunda camada de modal (ex.: seletor de produto sobre o formulário do orçamento) */
-function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
+function abrirModal2(html, wide){ modal2.innerHTML = html; modal2.classList.toggle('wide', !!wide); overlay2.classList.add('open'); ligarFecharModal(modal2, ()=>fecharModal2()); prepararAcoesRecolhiveis(modal2); focarPrimeiro(modal2); try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 10); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 80); setTimeout(function(){ try{ maiusculasEmTudo(); maiusculasEmTudo(modal2); }catch(e){} }, 250); }catch(e){} }
 function modalAtivo(){ return overlay2.classList.contains('open') ? modal2 : modal; }
 function fecharModal2(focoRetorno){ overlay2.classList.remove('open'); modal2.classList.remove('wide'); modal2.innerHTML=''; if(focoRetorno && focoRetorno.isConnected){ focoRetorno.focus({preventScroll:true}); focoRetorno.scrollIntoView({block:'center',behavior:'smooth'}); } else if(overlay.classList.contains('open')) focarPrimeiro(modal); }
 overlay.addEventListener('mousedown', e=>{ if(e.target===overlay) fecharModal(); });
@@ -3825,6 +3830,10 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='bol-pagar') formPagarBoleto(id);
   else if(btn.dataset.act==='bol-cancelar') cancelarBoleto(id);
   else if(btn.dataset.act==='bol-excluir') excluirBoleto(id);
+  else if(btn.dataset.act==='bol-arquivar') arquivarBoleto(id);
+  else if(btn.dataset.act==='bol-desarquivar') desarquivarBoleto(id);
+  else if(btn.dataset.act==='bol-arquivar-pagos') arquivarPagosBoletos();
+  else if(btn.dataset.act==='bol-ver-arquivados'){ filtroBol.incluirArquivados=false; filtroBol.status = filtroBol.status==='arquivados'?'todos':'arquivados'; render(); }
   else if(btn.dataset.act==='bol-copiar') copiarLinhaBoleto(id);
   else if(btn.dataset.act==='bol-zap') cobrarBoletoZap(id);
   else if(btn.dataset.act==='bol-modelo') modelosBoleto(id);
@@ -11174,8 +11183,11 @@ function verPagamentos(orcId){
    Os dados ficam em db.boletos (estado JSON do usuário no
    Supabase); usuário comum tem estado próprio e não vê nada.
    ========================================================= */
-let filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:'urgencia'};
+let filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:'urgencia', incluirArquivados:false};
 function listaBoletos(){ return Array.isArray(db.boletos) ? db.boletos : (db.boletos=[]); }
+/* Arquivado: sai da lista de trabalho, nunca é apagado. Pagos no mês do
+   resumo continuam contando mesmo arquivados (é dinheiro que entrou). */
+function boletoArquivado(b){ return !!(b && b.arquivadoEm); }
 function statusBoleto(b){
   if(b.status==='pago') return 'pago';
   if(b.status==='cancelado') return 'cancelado';
@@ -11187,8 +11199,8 @@ function statusBoleto(b){
 function seloBoleto(b){
   const st = statusBoleto(b);
   const d = diasAte(b.vencimento);
-  if(st==='pago') return `<span class="selo ok">✅ pago${b.dataPagamento?' '+fmtData(b.dataPagamento):''}</span>`;
-  if(st==='cancelado') return `<span class="selo">🚫 cancelado</span>`;
+  if(st==='pago') return `<span class="selo ok">✅ pago${b.dataPagamento?' '+fmtData(b.dataPagamento):''}</span>${boletoArquivado(b)?' <span class="selo bol-arquivado">📦 arquivado</span>':''}`;
+  if(st==='cancelado') return `<span class="selo">🚫 cancelado</span>${boletoArquivado(b)?' <span class="selo bol-arquivado">📦 arquivado</span>':''}`;
   if(st==='vencido') return `<span class="selo vencido">🚨 vencido há ${Math.abs(d)}d</span>`;
   if(st==='vence-hoje') return `<span class="selo vence">⏰ vence hoje</span>`;
   if(d!=null && d<=7) return `<span class="selo vence">⏳ vence em ${d}d</span>`;
@@ -11213,15 +11225,18 @@ function somaBoletos(l){ return l.reduce((s,b)=>s+(Number(b.valor)||0),0); }
 function resumoBoletos(){
   const mesAtual = hojeISO().slice(0,7);
   const todos = listaBoletos();
-  const abertos = todos.filter(b=>['vencido','hoje','proximos7','futuros'].includes(grupoBoleto(b)));
+  const abertos = todos.filter(b=>!boletoArquivado(b) && ['vencido','hoje','proximos7','futuros'].includes(grupoBoleto(b)));
   const vencidos = todos.filter(b=>grupoBoleto(b)==='vencido');
   const hoje = todos.filter(b=>grupoBoleto(b)==='hoje');
   const proximos7 = todos.filter(b=>grupoBoleto(b)==='proximos7');
   const aReceberMes = abertos.filter(b=>String(b.vencimento||'').slice(0,7)===mesAtual);
   const pagosMes = todos.filter(b=>b.status==='pago' && String(b.dataPagamento||'').slice(0,7)===mesAtual);
+  const arquivados = todos.filter(boletoArquivado);
+  const pagosArquivaveis = todos.filter(b=>b.status==='pago' && !boletoArquivado(b));
   const item = l => ({qtd:l.length, valor:somaBoletos(l)});
   return {todos, abertos:item(abertos), vencidos:item(vencidos), hoje:item(hoje),
-    proximos7:item(proximos7), aReceberMes:item(aReceberMes), pagosMes:item(pagosMes), mesAtual};
+    proximos7:item(proximos7), aReceberMes:item(aReceberMes), pagosMes:item(pagosMes),
+    arquivados:item(arquivados), pagosArquivaveis:item(pagosArquivaveis), mesAtual};
 }
 function ordenarBoletos(l){
   const ordem = filtroBol.ordem||'urgencia';
@@ -11244,6 +11259,8 @@ function listaBoletosFiltrada(){
   const qDig = soDig(filtroBol.busca);
   return ordenarBoletos(listaBoletos().filter(b=>{
     const st = statusBoleto(b), gr = grupoBoleto(b);
+    if(filtroBol.status==='arquivados'){ if(!boletoArquivado(b)) return false; }
+    else if(boletoArquivado(b) && !filtroBol.incluirArquivados) return false;
     if(filtroBol.status==='aberto' && !['aberto','vence-hoje'].includes(st)) return false;
     if(filtroBol.status==='vencido' && st!=='vencido') return false;
     if(filtroBol.status==='hoje' && gr!=='hoje') return false;
@@ -11270,7 +11287,7 @@ function statBol(lbl, item, ico, filtro, aviso){
 function htmlFaturamentos(){
   if(!souAdmin()) return `<div class="vazio"><span class="big">🔒</span>Acesso somente do administrador.</div>`;
   const r = resumoBoletos();
-  const clientesBol = [...new Map(listaBoletos().filter(b=>b.cliente)
+  const clientesBol = [...new Map(listaBoletos().filter(b=>b.cliente && (filtroBol.status==='arquivados' ? boletoArquivado(b) : !boletoArquivado(b)))
     .map(b=>[semAcento(b.cliente), b.cliente])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
   const temFiltro = filtroBol.busca||filtroBol.status!=='todos'||filtroBol.mes||filtroBol.cliente;
   return `
@@ -11291,11 +11308,14 @@ function htmlFaturamentos(){
         <button class="btn ghost" data-act="bol-importar">⬆ Importar do Inter (CSV)</button>
         <button class="btn ghost" data-act="bol-conciliar">🏦 Conciliar extrato</button>
         <button class="btn ghost" data-act="bol-csv">⬇ Exportar CSV</button>
+        ${r.pagosArquivaveis.qtd?`<button class="btn ghost" data-act="bol-arquivar-pagos">📦 Arquivar pagos (${r.pagosArquivaveis.qtd})</button>`:''}
+        <button class="btn ${filtroBol.status==='arquivados'?'primary':'ghost'}" data-act="bol-ver-arquivados">📦 Arquivados (${r.arquivados.qtd})</button>
       </div>
+      ${filtroBol.status==='arquivados'?`<p class="mini" style="margin:0 0 10px">Mostrando só boletos arquivados (${r.arquivados.qtd} · ${brl(r.arquivados.valor)}). Arquivar não apaga nada — use Desarquivar para voltar à lista.</p>`:''}
       <div class="toolbar bol-toolbar">
         <div class="busca"><input id="buscaBol" placeholder="Buscar cliente, descrição, nosso número ou linha digitável..." value="${esc(filtroBol.busca)}" autocomplete="off"></div>
         <select class="filtro" id="fStatusBol" title="Situação" aria-label="Filtrar por situação">
-          ${[['todos','Todas as situações'],['vencido','🚨 Vencidos'],['hoje','⏰ Vence hoje'],['proximos7','⏳ Próximos 7 dias'],['aberto','🔵 Em aberto'],['pago','✅ Pagos'],['cancelado','🚫 Cancelados']]
+          ${[['todos','Todas as situações'],['vencido','🚨 Vencidos'],['hoje','⏰ Vence hoje'],['proximos7','⏳ Próximos 7 dias'],['aberto','🔵 Em aberto'],['pago','✅ Pagos'],['cancelado','🚫 Cancelados'],['arquivados','📦 Arquivados']]
             .map(([v,l])=>`<option value="${v}" ${filtroBol.status===v?'selected':''}>${l}</option>`).join('')}
         </select>
         <select class="filtro" id="fClienteBol" title="Cliente" aria-label="Filtrar por cliente">
@@ -11322,16 +11342,20 @@ function acoesBoletoHTML(b, mobile){
   const st = statusBoleto(b);
   const aberto = ['aberto','vence-hoje','vencido'].includes(st);
   const cls = mobile ? 'btn ghost bol-acao' : 'btn ghost sm bol-acao-desk';
+  const arquivado = boletoArquivado(b);
   const principais = `
-    ${aberto?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${b.id}">💬 Cobrar</button>
+    ${aberto&&!arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${b.id}">💬 Cobrar</button>
     <button class="${cls}" data-act="bol-pagar" data-id="${b.id}">💵 Pago</button>`:''}
+    ${arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-desarquivar" data-id="${b.id}">📤 Desarquivar</button>`
+      :(st==='pago'?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:'')}
     <button class="${cls}" data-act="bol-editar" data-id="${b.id}">✏️ Editar</button>`;
   const extras = `
     ${b.linhaDigitavel?`<button class="${cls}" data-act="bol-copiar" data-id="${b.id}">📋 Copiar linha</button>`:''}
     ${aberto?`<button class="${cls}" data-act="bol-regua" data-id="${b.id}">📨 Régua</button>
     <button class="${cls}" data-act="bol-modelo" data-id="${b.id}">📝 Modelo</button>
     <button class="${cls}" data-act="bol-pix" data-id="${b.id}">⚡ Pix</button>`:''}
-    ${st!=='cancelado'&&st!=='pago'?`<button class="${cls}" data-act="bol-cancelar" data-id="${b.id}">🚫 Cancelar</button>`:''}
+    ${st!=='cancelado'&&st!=='pago'&&!arquivado?`<button class="${cls}" data-act="bol-cancelar" data-id="${b.id}">🚫 Cancelar</button>`:''}
+    ${st==='cancelado'&&!arquivado?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:''}
     <button class="${cls} bol-acao-del" data-act="bol-excluir" data-id="${b.id}">🗑️ Excluir</button>`;
   if(mobile) return `<div class="bol-card-acoes">${principais}
     <details class="mobile-action-more bol-mais"><summary class="btn ghost bol-acao">⋯ Mais ações</summary>
@@ -11413,12 +11437,14 @@ function ligarFaturamentos(){
   ligar('fStatusBol','status'); ligar('fMesBol','mes'); ligar('fClienteBol','cliente'); ligar('fOrdemBol','ordem');
   const limpar = document.getElementById('limparFiltroBol');
   if(limpar) limpar.addEventListener('click', ()=>{
-    filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:filtroBol.ordem||'urgencia'}; render(); });
+    filtroBol = {busca:'', status:'todos', mes:'', cliente:'', ordem:filtroBol.ordem||'urgencia', incluirArquivados:false}; render(); });
   document.querySelectorAll('[data-bol-filtro]').forEach(btn=>btn.addEventListener('click', ()=>{
     const f = btn.dataset.bolFiltro, mesAtual = hojeISO().slice(0,7);
+    filtroBol.incluirArquivados = false;
     if(f==='mes'){ filtroBol.status='todos'; filtroBol.mes = filtroBol.mes===mesAtual?'':mesAtual; }
     else if(f==='pagos-mes'){ const on = filtroBol.status==='pago'&&filtroBol.mes===mesAtual;
-      filtroBol.status = on?'todos':'pago'; filtroBol.mes = on?'':mesAtual; }
+      /* Pagos no mês conta arquivados também, então a lista mostra todos. */
+      filtroBol.status = on?'todos':'pago'; filtroBol.mes = on?'':mesAtual; filtroBol.incluirArquivados = !on; }
     else { filtroBol.mes=''; filtroBol.status = filtroBol.status===f?'todos':f; }
     render();
   }));
@@ -11650,6 +11676,7 @@ function formBoleto(id, prefill){
     const novo = id ? b : {id:uid(), criadoEm:agoraDT(), contratoId:'', orcamentoId:'', osId:''};
     /* Vínculos existentes são preservados: editar nunca apaga contrato/orçamento/OS. */
     Object.assign(novo, dados);
+    if(novo.status==='aberto') delete novo.arquivadoEm; /* voltou a aberto: sai do arquivo */
     if(!id) listaBoletos().unshift(novo);
     let repetidos = 0, pulados = 0;
     const repetir = !id && document.getElementById('bolRepetir')?.checked;
@@ -11721,6 +11748,31 @@ function excluirBoleto(id){
   auditar('faturamento', `Boleto excluído: ${brl(b.valor)} — ${b.cliente||''}`);
   salvar(); render(); toast('Boleto excluído.');
 }
+function arquivarBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  if(!['pago','cancelado'].includes(b.status)) return toast('Só boleto pago ou cancelado pode ser arquivado.','erro');
+  b.arquivadoEm = agoraDT(); b.atualizadoEm = agoraDT();
+  auditar('faturamento', `Boleto arquivado: ${brl(b.valor)} — ${b.cliente||''}`);
+  salvar(); render(); toast('Boleto arquivado. 📦 Veja em Arquivados quando precisar.');
+}
+function desarquivarBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const b = listaBoletos().find(x=>x.id===id); if(!b) return;
+  delete b.arquivadoEm; b.atualizadoEm = agoraDT();
+  auditar('faturamento', `Boleto desarquivado: ${brl(b.valor)} — ${b.cliente||''}`);
+  salvar(); render(); toast('Boleto voltou para a lista. 📤');
+}
+function arquivarPagosBoletos(){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
+  const pagos = listaBoletos().filter(b=>b.status==='pago' && !boletoArquivado(b));
+  if(!pagos.length) return toast('Nenhum boleto pago para arquivar.','erro');
+  if(!confirm(`Arquivar ${pagos.length} boleto(s) pago(s), total de ${brl(somaBoletos(pagos))}?\n\nEles saem da lista principal, mas nada é apagado: ficam em 📦 Arquivados e podem voltar com Desarquivar.`)) return;
+  const agora = agoraDT();
+  pagos.forEach(b=>{ b.arquivadoEm = agora; b.atualizadoEm = agora; });
+  auditar('faturamento', `${pagos.length} boleto(s) pago(s) arquivado(s) em lote: ${brl(somaBoletos(pagos))}`);
+  salvar(); render(); toast(`${pagos.length} boleto(s) pago(s) arquivado(s). 📦`);
+}
 function copiarLinhaBoleto(id){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const b = listaBoletos().find(x=>x.id===id);
@@ -11757,12 +11809,12 @@ function exportarBoletosCSV(){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const l = listaBoletosFiltrada();
   if(!l.length) return toast('Nenhum boleto no filtro atual para exportar.','erro');
-  const cab = ['cliente','descricao','valor','vencimento','emissao','nosso_numero','linha_digitavel','banco','situacao','data_pagamento','obs'];
+  const cab = ['cliente','descricao','valor','vencimento','emissao','nosso_numero','linha_digitavel','banco','situacao','data_pagamento','arquivado_em','obs'];
   const rot = {aberto:'em aberto','vence-hoje':'vence hoje',vencido:'vencido',pago:'pago',cancelado:'cancelado'};
   const linhas = l.map(b=>[
     b.cliente, b.descricao, String(Number(b.valor)||0).replace('.',','), b.vencimento, b.emissao,
     b.nossoNumero, b.linhaDigitavel, b.banco||'Inter Empresas', rot[statusBoleto(b)]||b.status,
-    b.dataPagamento||'', b.obs
+    b.dataPagamento||'', b.arquivadoEm||'', b.obs
   ].map(csvEsc).join(';'));
   baixar(`boletos-inter-${hojeISO()}.csv`, [cab.join(';'), ...linhas].join('\n'), 'text/csv;charset=utf-8');
   toast('CSV de boletos baixado.');
