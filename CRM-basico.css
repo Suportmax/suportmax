@@ -596,11 +596,6 @@ body.tema-escuro .plano-h .cnt{background:#1e3a8a;color:#dbeafe}
   font-weight:650;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
 .btn-hoje-lateral:hover{background:rgba(37,99,235,.36)}
 .btn-hoje-lateral .cnt-hoje{background:#3b82f6;color:#fff;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:800}
-/* botão flutuante do dia (celular) */
-.fab-hoje{display:none;position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0) + 68px);
-  width:50px;height:50px;border-radius:50%;background:#0f172a;color:#fff;font-size:21px;
-  box-shadow:0 10px 26px rgba(15,23,42,.38);align-items:center;justify-content:center;z-index:50;border:0}
-@media(max-width:980px){ .fab-hoje{display:flex} }
 
 /* ===== Tarefas da semana (locais que atendo) ===== */
 .tarefa-topo{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--painel);border:1px solid var(--borda);border-radius:var(--radius);box-shadow:var(--sombra);padding:14px 16px;margin-top:16px}
@@ -1079,11 +1074,11 @@ body.tema-escuro .assin-area,body.tema-escuro .assin-preview{background:#0d1728;
   .orc-doc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .orc-doc .doc-info h1,.lista-print h1{break-after:avoid;page-break-after:avoid}
   .orc-doc .orc-orcamento .orc-pagto,.orc-doc .rodape-doc{break-inside:avoid;page-break-inside:avoid}
-  body.imprimindo .app,body.imprimindo .overlay,body.imprimindo #toast,body.imprimindo .fab-novo,body.imprimindo .fab-hoje{display:none !important}
+  body.imprimindo .app,body.imprimindo .overlay,body.imprimindo #toast{display:none !important}
   body.imprimindo #areaImpressao{display:block !important}
   /* Impressão pelo Ctrl+P (PC): havendo um documento na área de impressão, sai só o
      documento — sem a interface do CRM e sem nenhum botão sobre o preço */
-  body.com-doc .app,body.com-doc .overlay,body.com-doc .login-screen,body.com-doc #toast,body.com-doc .fab-novo,body.com-doc .fab-hoje{display:none !important}
+  body.com-doc .app,body.com-doc .overlay,body.com-doc .login-screen,body.com-doc #toast{display:none !important}
   body.com-doc #areaImpressao{display:block !important}
   /* Botões de aceitar/recusar do link público não vão para o papel */
   .pub-acoes{display:none !important}
@@ -1242,8 +1237,6 @@ body.imprimir-cupom #areaImpressao .rc-assin>div,body.imprimir-cupom #areaImpres
 @media (max-width:900px){
   .sidebar-user .u-mail{display:none}
 }
-.fab-novo{display:none;position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0));width:58px;height:58px;border-radius:50%;background:var(--prim);color:#fff;font-size:30px;box-shadow:0 12px 34px rgba(37,99,235,.4);align-items:center;justify-content:center;z-index:50}
-@media(max-width:980px){ .fab-novo{display:flex} }
 /* Botão que só aparece no celular (tema, por exemplo) */
 .only-mobile{display:none}
 @media(max-width:980px){ .only-mobile{display:inline-flex} }
@@ -1472,9 +1465,7 @@ body.tema-escuro .stat .ico{background:#17263d}
     max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:650
   }
   .mobile-bottom-nav-item.active{color:var(--prim-esc);background:var(--prim-cl)}
-  .view{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
-  .fab-novo{bottom:calc(78px + env(safe-area-inset-bottom,0px))}
-  .fab-hoje{bottom:calc(146px + env(safe-area-inset-bottom,0px))}
+  .view{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 }
 
 
@@ -1523,7 +1514,6 @@ body:not(.tema-escuro) .btn.ghost{background:#fff;border-color:#c9dbf0;color:#0b
 body:not(.tema-escuro) .btn.ghost:hover{background:var(--prim-cl);border-color:#a9cdf5}
 .aba-btn{border-radius:11px}
 .aba-btn.on{background:var(--prim);border-color:var(--prim)}
-.fab-novo{background:linear-gradient(180deg,#2b7de9,#1d6fe0);box-shadow:0 12px 30px rgba(29,111,224,.42)}
 /* Campos */
 body:not(.tema-escuro) .toolbar input,body:not(.tema-escuro) .toolbar select,
 body:not(.tema-escuro) .busca-global input,body:not(.tema-escuro) .campo input,
@@ -1615,10 +1605,6 @@ body.tema-escuro .selo.info{background:rgba(74,155,245,.16);color:#93c5fd;border
 }
 
 /* ===== Auditoria visual completa (celular + desktop) ===== */
-/* FABs nunca por cima de modal/menu: mesmo z-index do overlay fazia o +
-   cobrir Cancelar/ações na foto do CLAUDIO. Some com modal ou menu abertos. */
-body:has(.overlay.open) .fab-novo,body:has(.overlay.open) .fab-hoje,
-body.menu-aberto .fab-novo,body.menu-aberto .fab-hoje{display:none !important}
 /* Toast: não cobre barra inferior/menu no celular e não sai da tela */
 @media(max-width:760px){
   #toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));align-items:stretch}
@@ -1699,9 +1685,8 @@ body.tema-escuro .itens-wrap,body.tema-escuro table.itens tr{background:var(--pa
 .toast{overflow-wrap:anywhere}
 /* Com modal aberto, aviso vai para o topo: não cobre Cancelar/Salvar */
 body:has(.overlay.open) #toast{top:14px;bottom:auto}
-/* Fim da lista livre dos dois FABs */
-@media(max-width:980px){.view{padding-bottom:calc(144px + env(safe-area-inset-bottom,0px))}}
-@media(max-width:760px){.view{padding-bottom:calc(206px + env(safe-area-inset-bottom,0px))}}
+/* Respiro no fim das listas só para a barra inferior (sem botões flutuantes) */
+@media(max-width:980px){.view{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}}
 /* iOS sem zoom ao focar itens/busca do seletor/link */
 @media(max-width:980px){table.itens input,table.itens select,.picker-busca input,.link-box input{font-size:16px}}
 /* Alvos de toque maiores no celular */
@@ -1718,7 +1703,6 @@ body:has(.overlay.open) #toast{top:14px;bottom:auto}
 /* Contraste do botão primário; modal sem rolagem dupla */
 .btn.primary{background:linear-gradient(180deg,#1d6fe0,#0b4ea2)}
 @media(max-width:980px){.modal:not(.cadastro-compacto){overflow:hidden}}
-.fab-novo,.fab-hoje{z-index:17}
 /* Tema escuro (complemento): textos #334155/#475569 e fundos claros fixos */
 body.tema-escuro .hist-item .resumo,body.tema-escuro .funil-meta .fm-lbl,
 body.tema-escuro .ff-etapa .ff-nome,body.tema-escuro .agenda-nota{color:#cbd5e1}
@@ -1882,9 +1866,7 @@ body.tema-escuro .estoque-card{background:#0d1728}
   .estoque-toolbar select.filtro{flex:1 1 46%;min-width:0;max-width:100%}
   .estoque-toolbar .btn{flex:1 1 46%;justify-content:center;white-space:normal;text-align:center;min-height:44px}
   .estoque-massa>div{flex:1 1 100%!important;min-width:0!important}
-  /* FAB não cobre o fim das listas nem duplica o "Novo produto" do estoque */
-  body[data-view="estoque"] .fab-novo{display:none!important}
-  .main{padding-bottom:130px}
+  .main{padding-bottom:88px}
 }
 @media(max-width:420px){
   .estoque-card-grid{grid-template-columns:1fr 1fr;gap:8px}
@@ -2135,7 +2117,7 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
    Vale para contrato (inclusive link público), orçamento, OS, comprovante,
    recibo, cobrança Pix, relatórios e listas, com ou sem modo imprimindo. */
 @media print{
-  .fab-novo,.fab-hoje,.mobile-bottom-nav,.sidebar,.topbar,.menu-backdrop,
+  .mobile-bottom-nav,.sidebar,.topbar,.menu-backdrop,
   .overlay,.login-screen,#toast,#pwaNovaVersao,.menu-pop,.busca-resultados,
   .prod-pick,.btn-acoes-toggle,.doc-acoes,.modal-f,.pub-acoes,#pubAssBox,
   .offline-banner,.banner-festas,.toolbar,.rel-chips,.rel-filtros,.rel-acoes,
@@ -2246,4 +2228,18 @@ body.tema-escuro .rel-secao p.mini{background:#17263d;color:#cbd5e1}
 @media print{
   body:has(> #areaImpressao:not(:empty)) > *:not(#areaImpressao){display:none !important}
   body:has(> #areaImpressao:not(:empty)) #areaImpressao{display:block !important}
+}
+
+
+/* v119: rodapé do contrato com respiro — nome e empresa em linhas
+   próprias, centrados, sem espremer nem faixa vazia embaixo.
+   Vale tela, link público, impressão e PDF (HTML). */
+.orc-doc .rodape-doc{line-height:1.5;padding-bottom:2px}
+.orc-doc .rodape-contrato{margin-top:16px;padding-top:10px;text-align:center}
+.orc-doc .rodape-contrato-nome{font-size:12.5px;font-weight:750;color:#334155;letter-spacing:.2px}
+.orc-doc .rodape-contrato-emp{font-size:11.5px;color:#64748b;margin-top:2px;overflow-wrap:anywhere}
+@media print{
+  .orc-doc .rodape-contrato{margin-top:10px;padding-top:7px}
+  .orc-doc .rodape-contrato-nome{font-size:11px}
+  .orc-doc .rodape-contrato-emp{font-size:10px}
 }

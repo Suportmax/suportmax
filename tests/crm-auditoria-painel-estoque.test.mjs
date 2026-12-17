@@ -37,10 +37,7 @@ test('busca global: sem acento, por dígitos, comum sem catálogo e cliente abre
 test('atalho P e FAB respeitam admin e a tela atual', () => {
   assert.ok(app.includes("if(!souAdmin()){ toast('Acesso somente do administrador.','erro'); return; } view='catalogo'"),
     'atalho P bloqueado para comum');
-  assert.ok(app.includes("else if(view === 'compras') formRequisicaoCompra(null);"), 'FAB em Compras cria requisição');
-  assert.ok(app.includes("else if(view === 'contratos') formContrato(null);"), 'FAB em Contratos cria contrato');
-  assert.ok(css.includes('body[data-view="estoque"] .fab-novo{display:none!important}'),
-    'FAB não cobre o Novo produto do estoque');
+  assert.ok(!css.includes('.fab-novo') && !app.includes('criarFabMobile'), 'sem botão flutuante + (v119)');
   assert.ok(app.includes('document.body.dataset.view=view;'), 'render marca a view no body');
 });
 
@@ -182,5 +179,5 @@ test('compras e contratos de serviço têm cards no celular', () => {
 });
 
 test('cache v97', () => {
-  assert.ok(sw.includes('suportmax-crm-v118'));
+  assert.ok(sw.includes('suportmax-crm-v119'));
 });

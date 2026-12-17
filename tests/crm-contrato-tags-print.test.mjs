@@ -93,11 +93,11 @@ test('link público resolve tags de links antigos e novos links já vão substit
 
 test('impressão esconde toda a interface: FAB, agenda, barra, menu, banner, toasts', () => {
   const bloco = css.slice(css.lastIndexOf('v114: impressão limpa'));
-  for (const sel of ['.fab-novo', '.fab-hoje', '.mobile-bottom-nav', '.sidebar', '.topbar',
+  for (const sel of ['.mobile-bottom-nav', '.sidebar', '.topbar',
     '.overlay', '#toast', '#pwaNovaVersao', '.menu-pop', '.offline-banner', '.pub-acoes', '#pubAssBox']) {
     assert.ok(bloco.includes(sel), 'print deve esconder ' + sel);
   }
   assert.match(bloco, /@media print/);
   assert.match(bloco, /display:none !important/);
-  assert.ok(sw.includes('suportmax-crm-v118'));
+  assert.ok(sw.includes('suportmax-crm-v119'));
 });

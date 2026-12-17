@@ -14278,38 +14278,6 @@ async function initAuth(){
 /* =========================================================
    BUSCA GLOBAL (topo)
    ========================================================= */
-/* Botão flutuante mobile */
-function criarFabMobile(){
-  if(document.querySelector('.fab-novo')) return;
-  const b = document.createElement('button');
-  b.className = 'fab-novo';
-  b.innerHTML = '+';
-  b.title = 'Novo';
-  b.onclick = ()=>{
-    if(view === 'ordens') formOrdem(null);
-    else if(view === 'orcamentos') formOrcamento(null);
-    else if(view === 'financeiro') formLancamento(null, 'receita');
-    else if((view === 'catalogo' || view === 'estoque') && souAdmin()) formProduto(null);
-    else if(view === 'compras') formRequisicaoCompra(null);
-    else if(view === 'contratos') formContrato(null);
-    else if(view === 'tarefas') formTarefa(null);
-    else if(view === 'faturamentos' && souAdmin()) formBoleto(null);
-    else formCliente(null);
-  };
-  document.body.appendChild(b);
-  /* 2º botão flutuante no celular: acesso rápido ao painel do dia */
-  if(!document.querySelector('.fab-hoje')){
-    const h = document.createElement('button');
-    h.className = 'fab-hoje';
-    h.innerHTML = '📅';
-    h.title = 'Meu dia — o que fazer hoje';
-    h.setAttribute('aria-label','Abrir o painel do dia');
-    h.onclick = ()=>abrirPlanoHoje();
-    document.body.appendChild(h);
-  }
-}
-criarFabMobile();
-
 function iniciarBuscaGlobal(){
   const inp = document.getElementById('buscaGlobal');
   const box = document.getElementById('buscaResultados');
@@ -16265,7 +16233,7 @@ function htmlContratoPublico(d){
         <button class="btn primary" id="pubAssinar">✍️ Assinar contrato</button>
         <button class="btn ghost" id="pubImprimir">🖨️ Salvar em PDF</button>
       </div>
-      <div class="rodape-doc">Contrato ${esc(d.n||'')} — ${esc(textoCabecalho(d.em||em.nome)||MARCA_NOME)}</div>
+      <div class="rodape-doc rodape-contrato"><div class="rodape-contrato-nome">Contrato ${esc(d.n||'')}</div><div class="rodape-contrato-emp">${esc(textoCabecalho(d.em||em.nome)||MARCA_NOME)}</div></div>
     </div>
 
     <div id="pubAssBox" hidden style="margin-top:14px;border:1px solid var(--borda);border-radius:14px;padding:22px;background:#fff;box-shadow:var(--sombra)">

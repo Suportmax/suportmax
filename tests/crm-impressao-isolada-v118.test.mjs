@@ -9,8 +9,8 @@ const app = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v118', () => {
-  assert.ok(sw.includes('suportmax-crm-v118'));
+test('cache v119', () => {
+  assert.ok(sw.includes('suportmax-crm-v119'));
 });
 
 test('impressão isolada na raiz: documento na área => só ele sai no papel', () => {
