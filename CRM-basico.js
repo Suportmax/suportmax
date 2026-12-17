@@ -346,6 +346,7 @@ function modelosSugeridosMensagem(){
     {id:uidM(), nome:'Cobrança Pix', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Passando para lembrar do valor de {total} referente a {numero}, em aberto.\n\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere e me manda o comprovante, por favor. Qualquer dúvida, estou à disposição.\n\n{empresa}'},
     {id:uidM(), nome:'Boleto vencendo', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Seu boleto referente a {numero}, no valor de {total}, vence em {vencimento}.\n\nLinha digitável: {linha}\nChave Pix: {pix}\n\nSe já tiver pago, desconsidere. Obrigado!\n\n{empresa}'},
     {id:uidM(), nome:'Boleto vencido', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Consta aqui em aberto o boleto referente a {numero}, no valor de {total}, que venceu em {vencimento}.\n\nLinha digitável: {linha}\nChave Pix: {pix}\n\nSe já tiver pago, me manda o comprovante que dou baixa. Se precisar de uma nova data, é só falar comigo.\n\n{empresa}'},
+    {id:uidM(), nome:'Cobrança Pix do boleto', tag:'cobranca', texto:'Olá {cliente}, tudo bem? Passando para lembrar do valor de {total} referente a {numero}, com vencimento em {vencimento}.\n\n⚡ Pague pelo Pix (valor já preenchido):\nPix copia-e-cola: {pix}\n\nSe preferir boleto, linha digitável: {linha}\n\nQuando pagar, me manda o comprovante por aqui que dou baixa. Obrigado!\n\n{empresa}'},
     {id:uidM(), nome:'Nota fiscal enviada', tag:'posvenda', texto:'Olá {cliente}! A nota fiscal referente a {numero} já foi emitida e segue para você.\n\nQualquer dúvida sobre a nota, é só chamar. Obrigado pela confiança!\n\n{empresa}'},
     {id:uidM(), nome:'Instalação agendada', tag:'visita', texto:'Olá {cliente}! Sua instalação está agendada para {data}.\n\nSe puder, deixe o local de acesso liberado. Qualquer imprevisto, me avisa por aqui.\n\n{empresa} | {telefone}'},
     {id:uidM(), nome:'Técnico a caminho', tag:'visita', texto:'Olá {cliente}! Nosso técnico já está a caminho para o atendimento {numero}.\n\nEm instantes ele chega aí. Qualquer coisa, me chama por aqui.\n\n{empresa}'},
@@ -11345,6 +11346,7 @@ function acoesBoletoHTML(b, mobile){
   const arquivado = boletoArquivado(b);
   const principais = `
     ${aberto&&!arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${b.id}">💬 Cobrar</button>
+    <button class="${cls}" data-act="bol-pix" data-id="${b.id}">⚡ Pix QR</button>
     <button class="${cls}" data-act="bol-pagar" data-id="${b.id}">💵 Pago</button>`:''}
     ${arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-desarquivar" data-id="${b.id}">📤 Desarquivar</button>`
       :(st==='pago'?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:'')}
@@ -11352,8 +11354,7 @@ function acoesBoletoHTML(b, mobile){
   const extras = `
     ${b.linhaDigitavel?`<button class="${cls}" data-act="bol-copiar" data-id="${b.id}">📋 Copiar linha</button>`:''}
     ${aberto?`<button class="${cls}" data-act="bol-regua" data-id="${b.id}">📨 Régua</button>
-    <button class="${cls}" data-act="bol-modelo" data-id="${b.id}">📝 Modelo</button>
-    <button class="${cls}" data-act="bol-pix" data-id="${b.id}">⚡ Pix</button>`:''}
+    <button class="${cls}" data-act="bol-modelo" data-id="${b.id}">📝 Modelo</button>`:''}
     ${st!=='cancelado'&&st!=='pago'&&!arquivado?`<button class="${cls}" data-act="bol-cancelar" data-id="${b.id}">🚫 Cancelar</button>`:''}
     ${st==='cancelado'&&!arquivado?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:''}
     <button class="${cls} bol-acao-del" data-act="bol-excluir" data-id="${b.id}">🗑️ Excluir</button>`;
@@ -11715,6 +11716,7 @@ function formPagarBoleto(id){
     <div class="info-orc">${esc(b.cliente||'—')} · ${brl(b.valor)} · venc. ${b.vencimento?fmtData(b.vencimento):'—'}</div>
     <form id="fPagarBol">
       <div class="campo"><label>Data do pagamento</label><input type="date" name="dataPagamento" value="${hojeISO()}" required></div>
+      <label class="bol-repetir"><input type="checkbox" name="arquivar" checked> 📦 Arquivar depois de dar baixa (sai da lista, fica em Arquivados)</label>
       <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
         <button type="button" class="btn ghost" data-fechar>Cancelar</button>
         <button type="submit" class="btn primary">Confirmar pagamento</button>
@@ -11726,10 +11728,11 @@ function formPagarBoleto(id){
     const d = Object.fromEntries(new FormData(e.target).entries());
     b.status = 'pago';
     b.dataPagamento = d.dataPagamento || hojeISO();
+    if(d.arquivar) b.arquivadoEm = agoraDT();
     b.atualizadoEm = agoraDT();
-    auditar('faturamento', `Boleto pago: ${brl(b.valor)} — ${b.cliente||''} em ${fmtData(b.dataPagamento)}`);
+    auditar('faturamento', `Boleto pago: ${brl(b.valor)} — ${b.cliente||''} em ${fmtData(b.dataPagamento)}${d.arquivar?' (arquivado)':''}`);
     salvar(); fecharModal(); render();
-    toast('Boleto marcado como pago. ✅');
+    toast(d.arquivar?'Baixa dada e boleto arquivado. ✅📦':'Boleto marcado como pago. ✅');
   });
 }
 function cancelarBoleto(id){
@@ -11789,6 +11792,8 @@ function modelosBoleto(id){
     total: brl(b.valor),
     vencimento: b.vencimento?fmtData(b.vencimento):'',
     validade: b.vencimento?fmtData(b.vencimento):'',
+    pix: pixCopiaColaBoleto(b)||((db.emissor||{}).chavePix||''),
+    pixCopiaCola: pixCopiaColaBoleto(b),
     linha: b.linhaDigitavel||'',
     assunto: 'Boleto '+(b.descricao||''),
     whats: ()=> telZap(cli&&cli.telefone)
@@ -11799,10 +11804,7 @@ function cobrarBoletoZap(id){
   const b = listaBoletos().find(x=>x.id===id); if(!b) return;
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
   const tel = telZap(cli && cli.telefone);
-  const primeiro = String(b.cliente||'').trim().split(/\s+/)[0] || '';
-  const venc = b.vencimento ? fmtData(b.vencimento) : '';
-  const st = statusBoleto(b);
-  const msg = `Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar do boleto${b.descricao?' ('+b.descricao+')':''} no valor de ${brl(b.valor)}${venc?(st==='vencido'?', que venceu em '+venc:', com vencimento em '+venc):''}.${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}\n\nSe já tiver pago, desconsidere. Obrigado! — Suport Max`;
+  const msg = textoCobrancaBoleto(b,'cobrar');
   window.open((tel?'https://wa.me/'+tel+'?text=':'https://wa.me/?text=')+encodeURIComponent(msg), '_blank', 'noopener');
 }
 function exportarBoletosCSV(){
@@ -12595,6 +12597,8 @@ function aplicarVariaveis(texto, ctx){
     vencimento: ctx.vencimento||ctx.validade||'',
     data: ctx.data||'',
     pix: ctx.pix||em.chavePix||'',
+    pixcopiaecola: ctx.pixCopiaCola||ctx.pix||em.chavePix||'',
+    chavepix: em.chavePix||'',
     linha: ctx.linha||ctx.linhaDigitavel||'',
     link: ctx.link||'',
     avaliacao: ctx.avaliacao||em.linkAvaliacaoGoogle||'',
@@ -12605,7 +12609,7 @@ function aplicarVariaveis(texto, ctx){
   let txt = String(texto||'');
   Object.keys(valores).forEach(k=>{ txt = txt.split('{'+k+'}').join(valores[k]); });
   /* remove linhas rotuladas que ficaram sem valor (ex.: "Chave Pix: " sem Pix) */
-  txt = txt.split('\n').filter(l=>!/^\s*(chave pix|pix|linha digitável|linha|link|vencimento|telefone|avalie aqui|avaliação|avaliacao)\s*:\s*$/i.test(l)).join('\n');
+  txt = txt.split('\n').filter(l=>!/^\s*(se preferir boleto,?\s*)?(chave pix(\s*\(cnpj\))?|pix(\s+copia-e-cola)?|linha digitável|linha|link|vencimento|telefone|avalie aqui|avaliação|avaliacao)\s*:\s*$/i.test(l)).join('\n');
   return txt.replace(/\n{3,}/g,'\n\n').trim();
 }
 function menuMensagens(ctx){
@@ -17656,6 +17660,48 @@ function gerarPixCopiaCola(valor, txid){
   payload+='6304';
   return payload+pixCRC16(payload);
 }
+/* Pix do boleto (decisão do dono 17/12/2026): cobrança destaca o Pix do CNPJ
+   com valor preenchido; linha digitável do Inter vira secundária. Sem API de
+   banco e sem baixa automática: ele confere o comprovante e dá baixa manual.
+   O txid identifica o boleto no comprovante/extrato (alfanumérico, até 25). */
+function txidPixBoleto(b){
+  const base = String((b&&b.nossoNumero)||'').replace(/[^A-Za-z0-9]/g,'')
+    || String((b&&b.id)||'').replace(/[^A-Za-z0-9]/g,'');
+  return ('BOL'+base).slice(0,25) || 'BOL';
+}
+function pixCopiaColaBoleto(b){
+  if(!b) return '';
+  return gerarPixCopiaCola(b.valor, txidPixBoleto(b));
+}
+function chavePixFormatada(){
+  const chave = String(((db.emissor||{}).chavePix)||'').trim();
+  const d = chave.replace(/\D/g,'');
+  if(d.length===14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
+  return chave;
+}
+function textoCobrancaBoleto(b, etapa){
+  const primeiro = String(b.cliente||'').trim().split(/\s+/)[0] || '';
+  const venc = b.vencimento ? fmtData(b.vencimento) : '';
+  const d = b.vencimento ? diasAte(b.vencimento) : null;
+  const st = statusBoleto(b);
+  const desc = b.descricao ? ' ('+b.descricao+')' : '';
+  let abertura;
+  if(etapa==='antes') abertura = `Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar que o valor de ${brl(b.valor)}${desc} vence em ${venc}${d!=null&&d>0?` (${d} dia(s))`:''}.`;
+  else if(etapa==='dia') abertura = `Olá${primeiro?' '+primeiro:''}, tudo bem? Hoje vence o valor de ${brl(b.valor)}${desc}.`;
+  else if(etapa==='depois') abertura = `Olá${primeiro?' '+primeiro:''}, tudo bem? O valor de ${brl(b.valor)}${desc} venceu em ${venc} e ainda consta em aberto aqui. Consegue verificar?`;
+  else abertura = `Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar do valor de ${brl(b.valor)}${desc}${venc?(st==='vencido'?', que venceu em '+venc:', com vencimento em '+venc):''}.`;
+  const pix = pixCopiaColaBoleto(b);
+  const blocoPix = pix
+    ? `\n\n⚡ Pague pelo Pix (valor já preenchido):\nPix copia-e-cola:\n${pix}\nChave Pix (CNPJ): ${chavePixFormatada()}`
+    : '';
+  const blocoLinha = b.linhaDigitavel
+    ? `\n\n${pix?'Se preferir boleto do Inter, linha digitável:':'Linha digitável:'}\n${b.linhaDigitavel}`
+    : '';
+  const fecho = etapa==='depois'
+    ? '\n\nSe já tiver pago, me manda o comprovante que dou baixa. Obrigado! — Suport Max'
+    : '\n\nQuando pagar, me manda o comprovante por aqui que dou baixa. Se já tiver pago, desconsidere. Obrigado! — Suport Max';
+  return abertura + blocoPix + blocoLinha + fecho;
+}
 function mostrarPix(valor, titulo, txid){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const codigo=gerarPixCopiaCola(valor,txid);
@@ -17677,8 +17723,63 @@ function mostrarPix(valor, titulo, txid){
   document.getElementById('btnCopiarPix').onclick=()=>{ copiarTexto(codigo); toast('Código Pix copiado!'); };
 }
 function mostrarPixBoleto(id){
+  if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const b=listaBoletos().find(x=>x.id===id); if(!b) return;
-  mostrarPix(b.valor, b.cliente||'Boleto', 'BOL'+soDig(b.nossoNumero||b.id).slice(-20));
+  const codigo=pixCopiaColaBoleto(b);
+  if(!codigo){ toast('Configure a chave Pix em Dados antes de gerar.','erro'); view='dados'; render(); return; }
+  let qr=''; try{ qr=qrDataURL(codigo,8)||qrDataURI(codigo); }catch(e){ try{ qr=qrDataURI(codigo); }catch(e2){} }
+  const aberto = !['pago','cancelado'].includes(b.status);
+  abrirModal(`
+  <div class="modal-h"><h2>⚡ Pix do boleto</h2><button type="button" class="x" data-fechar>×</button></div>
+  <div class="modal-b pix-boleto">
+    <div class="info-orc">${esc(b.cliente||'—')} · <b>${brl(b.valor)}</b>${b.vencimento?' · venc. '+fmtData(b.vencimento):''}</div>
+    ${qr?`<img class="pix-qr-img" src="${qr}" alt="QR Code Pix de ${esc(brl(b.valor))} para ${esc(b.cliente||'cliente')}">`:''}
+    <p class="mini pix-boleto-nota">Aponte a câmera do banco para o QR ou cole o código abaixo. O valor já vai preenchido e o pagamento cai no Pix do CNPJ <b>${esc(chavePixFormatada())}</b>. Identificação no comprovante: <b>${esc(txidPixBoleto(b))}</b>.</p>
+    <div class="campo" style="text-align:left"><label>Pix copia-e-cola</label>
+      <textarea id="pixCodigo" rows="3" readonly>${esc(codigo)}</textarea></div>
+    <div class="btn-linha pix-boleto-acoes">
+      <button type="button" class="btn primary" id="btnCopiarPixBol">📋 Copiar código Pix</button>
+      <button type="button" class="btn ghost" id="btnQrZapBol">📲 Enviar QR no WhatsApp</button>
+      ${aberto?`<button type="button" class="btn ghost" id="btnCobrarBol">💬 Cobrar no WhatsApp</button>
+      <button type="button" class="btn ghost" id="btnBaixaBol">💵 Dar baixa (pago)</button>`:''}
+      <button type="button" class="btn ghost" id="btnBaixarQrBol">⬇ Baixar QR</button>
+    </div>
+    ${b.linhaDigitavel?`<details class="pix-linha-sec"><summary>Se preferir boleto do Inter: linha digitável</summary>
+      <div class="pix-linha-txt">${esc(b.linhaDigitavel)}</div>
+      <button type="button" class="btn ghost sm" id="btnCopiarLinhaBol">📋 Copiar linha</button></details>`:''}
+  </div>`);
+  document.getElementById('btnCopiarPixBol').onclick=()=>{ copiarTexto(codigo); toast('Código Pix copiado!'); };
+  const btnLinha=document.getElementById('btnCopiarLinhaBol');
+  if(btnLinha) btnLinha.onclick=()=>copiarLinhaBoleto(b.id);
+  const btnCobrar=document.getElementById('btnCobrarBol');
+  if(btnCobrar) btnCobrar.onclick=()=>cobrarBoletoZap(b.id);
+  const btnBaixa=document.getElementById('btnBaixaBol');
+  if(btnBaixa) btnBaixa.onclick=()=>formPagarBoleto(b.id);
+  const nomeQr='pix-boleto-'+txidPixBoleto(b)+'.png';
+  const baixarQr=()=>{
+    if(!qr) return toast('Não consegui gerar a imagem do QR. Use o copia-e-cola.','erro');
+    const a=document.createElement('a'); a.href=qr; a.download=nomeQr;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  document.getElementById('btnBaixarQrBol').onclick=()=>{ baixarQr(); toast('QR Code baixado.'); };
+  document.getElementById('btnQrZapBol').onclick=async ()=>{
+    /* Compartilha a IMAGEM do QR (celular: escolher WhatsApp); sem suporte,
+       baixa o PNG e abre a conversa com o texto da cobrança para anexar. */
+    try{
+      if(qr && qr.startsWith('data:image/png') && typeof File==='function' && navigator.share && navigator.canShare){
+        const blob=await (await fetch(qr)).blob();
+        const arquivo=new File([blob],nomeQr,{type:'image/png'});
+        if(navigator.canShare({files:[arquivo]})){
+          await navigator.share({files:[arquivo],title:'Pix Suport Max',
+            text:`Pix de ${brl(b.valor)}${b.vencimento?' com vencimento em '+fmtData(b.vencimento):''} — Suport Max. Quando pagar, me manda o comprovante que dou baixa. Obrigado!`});
+          return;
+        }
+      }
+    }catch(e){ if(e&&e.name==='AbortError') return; }
+    baixarQr();
+    cobrarBoletoZap(b.id);
+    toast('QR baixado. Anexe a imagem à conversa no WhatsApp antes de enviar.');
+  };
 }
 function mostrarPixOrc(id){
   const o=buscarOrc(id); if(!o) return;
@@ -17693,13 +17794,10 @@ function reguaCobrancaZap(id){
   const etapa = d==null?'antes':(d>0?'antes':(d===0?'dia':'depois'));
   const cli=b.clienteId?buscarCli(b.clienteId):null;
   const tel=telZap(cli&&cli.telefone);
-  const primeiro=String(b.cliente||'').trim().split(/\s+/)[0]||'';
-  const venc=b.vencimento?fmtData(b.vencimento):'';
-  const pix=gerarPixCopiaCola(b.valor,'BOL'+soDig(b.nossoNumero||b.id).slice(-20));
   const textos={
-    antes:`Olá${primeiro?' '+primeiro:''}, tudo bem? Passando para lembrar que o boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)} vence em ${venc} (${d} dia(s)).${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nQualquer dúvida, estou à disposição. Obrigado! — Suport Max`,
-    dia:`Olá${primeiro?' '+primeiro:''}, tudo bem? Hoje vence o boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)}.${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nSe já tiver pago, desconsidere. Obrigado! — Suport Max`,
-    depois:`Olá${primeiro?' '+primeiro:''}, tudo bem? O boleto${b.descricao?' ('+b.descricao+')':''} de ${brl(b.valor)} venceu em ${venc} e ainda consta em aberto aqui. Consegue verificar?${b.linhaDigitavel?'\n\nLinha digitável:\n'+b.linhaDigitavel:''}${pix?'\n\nPix copia-e-cola:\n'+pix:''}\n\nSe já tiver pago, me manda o comprovante que dou baixa. Obrigado! — Suport Max`
+    antes:textoCobrancaBoleto(b,'antes'),
+    dia:textoCobrancaBoleto(b,'dia'),
+    depois:textoCobrancaBoleto(b,'depois')
   };
   abrirModal(`
   <div class="modal-h"><h2>📨 Régua de cobrança</h2><button type="button" class="x" data-fechar>×</button></div>

@@ -1999,3 +1999,13 @@ body.tema-escuro .bol-linha-ok{color:#6ee7b7}
   .bol-form-acoes .btn{flex:1 1 44%;justify-content:center;min-height:48px}
   .bol-chip{min-height:44px}
 }
+
+/* Pix do boleto (v105): QR grande legível nos dois temas, ações tocáveis */
+.pix-boleto{text-align:center}
+.pix-qr-img{width:min(260px,78vw);height:auto;aspect-ratio:1;background:#fff;padding:10px;border-radius:14px;border:1px solid var(--borda,#dbe4f0);margin:14px auto 8px;display:block;box-sizing:border-box}
+.pix-boleto-nota{max-width:460px;margin:0 auto 12px;line-height:1.45}
+.pix-boleto-acoes{justify-content:center;flex-wrap:wrap;margin-top:14px}
+.pix-boleto-acoes .btn{min-height:46px}
+.pix-linha-sec{margin-top:16px;text-align:left;border-top:1px dashed var(--borda,#dbe4f0);padding-top:10px}
+.pix-linha-sec summary{cursor:pointer;font-size:13px;color:var(--suave,#64748b);min-height:32px}
+.pix-linha-txt{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all;margin:8px 0}

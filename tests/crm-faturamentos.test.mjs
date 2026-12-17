@@ -87,7 +87,7 @@ test('busca sem acento e por dígitos; filtros hoje/7 dias/cliente; ordenação'
 test('cards mobile e tabela desktop com ações em texto e grupos', () => {
   assert.ok(app.includes('id="cardsBol"') && app.includes('class="tabela-wrap bol-wrap"'));
   const card = extrair('cardBoletoHTML'), acoes = extrair('acoesBoletoHTML');
-  for (const t of ['💬 Cobrar','💵 Pago','✏️ Editar','📋 Copiar linha','📨 Régua','⚡ Pix','🗑️ Excluir','⋯ Mais ações'])
+  for (const t of ['💬 Cobrar','💵 Pago','✏️ Editar','📋 Copiar linha','📨 Régua','⚡ Pix QR','🗑️ Excluir','⋯ Mais ações'])
     assert.ok(acoes.includes(t), `ação com texto: ${t}`);
   for (const act of ['bol-zap','bol-pagar','bol-editar','bol-copiar','bol-regua','bol-modelo','bol-pix','bol-cancelar','bol-excluir'])
     assert.ok(acoes.includes(`data-act="${act}"`), `data-act preservado: ${act}`);
@@ -140,8 +140,8 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
   assert.equal(ctx.__m, '2026-02-28', '31/01 + 1 mês cai no último dia de fevereiro');
 });
 
-test('cache v104 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v104'));
+test('cache v105 e importação/conciliação intactas', () => {
+  assert.ok(sw.includes('suportmax-crm-v105'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -195,4 +195,105 @@ test('X dos modais sempre fecha (ligarFecharModal em abrirModal/abrirModal2)', (
   /* Esc e tocar fora continuam padrão do app */
   assert.ok(app.includes("if(e.key==='Escape')"), 'Esc fecha');
   assert.ok(app.includes('if(e.target===overlay) fecharModal()'), 'tocar fora fecha');
+});
+
+test('Pix do boleto: payload EMV com valor, chave CNPJ, txid e CRC16 válido', () => {
+  const ctx = contexto();
+  ctx.db.emissor = { chavePix:'64103177000104', nomePix:'', nome:'SUPORT MAX', cidadePix:'', cidade:'Lauro de Freitas' };
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','chavePixFormatada'].map(extrair).join('\n');
+  runInNewContext(codigo + `
+    globalThis.__bol = {id:'abc123', cliente:'Loja Central', valor:350.5, vencimento:'2026-12-20', status:'aberto', nossoNumero:'12345678'};
+    globalThis.__pix = pixCopiaColaBoleto(globalThis.__bol);
+    globalThis.__txid = txidPixBoleto(globalThis.__bol);
+    globalThis.__chave = chavePixFormatada();
+    globalThis.__semNosso = txidPixBoleto({id:'xyz-789', valor:10});`, ctx);
+  const pix = ctx.__pix;
+  /* parse EMV campo a campo */
+  const campos = {}; let i = 0;
+  while (i < pix.length) { const id = pix.slice(i,i+2), len = Number(pix.slice(i+2,i+4));
+    campos[id] = pix.slice(i+4, i+4+len); i += 4+len; }
+  assert.equal(i, pix.length, 'payload EMV bem formado');
+  assert.equal(campos['00'], '01');
+  assert.ok(campos['26'].includes('br.gov.bcb.pix') && campos['26'].includes('64103177000104'), 'GUI + chave CNPJ');
+  assert.equal(campos['53'], '986', 'moeda BRL');
+  assert.equal(campos['54'], '350.50', 'valor preenchido');
+  assert.equal(campos['58'], 'BR');
+  assert.ok(campos['62'].includes('BOL12345678'), 'txid identifica o boleto');
+  assert.equal(ctx.__txid, 'BOL12345678');
+  assert.ok(/^[A-Za-z0-9]{1,25}$/.test(ctx.__semNosso), 'txid sem nosso número usa o id, alfanumérico <=25');
+  /* CRC16-CCITT recalculado de forma independente */
+  let crc = 0xFFFF; const corpo = pix.slice(0,-4);
+  for (let k=0;k<corpo.length;k++){ crc ^= corpo.charCodeAt(k)<<8;
+    for (let j=0;j<8;j++) crc = (crc&0x8000) ? ((crc<<1)^0x1021) : (crc<<1); crc &= 0xFFFF; }
+  assert.equal(pix.slice(-4), crc.toString(16).toUpperCase().padStart(4,'0'), 'CRC16 confere');
+  assert.ok(pix.endsWith('6304'+pix.slice(-4)), 'campo 63 do CRC');
+  assert.equal(ctx.__chave, '64.103.177/0001-04', 'CNPJ formatado para exibição');
+});
+
+test('cobrança destaca Pix e linha vira secundária; sem linha funciona igual', () => {
+  const ctx = contexto();
+  ctx.db.emissor = { chavePix:'64103177000104', nome:'SUPORT MAX', cidade:'Lauro de Freitas' };
+  const codigo = ['listaBoletos','statusBoleto','pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola',
+    'txidPixBoleto','pixCopiaColaBoleto','chavePixFormatada','textoCobrancaBoleto'].map(extrair).join('\n');
+  runInNewContext(codigo + `
+    globalThis.__comLinha = textoCobrancaBoleto({id:'1', cliente:'Loja Central', descricao:'Contrato', valor:300,
+      vencimento:'2026-12-20', status:'aberto', nossoNumero:'555', linhaDigitavel:'00190.00009 01234.567008 91234.567008 1 10000000030000'}, 'cobrar');
+    globalThis.__semLinha = textoCobrancaBoleto({id:'2', cliente:'Maria Silva', valor:150,
+      vencimento:'2026-12-20', status:'aberto'}, 'depois');
+    globalThis.__antes = textoCobrancaBoleto({id:'3', cliente:'João', valor:99.9,
+      vencimento:'2026-12-20', status:'aberto'}, 'antes');`, ctx);
+  const com = ctx.__comLinha;
+  assert.ok(com.includes('⚡ Pague pelo Pix (valor já preenchido)'), 'Pix em destaque');
+  assert.ok(com.includes('Pix copia-e-cola:\n000201'), 'copia-e-cola no texto');
+  assert.ok(com.includes('Chave Pix (CNPJ): 64.103.177/0001-04'));
+  assert.ok(com.indexOf('Pix copia-e-cola') < com.indexOf('linha digitável'), 'linha depois do Pix');
+  assert.ok(com.includes('Se preferir boleto do Inter, linha digitável:'), 'linha secundária');
+  assert.ok(com.includes('me manda o comprovante'), 'baixa manual pelo comprovante');
+  const sem = ctx.__semLinha;
+  assert.ok(sem.includes('Pix copia-e-cola:\n000201') && !sem.includes('linha digitável'), 'sem linha, cobrança Pix completa');
+  assert.ok(ctx.__antes.includes('Pix copia-e-cola'), 'régua antes também leva Pix');
+  /* cobrar e régua usam o mesmo construtor */
+  assert.ok(extrair('cobrarBoletoZap').includes("textoCobrancaBoleto(b,'cobrar')"));
+  const regua = extrair('reguaCobrancaZap');
+  for (const e of ['antes','dia','depois']) assert.ok(regua.includes(`textoCobrancaBoleto(b,'${e}')`), 'régua '+e);
+  assert.ok(!regua.includes('Linha digitável:\\n'), 'régua não destaca mais a linha');
+});
+
+test('modal Pix QR grande, compartilhar/baixar, baixa rápida e admin-only', () => {
+  const modal = extrair('mostrarPixBoleto');
+  assert.ok(modal.includes('souAdmin()'), 'comum não vê Pix do boleto');
+  for (const t of ['pix-qr-img','btnCopiarPixBol','btnQrZapBol','btnCobrarBol','btnBaixaBol','btnBaixarQrBol',
+      'navigator.share','canShare','formPagarBoleto(b.id)','cobrarBoletoZap(b.id)','txidPixBoleto(b)','pix-linha-sec'])
+    assert.ok(modal.includes(t), 'modal tem '+t);
+  assert.ok(css.includes('.pix-qr-img{width:min(260px,78vw)'), 'QR grande e responsivo');
+  assert.ok(css.includes('background:#fff'), 'QR legível no tema escuro');
+  for (const fn of ['cobrarBoletoZap','reguaCobrancaZap','modelosBoleto','formPagarBoleto'])
+    assert.ok(extrair(fn).includes('souAdmin()'), fn+' admin-only');
+  const pagar = extrair('formPagarBoleto');
+  assert.ok(pagar.includes('value="${hojeISO()}"'), 'baixa com hoje pré-preenchido');
+  assert.ok(pagar.includes('name="arquivar" checked'), 'arquivar opcional em um toque');
+  assert.ok(pagar.includes('if(d.arquivar) b.arquivadoEm'), 'arquiva ao dar baixa se marcado');
+  /* Pix QR virou ação principal; copiar linha continua em Mais ações */
+  const acoes = extrair('acoesBoletoHTML');
+  assert.ok(acoes.indexOf('bol-pix') < acoes.indexOf('bol-pagar'), 'Pix QR entre as principais');
+  assert.ok(acoes.includes('📋 Copiar linha'), 'copiar linha preservado');
+});
+
+test('modelos: {pix} do boleto é copia-e-cola, {linha} intacto, sugerido novo sem duplicar', () => {
+  const ctx = contexto();
+  ctx.db.emissor = { chavePix:'64103177000104', nome:'SUPORT MAX', cidade:'Lauro de Freitas' };
+  ctx.MARCA_NOME = 'Suport Max';
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','aplicarVariaveis'].map(extrair).join('\n');
+  runInNewContext(codigo + `
+    globalThis.__pix = pixCopiaColaBoleto({id:'9', valor:200, nossoNumero:'777'});
+    globalThis.__txt = aplicarVariaveis('Pix copia-e-cola: {pix}\\nLinha digitável: {linha}',
+      {pix: globalThis.__pix, linha:'00190.00009'});
+    globalThis.__semLinha = aplicarVariaveis('Pix copia-e-cola: {pix}\\nSe preferir boleto, linha digitável: {linha}',
+      {pix: globalThis.__pix, linha:''});`, ctx);
+  assert.ok(ctx.__txt.includes('Pix copia-e-cola: 000201'), '{pix} com código completo');
+  assert.ok(ctx.__txt.includes('Linha digitável: 00190.00009'), '{linha} continua funcionando');
+  assert.ok(!ctx.__semLinha.includes('linha digitável:'), 'linha vazia some do modelo');
+  assert.ok(extrair('modelosBoleto').includes('pix: pixCopiaColaBoleto(b)'), 'contexto do boleto passa copia-e-cola');
+  assert.ok(app.includes("nome:'Cobrança Pix do boleto'"), 'modelo sugerido novo');
+  assert.ok(app.includes('modelosSugeridosFaltantes'), 'sugeridos só entram se faltarem, sem alterar editado');
 });

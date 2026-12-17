@@ -58,10 +58,11 @@ const ESPERADOS = [
   'Contrato mensal',
   'Cliente antigo / reativação',
   'Pedido de indicação',
+  'Cobrança Pix do boleto',
   'Natal e Ano Novo'
 ];
 
-test('mensagens: seed traz os 16 modelos sugeridos além dos antigos, sem nome repetido', () => {
+test('mensagens: seed traz os 17 modelos sugeridos além dos antigos, sem nome repetido', () => {
   const { __api } = montarContexto();
   const seed = __api.mensagemPadrao();
   const nomes = seed.map((m) => m.nome);
