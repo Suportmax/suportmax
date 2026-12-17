@@ -10,7 +10,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
 test('cache v117', () => {
-  assert.ok(sw.includes('suportmax-crm-v122'));
+  assert.ok(sw.includes('suportmax-crm-v123'));
 });
 
 test('contrato compacto: cláusulas em parágrafos, sem linha em branco inteira', () => {

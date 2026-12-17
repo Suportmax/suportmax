@@ -44,7 +44,7 @@ test('PDF: logo maior e sem forçar caixa alta no nome/e-mail', () => {
 });
 
 test('cache v116', () => {
-  assert.ok(sw.includes('suportmax-crm-v122'));
+  assert.ok(sw.includes('suportmax-crm-v123'));
 });
 
 test('v116: letras do cabeçalho centralizadas (tela, mobile, impressão, PDF)', () => {
@@ -52,8 +52,8 @@ test('v116: letras do cabeçalho centralizadas (tela, mobile, impressão, PDF)',
   assert.match(bloco, /justify-content:center;text-align:center/);
   assert.match(bloco, /align-items:center/);
   assert.match(bloco, /@media print\{[\s\S]*text-align:center/);
-  // PDF orçamento/OS (2 geradores) + boleto: nome e dados centrados na coluna
-  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,10\.5,true,AZUL,'center'\)/g)||[]).length, 2);
+  // PDF orçamento/OS/requisição (3 geradores) + boleto: nome e dados centrados na coluna (v123)
+  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,10\.5,true,AZUL,'center'\)/g)||[]).length, 3);
   assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,10,true,AZUL,'center'\)/g)||[]).length, 1);
-  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,8\.5,false,CINZA,'center'\)/g)||[]).length, 3);
+  assert.equal((app.match(/textoEm\(l,xEmp\+largEmp\/2,yEmp,8\.5,false,CINZA,'center'\)/g)||[]).length, 4);
 });

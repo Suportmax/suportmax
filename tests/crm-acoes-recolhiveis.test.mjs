@@ -148,7 +148,7 @@ test('ações recolhíveis: preparar duas vezes não duplica a barra; sem rodap�
 });
 
 test('ações recolhíveis: orçamento, OS, comprovante e contrato marcados; nenhuma ação some', () => {
-  assert.equal((app.match(/class="modal-f modal-f-acoes"/g) || []).length, 4,
+  assert.equal((app.match(/class="modal-f modal-f-acoes"/g) || []).length, 5, /* v123: + documento da requisição de compra */
     'verOrc, verOrdem, verComprovanteOS e verContrato');
   for (const id of ['btnEditFromView', 'btnClonarOrc', 'btnAssinarOrc', 'btnContratoOrc',
     'btnNfeXml', 'btnRecibo', 'btnImprimir',
@@ -175,5 +175,5 @@ test('ações recolhíveis: CSS esconde só no mobile; desktop e impressão inta
     'expandido com rolagem própria até 60% da tela');
   assert.match(bloco, /min-height:48px/, 'barra com alvo de toque grande');
   assert.match(bloco, /min-height:46px/, 'botões expandidos com alvo ≥46px');
-  assert.match(sw, /suportmax-crm-v122/, 'cache v100');
+  assert.match(sw, /suportmax-crm-v123/, 'cache v100');
 });

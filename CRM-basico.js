@@ -41,7 +41,7 @@ const TITULOS = {
   agenda:['Agenda de Visitas','Roteiro diário para visitar clientes e marcar atendimentos'],
   tarefas:['Tarefas da semana','Quadro de serviços por etapa: a fazer, em andamento e concluídos'],
   catalogo:['Catálogo','Produtos, serviços, fornecedores, estoque e margem'],
-  compras:['Requisições de compra','Requisições para loja: solicitar produtos/itens para compra'],
+  compras:['Requisições de compra','Pedir material ao fornecedor, acompanhar a compra e lançar no estoque ao receber'],
   dados:['Dados','Backup, importação e configurações']
 };
 
@@ -389,6 +389,7 @@ function normalizar(d){
   if(!Array.isArray(d.contratos)) d.contratos = [];
   if(!Array.isArray(d.contratosServico)) d.contratosServico = [];
   if(!Array.isArray(d.tarefas)) d.tarefas = [];
+  if(!Array.isArray(d.requisicoesCompra)) d.requisicoesCompra = [];
   if(!Array.isArray(d.backups)) d.backups = [];
   if(!Array.isArray(d.auditoria)) d.auditoria = [];
   if(!d.emissor || typeof d.emissor!=='object') d.emissor = emissorVazio();
@@ -398,6 +399,7 @@ function normalizar(d){
   if(typeof d.seqOrc!=='number') d.seqOrc = 0;
   if(typeof d.seqOS!=='number') d.seqOS = 0;
   if(typeof d.seqCT!=='number') d.seqCT = 0;
+  if(typeof d.seqREQ!=='number') d.seqREQ = 0;
   if(!d.meta || typeof d.meta!=='object') d.meta = {};
   if(typeof d.meta.comissao!=='number') d.meta.comissao = 10;
   if(typeof d.meta.valorMensal!=='number') d.meta.valorMensal = 0;
@@ -456,6 +458,12 @@ function normalizar(d){
     return c;
   });
   d.tarefas = soObjetos(d.tarefas).map(t=>{ if(!t.id) t.id = uid(); return t; });
+  d.requisicoesCompra = soObjetos(d.requisicoesCompra).map(r=>{
+    if(!r.id) r.id = uid();
+    r.itens = listaItens(r.itens);
+    if(typeof r.status!=='string' || !r.status) r.status = 'pendente';
+    return r;
+  });
   d.backups = soObjetos(d.backups).filter(b=>b.dados && typeof b.dados==='object' && !Array.isArray(b.dados)).map(b=>{ if(!b.id) b.id = uid(); return b; });
   d.auditoria = soObjetos(d.auditoria);
   /* Mantém a numeração acima do maior número já usado (importações/backups antigos
@@ -467,9 +475,10 @@ function normalizar(d){
   d.seqOrc = Math.max(Number(d.seqOrc)||0, maiorSeq(d.orcamentos,'numero'));
   d.seqOS = Math.max(Number(d.seqOS)||0, maiorSeq(d.ordens,'numero'));
   d.seqCT = Math.max(Number(d.seqCT)||0, maiorSeq(d.contratosServico,'numero'));
+  d.seqREQ = Math.max(Number(d.seqREQ)||0, maiorSeq(d.requisicoesCompra,'numero'));
   return d;
 }
-function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], boletos:[], contasPagar:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
+function baseVazia(){ return {clientes:[], orcamentos:[], produtos:[], fornecedores:[], ordens:[], lancamentos:[], boletos:[], contasPagar:[], mensagens:mensagemPadrao(), contratos:[], contratosServico:[], tarefas:[], requisicoesCompra:[], backups:[], auditoria:[], emissor:emissorVazio(), seqOrc:0, seqOS:0, seqCT:0, seqREQ:0, meta:{comissao:10, valorMensal:0}, role:'comum', ultimoBackup:'', prefs:{tema:'claro', densidade:'normal', cartoes:{stat:true, atencao:true, funil:true, followups:true, recentes:true, orcamentos:true, atividade:true, resumo:true, caixa:true}}}; }
 function prefs(){ if(!db.prefs) db.prefs = baseVazia().prefs; if(!db.prefs.cartoes) db.prefs.cartoes = baseVazia().prefs.cartoes; return db.prefs; }
 
 /* ---------- Financeiro: pagamentos e contas a receber ---------- */
@@ -9951,17 +9960,226 @@ function ligarCatalogo(){
   renderTabelaCat();
   renderFornecedores();
 }
-function listaRequisicoesCompra(){ return Array.isArray(db.requisicoesCompra)?db.requisicoesCompra:[]; }
+/* =========================================================
+   REQUISIÇÕES DE COMPRA (v123)
+   Fluxo: pendente → aprovada → em compra → comprada → recebida
+   (ou cancelada). Campos novos (fornecedorId, osId, prioridade,
+   prazo, valorEstimado, arquivadaEm, estoqueLancadoEm) viajam no
+   JSON do crm_state — sync sem coluna nova e sem quebrar dados
+   antigos (itens antigos {nome,qtd,obs} continuam valendo).
+   Valores estimados são custo: usuário comum não vê (regra
+   financeira admin-only); entrada no estoque também é só admin
+   e só acontece com confirmação das quantidades recebidas.
+   ========================================================= */
+const STATUS_REQ_COMPRA = [
+  {id:'pendente',  label:'Pendente',  cor:'#f59e0b'},
+  {id:'aprovada',  label:'Aprovada',  cor:'#2563eb'},
+  {id:'comprando', label:'Em compra', cor:'#8b5cf6'},
+  {id:'comprada',  label:'Comprada',  cor:'#0d9488'},
+  {id:'recebida',  label:'Recebida',  cor:'#10b981'},
+  {id:'cancelada', label:'Cancelada', cor:'#ef4444'}
+];
+let filtroReqCompra = {busca:'', status:'todos', rapido:'todas', arquivadas:false};
+function listaRequisicoesCompra(){ if(!Array.isArray(db.requisicoesCompra)) db.requisicoesCompra=[]; return db.requisicoesCompra; }
+function buscarReqCompra(id){ return listaRequisicoesCompra().find(r=>r.id===id); }
+function statusReqCompra(id){ return STATUS_REQ_COMPRA.find(s=>s.id===id) || STATUS_REQ_COMPRA[0]; }
+function badgeReqCompra(id){ const s=statusReqCompra(id); return `<span class="badge" style="--c:${s.cor}">${s.label}</span>`; }
+function reqCompraAdmin(){ return typeof souAdmin==='function' && souAdmin(); }
+function itensReqCompra(r){ return (Array.isArray(r&&r.itens)?r.itens:[]).filter(i=>i&&typeof i==='object'); }
+function qtdReqItem(i){
+  const v = i&&i.qtd;
+  if(typeof v==='number') return isFinite(v)?v:0;
+  const s = String(v==null?'':v).trim().replace(/\./g,'').replace(',','.');
+  const n = Number(s);
+  return isFinite(n)?n:0;
+}
+function valorReqItem(i){ const n=Number(i&&(i.valorEstimado!=null?i.valorEstimado:i.valor)); return isFinite(n)&&n>0?n:0; }
+function totalReqCompra(r){ return itensReqCompra(r).reduce((s,i)=>s+qtdReqItem(i)*valorReqItem(i),0); }
+function reqCompraAberta(r){ return !!r && ['pendente','aprovada','comprando','comprada'].includes(r.status||'pendente'); }
+function reqCompraArquivada(r){ return !!(r&&r.arquivadaEm); }
+function reqCompraArquivavel(r){ return !!r && ['recebida','cancelada'].includes(r.status) && !reqCompraArquivada(r); }
+function reqCompraAtrasada(r){ return reqCompraAberta(r) && !!r.prazo && r.prazo<hojeISO(); }
+function reqCompraUrgente(r){ return reqCompraAberta(r) && (r.prioridade==='urgente' || reqCompraAtrasada(r)); }
+function fornecedorReqCompra(r){ return r&&r.fornecedorId ? buscarForn(r.fornecedorId) : null; }
+function nomeFornecedorReqCompra(r){ const f=fornecedorReqCompra(r); return f?f.nome:(r&&r.fornecedorNome)||''; }
+function ordemReqCompra(r){ return r&&r.osId ? buscarOrdem(r.osId) : null; }
+function rotuloOrdemReqCompra(r){
+  const os = ordemReqCompra(r);
+  if(!os) return '';
+  const cli = nomeClienteOrdem(os);
+  return `${os.numero||'OS'}${cli&&cli!=='Cliente removido'?' · '+cli:''}`;
+}
+function dataReqCompra(r){
+  if(r&&r.criadoEm&&typeof r.criadoEm==='number') return new Date(r.criadoEm).toISOString().slice(0,10);
+  return String((r&&r.criadoEm)||'').slice(0,10);
+}
+function seloPrazoReqCompra(r){
+  if(!r||!r.prazo||!reqCompraAberta(r)) return '';
+  const d = diasAte(r.prazo);
+  if(d===null) return '';
+  if(d<0) return `<span class="selo vencido">⏰ prazo atrasado ${Math.abs(d)}d</span>`;
+  if(d===0) return `<span class="selo vence">⏰ prazo hoje</span>`;
+  if(d<=3) return `<span class="selo vence">⏰ prazo ${rotuloPrazo(r.prazo)}</span>`;
+  return `<span class="selo info">📅 prazo ${fmtData(r.prazo)}</span>`;
+}
+function seloEstoqueReqCompra(r){
+  if(!r||r.status!=='recebida') return '';
+  const vinculados = itensReqCompra(r).filter(i=>i.produtoId&&buscarProd(i.produtoId));
+  if(vinculados.length && vinculados.every(i=>i.estoqueLancadoEm)) return `<span class="selo ok">✅ estoque lançado</span>`;
+  if(reqCompraAdmin() && vinculados.some(i=>!i.estoqueLancadoEm)) return `<span class="selo vence">📥 falta lançar no estoque</span>`;
+  return '';
+}
+function novoNumeroReqCompra(){
+  const n = Math.max(Number(db.seqREQ)||0, maiorSeqAtual(listaRequisicoesCompra(),'numero')) + 1;
+  db.seqREQ = n;
+  return String(n).padStart(4,'0');
+}
+function assinaturaItensReqCompra(itens){
+  return (itens||[]).map(i=>semAcento(i.nome||i.desc||'').trim()+'x'+qtdReqItem(i)).filter(s=>s.length>2).sort().join(';');
+}
+function reqCompraDuplicada(obj, ignorarId){
+  const ass = assinaturaItensReqCompra(obj.itens);
+  if(!ass) return null;
+  return listaRequisicoesCompra().find(r=>r.id!==ignorarId && reqCompraAberta(r) && !reqCompraArquivada(r)
+    && assinaturaItensReqCompra(itensReqCompra(r))===ass
+    && String(r.fornecedorId||'')===String(obj.fornecedorId||'')) || null;
+}
+function mudarStatusReqCompra(id, novoStatus){
+  const r = buscarReqCompra(id); if(!r) return;
+  if(!STATUS_REQ_COMPRA.some(s=>s.id===novoStatus)) return;
+  const antes = r.status||'pendente';
+  if(antes===novoStatus) return;
+  r.status = novoStatus;
+  r.atualizadoEm = agoraDT();
+  if(novoStatus==='recebida' && !r.recebidaEm) r.recebidaEm = agoraDT();
+  if(!['recebida','cancelada'].includes(novoStatus) && reqCompraArquivada(r)) delete r.arquivadaEm; /* reabriu: sai do arquivo */
+  auditar('compra', `Requisição ${r.numero||''} → ${statusReqCompra(novoStatus).label}`);
+  salvar(); render();
+  toast(`Requisição ${r.numero||''} agora está "${statusReqCompra(novoStatus).label}".`);
+  if(novoStatus==='recebida' && reqCompraAdmin() && itensReqCompra(r).some(i=>i.produtoId&&buscarProd(i.produtoId)&&!i.estoqueLancadoEm)){
+    formEntradaEstoqueReqCompra(r.id);
+  }
+}
+function arquivarReqCompra(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  if(!reqCompraArquivavel(r)) return toast('Só requisição recebida ou cancelada pode ser arquivada.','erro');
+  r.arquivadaEm = agoraDT(); r.atualizadoEm = agoraDT();
+  auditar('compra', `Requisição ${r.numero||''} arquivada (${statusReqCompra(r.status).label})`);
+  salvar(); render(); toast('Requisição arquivada. 📦 Veja em Arquivadas quando precisar.');
+}
+function desarquivarReqCompra(id){
+  const r = buscarReqCompra(id); if(!r||!reqCompraArquivada(r)) return;
+  delete r.arquivadaEm; r.atualizadoEm = agoraDT();
+  auditar('compra', `Requisição ${r.numero||''} desarquivada`);
+  salvar(); render(); toast('Requisição devolvida para a lista. 📤');
+}
+function arquivarRecebidasReqCompra(){
+  const recebidas = listaRequisicoesCompra().filter(r=>r.status==='recebida'&&!reqCompraArquivada(r));
+  if(!recebidas.length) return toast('Nenhuma requisição recebida para arquivar.','erro');
+  const total = recebidas.reduce((s,r)=>s+totalReqCompra(r),0);
+  if(!confirm(`Arquivar ${recebidas.length} requisição(ões) recebida(s)${reqCompraAdmin()&&total>0?', total estimado de '+brl(total):''}?\n\nElas saem da lista principal, mas nada é apagado: ficam em 📦 Arquivadas e podem voltar com Desarquivar.`)) return;
+  const agora = agoraDT();
+  recebidas.forEach(r=>{ r.arquivadaEm=agora; r.atualizadoEm=agora; });
+  auditar('compra', `${recebidas.length} requisição(ões) recebida(s) arquivada(s) em lote`);
+  salvar(); render(); toast(`${recebidas.length} requisição(ões) recebida(s) arquivada(s). 📦`);
+}
+function desarquivarTodasReqCompra(){
+  const arquivadas = listaRequisicoesCompra().filter(reqCompraArquivada);
+  if(!arquivadas.length) return toast('Nenhuma requisição arquivada.','erro');
+  if(!confirm(`Desarquivar ${arquivadas.length} requisição(ões)?\n\nElas voltam para a lista principal.`)) return;
+  arquivadas.forEach(r=>{ delete r.arquivadaEm; r.atualizadoEm=agoraDT(); });
+  auditar('compra', `${arquivadas.length} requisição(ões) desarquivada(s) em lote`);
+  filtroReqCompra.arquivadas = false;
+  salvar(); render(); toast(`${arquivadas.length} requisição(ões) devolvida(s) para a lista. 📤`);
+}
+function duplicarReqCompra(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  const copia = JSON.parse(JSON.stringify(r));
+  copia.id = uid();
+  copia.numero = novoNumeroReqCompra();
+  copia.status = 'pendente';
+  copia.criadoEm = Date.now();
+  copia.atualizadoEm = agoraDT();
+  delete copia.arquivadaEm; delete copia.recebidaEm; delete copia.estoqueLancadoEm;
+  copia.itens = itensReqCompra(copia).map(i=>{ const n={...i,id:uid()}; delete n.estoqueLancadoEm; delete n.estoqueQtdLancada; return n; });
+  listaRequisicoesCompra().unshift(copia);
+  auditar('compra', `Requisição ${r.numero||''} duplicada como ${copia.numero}`);
+  salvar(); filtroReqCompra.arquivadas=false; render();
+  toast(`Requisição duplicada como nº ${copia.numero} (pendente). ⧉`);
+  formRequisicaoCompra(copia.id);
+}
+function excluirReqCompra(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  const lancado = itensReqCompra(r).some(i=>i.estoqueLancadoEm);
+  if(!confirm(`Excluir a requisição nº ${r.numero||''}?${lancado?'\n\nAtenção: já houve entrada no estoque por ela — excluir a requisição NÃO desfaz o estoque.':''}`)) return;
+  db.requisicoesCompra = listaRequisicoesCompra().filter(x=>x.id!==r.id);
+  auditar('compra', `Requisição ${r.numero||''} excluída`);
+  salvar(); render(); toast('Requisição excluída.');
+}
+function listaReqCompraFiltrada(){
+  const q = semAcento(filtroReqCompra.busca).trim();
+  return listaRequisicoesCompra().filter(r=>{
+    if(reqCompraArquivada(r)!==!!filtroReqCompra.arquivadas) return false;
+    if(filtroReqCompra.status!=='todos' && (r.status||'pendente')!==filtroReqCompra.status) return false;
+    const rapido = filtroReqCompra.rapido;
+    if(rapido==='pendente' && (r.status||'pendente')!=='pendente') return false;
+    if(rapido==='andamento' && !['aprovada','comprando'].includes(r.status)) return false;
+    if(rapido==='comprada' && r.status!=='comprada') return false;
+    if(rapido==='recebida' && r.status!=='recebida') return false;
+    if(rapido==='urgentes' && !reqCompraUrgente(r)) return false;
+    if(!q) return true;
+    const forn = nomeFornecedorReqCompra(r);
+    const texto = [r.numero, r.solicitante, forn, rotuloOrdemReqCompra(r), statusReqCompra(r.status).label,
+      r.prioridade==='urgente'?'urgente':'', ...itensReqCompra(r).map(i=>i.nome||i.desc||'')].join(' ');
+    return semAcento(texto).includes(q);
+  }).sort((a,b)=>{
+    if(filtroReqCompra.arquivadas) return String(b.arquivadaEm||'').localeCompare(String(a.arquivadaEm||''));
+    const abertaA = reqCompraAberta(a)?0:1, abertaB = reqCompraAberta(b)?0:1;
+    if(abertaA!==abertaB) return abertaA-abertaB;
+    const urgA = reqCompraUrgente(a)?0:1, urgB = reqCompraUrgente(b)?0:1;
+    if(urgA!==urgB) return urgA-urgB;
+    const prazoA = a.prazo||'9999-12-31', prazoB = b.prazo||'9999-12-31';
+    if(prazoA!==prazoB) return prazoA.localeCompare(prazoB);
+    return (Number(b.criadoEm)||0)-(Number(a.criadoEm)||0) || String(b.criadoEm||'').localeCompare(String(a.criadoEm||''));
+  });
+}
 function htmlRequisicoesCompra(){
-  const list = listaRequisicoesCompra().slice().sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0));
+  const todas = listaRequisicoesCompra();
+  const admin = reqCompraAdmin();
+  const ativas = todas.filter(r=>!reqCompraArquivada(r));
+  const arquivadas = todas.filter(reqCompraArquivada);
+  const recebidasArquivaveis = ativas.filter(r=>r.status==='recebida');
+  const valorAberto = ativas.filter(reqCompraAberta).reduce((s,r)=>s+totalReqCompra(r),0);
+  const urgentes = ativas.filter(reqCompraUrgente).length;
+  const statReq = (lbl,val,ico,rapido,aviso)=>stat(lbl,val,ico,!!aviso,`data-req-filtro="${rapido}" title="Filtrar: ${lbl}"`);
   return `
-  <div class="toolbar">
-    <div style="flex:1;min-width:200px"><b>Requisições para loja</b><div class="mini">Solicite produtos/itens para compra</div></div>
-    <button class="btn primary" id="btnNovaReqCompra">＋ Nova requisição</button>
+  <div class="grid-stats">
+    ${statReq('Pendentes', ativas.filter(r=>(r.status||'pendente')==='pendente').length, '🛒', 'pendente')}
+    ${statReq('Aprovadas / em compra', ativas.filter(r=>['aprovada','comprando'].includes(r.status)).length, '🧾', 'andamento')}
+    ${statReq('Compradas (aguardando receber)', ativas.filter(r=>r.status==='comprada').length, '🚚', 'comprada')}
+    ${statReq('Recebidas', ativas.filter(r=>r.status==='recebida').length, '✅', 'recebida')}
+    ${statReq('Urgentes / atrasadas', urgentes, '⏰', 'urgentes', urgentes>0)}
+    ${admin?stat('Valor estimado em aberto', brl(valorAberto), '💰'):stat('Requisições', ativas.length, '📋')}
   </div>
+  <div class="toolbar">
+    <div class="busca"><input id="buscaReqCompra" type="search" placeholder="Buscar por nº, item, solicitante, fornecedor ou OS..." value="${esc(filtroReqCompra.busca)}" aria-label="Buscar requisições de compra"></div>
+    <select class="filtro" id="fStatusReqCompra" aria-label="Filtrar por status">
+      <option value="todos" ${filtroReqCompra.status==='todos'?'selected':''}>Todos os status</option>
+      ${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${filtroReqCompra.status===s.id?'selected':''}>${s.label}</option>`).join('')}
+    </select>
+    ${recebidasArquivaveis.length&&!filtroReqCompra.arquivadas?`<button class="btn ghost" id="btnArquivarRecebidasReq" type="button">📦 Arquivar recebidas (${recebidasArquivaveis.length})</button>`:''}
+    ${filtroReqCompra.arquivadas&&arquivadas.length?`<button class="btn ghost" id="btnDesarquivarTodasReq" type="button">📤 Desarquivar todas (${arquivadas.length})</button>`:''}
+    <button class="btn ${filtroReqCompra.arquivadas?'primary':'ghost'}" id="btnArquivadasReq" type="button">📦 Arquivadas (${arquivadas.length})</button>
+    <button class="btn primary" id="btnNovaReqCompra" type="button">＋ Nova requisição</button>
+  </div>
+  ${filtroReqCompra.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só requisições arquivadas (${arquivadas.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista.</p>`:''}
+  <div class="toolbar" style="margin:-6px 0 12px;gap:8px">
+    ${[['todas','Todas'],['pendente','Pendentes'],['andamento','Aprovadas / em compra'],['comprada','Compradas'],['recebida','Recebidas'],['urgentes','⏰ Urgentes/atrasadas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroReqCompra.rapido===id?'primary':''}" data-req-rapido="${id}">${rot}</button>`).join('')}
+  </div>
+  <div class="contagem" id="contReqCompra" aria-live="polite"></div>
   <div class="tabela-wrap tabela-desktop">
     <table>
-      <thead><tr><th>#</th><th>Data</th><th>Solicitante</th><th>Itens</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
+      <thead><tr><th>Requisição</th><th>Solicitante / fornecedor</th><th>Itens</th>${admin?'<th>Total estimado</th>':''}<th>Status</th><th style="text-align:right">Ações</th></tr></thead>
       <tbody id="tabelaReqCompra"></tbody>
     </table>
   </div>
@@ -9969,74 +10187,594 @@ function htmlRequisicoesCompra(){
 }
 function ligarRequisicoesCompra(){
   document.getElementById('btnNovaReqCompra')?.addEventListener('click', ()=>formRequisicaoCompra(null));
+  document.getElementById('btnArquivadasReq')?.addEventListener('click', ()=>{ filtroReqCompra.arquivadas=!filtroReqCompra.arquivadas; render(); });
+  document.getElementById('btnArquivarRecebidasReq')?.addEventListener('click', arquivarRecebidasReqCompra);
+  document.getElementById('btnDesarquivarTodasReq')?.addEventListener('click', desarquivarTodasReqCompra);
+  const busca = document.getElementById('buscaReqCompra');
+  if(busca) busca.addEventListener('input', ()=>{ filtroReqCompra.busca=busca.value; renderTabelaReqCompra(); });
+  const fStatus = document.getElementById('fStatusReqCompra');
+  if(fStatus) fStatus.addEventListener('change', ()=>{ filtroReqCompra.status=fStatus.value; filtroReqCompra.rapido='todas'; render(); });
+  document.querySelectorAll('[data-req-rapido]').forEach(b=>b.onclick=()=>{ filtroReqCompra.rapido=b.dataset.reqRapido; filtroReqCompra.status='todos'; render(); });
+  document.querySelectorAll('[data-req-filtro]').forEach(el=>{
+    const aplicar=()=>{ filtroReqCompra.rapido=el.dataset.reqFiltro; filtroReqCompra.status='todos'; filtroReqCompra.arquivadas=false; render(); };
+    el.addEventListener('click', aplicar);
+    el.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); aplicar(); } });
+  });
   renderTabelaReqCompra();
+}
+function acoesReqCompraHTML(r, mobile){
+  const admin = reqCompraAdmin();
+  const podeEntrada = admin && r.status==='recebida' && itensReqCompra(r).some(i=>!i.estoqueLancadoEm);
+  if(mobile) return `
+    <button class="btn sm primary" type="button" data-req-ver="${r.id}">👁️ Documento</button>
+    <button class="btn sm ghost" type="button" data-req-editar="${r.id}">✏️ Editar</button>
+    <button class="btn sm ghost" type="button" data-req-pdf="${r.id}">📄 PDF no WhatsApp</button>
+    ${podeEntrada?`<button class="btn sm primary" type="button" data-req-estoque="${r.id}">📥 Entrada no estoque</button>`:''}
+    <button class="btn sm ghost" type="button" data-req-duplicar="${r.id}">⧉ Duplicar</button>
+    ${reqCompraArquivada(r)?`<button class="btn sm ghost" type="button" data-req-desarquivar="${r.id}">📤 Desarquivar</button>`:(reqCompraArquivavel(r)?`<button class="btn sm ghost" type="button" data-req-arquivar="${r.id}">📦 Arquivar</button>`:'')}
+    <button class="btn sm ghost" type="button" data-req-rm="${r.id}">🗑️ Excluir</button>`;
+  return `
+    <button class="icon-btn" type="button" data-req-ver="${r.id}" title="Ver documento">👁️</button>
+    <button class="icon-btn" type="button" data-req-editar="${r.id}" title="Editar">✏️</button>
+    <button class="icon-btn" type="button" data-req-pdf="${r.id}" title="Enviar PDF no WhatsApp">📄</button>
+    ${podeEntrada?`<button class="icon-btn" type="button" data-req-estoque="${r.id}" title="Dar entrada no estoque">📥</button>`:''}
+    <button class="icon-btn" type="button" data-req-duplicar="${r.id}" title="Duplicar">⧉</button>
+    ${reqCompraArquivada(r)?`<button class="icon-btn" type="button" data-req-desarquivar="${r.id}" title="Desarquivar">📤</button>`:(reqCompraArquivavel(r)?`<button class="icon-btn" type="button" data-req-arquivar="${r.id}" title="Arquivar">📦</button>`:'')}
+    <button class="icon-btn del" type="button" data-req-rm="${r.id}" title="Excluir">🗑️</button>`;
 }
 function renderTabelaReqCompra(){
   const tb = document.getElementById('tabelaReqCompra'); if(!tb) return;
-  const list = listaRequisicoesCompra().slice().sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0));
-  tb.innerHTML = list.length? list.map((r,i)=>{
-    const itens = Array.isArray(r.itens)?r.itens:[];
-    const dt = r.criadoEm? new Date(r.criadoEm).toLocaleString('pt-BR'): '-';
-    const st = r.status||'pendente';
-    return `<tr>
-      <td>${esc(r.numero||String(list.length-i).padStart(4,'0'))}</td>
-      <td>${esc(dt)}</td>
-      <td>${esc(r.solicitante||'-')}</td>
-      <td>${itens.length} item(ns)</td>
-      <td><span class="pill">${esc(st)}</span></td>
-      <td style="text-align:right"><div class="acoes"><button class="icon-btn" type="button" data-req-ver="${r.id}" title="Ver/Editar">👁️</button><button class="icon-btn del" type="button" data-req-rm="${r.id}" title="Excluir">🗑️</button></div></td>
+  const admin = reqCompraAdmin();
+  const list = listaReqCompraFiltrada();
+  const vazio = !listaRequisicoesCompra().length
+    ? 'Nenhuma requisição criada.<br>Toque em ＋ Nova requisição para pedir material.'
+    : (filtroReqCompra.arquivadas?'Nenhuma requisição arquivada ainda.<br>Arquive as recebidas para limpar a lista.':'Nenhuma requisição encontrada com esse filtro.');
+  tb.innerHTML = list.length? list.map(r=>{
+    const itens = itensReqCompra(r);
+    const forn = nomeFornecedorReqCompra(r);
+    const osRot = rotuloOrdemReqCompra(r);
+    return `<tr${reqCompraUrgente(r)?' style="border-left:4px solid #ef4444"':''}>
+      <td><div class="nm">Nº ${esc(r.numero||'—')}${r.prioridade==='urgente'?' <span class="selo vencido">🔥 urgente</span>':''}</div>
+        <div class="mt">${fmtData(dataReqCompra(r))}</div>
+        <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${seloPrazoReqCompra(r)}${seloEstoqueReqCompra(r)}${reqCompraArquivada(r)?`<span class="selo info">📦 arquivada</span>`:''}</div></td>
+      <td><div class="nm">${esc(r.solicitante||'—')}</div>
+        ${forn?`<div class="mt">🚚 ${esc(forn)}</div>`:''}
+        ${osRot?`<div class="mt">🛠️ ${esc(osRot)}</div>`:''}</td>
+      <td><div class="nm">${itens.length} item(ns)</div><div class="mt">${esc(itens.slice(0,2).map(i=>`${qtdReqItem(i)||''}× ${i.nome||i.desc||''}`).join(' · '))}${itens.length>2?' …':''}</div></td>
+      ${admin?`<td class="vl-total">${totalReqCompra(r)>0?brl(totalReqCompra(r)):'—'}</td>`:''}
+      <td><select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" style="min-width:140px;padding:6px 8px" data-req-status="${r.id}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></td>
+      <td style="text-align:right"><div class="acoes">${acoesReqCompraHTML(r,false)}</div></td>
     </tr>`;
-  }).join('') : `<tr><td colspan="6"><div class="vazio"><span class="big">🛒</span>Nenhuma requisição criada.</div></td></tr>`;
+  }).join('') : `<tr><td colspan="${admin?6:5}"><div class="vazio"><span class="big">${filtroReqCompra.arquivadas?'📦':'🛒'}</span>${vazio}</div></td></tr>`;
   const cards=document.getElementById('cardsReqCompra');
-  if(cards) cards.innerHTML = list.length? list.map((r,i)=>{
-    const itens=Array.isArray(r.itens)?r.itens:[];
-    const dt=r.criadoEm? new Date(r.criadoEm).toLocaleString('pt-BR'):'-';
-    return `<article class="registro-card">
-      <div class="registro-card-topo"><div><div class="nm">#${esc(r.numero||String(list.length-i).padStart(4,'0'))} · ${esc(r.solicitante||'-')}</div>
-      <div class="mt">${esc(dt)} · ${itens.length} item(ns)${itens[0]?' · '+esc(itens[0].nome||''):''}</div></div>
-      <span class="pill">${esc(r.status||'pendente')}</span></div>
-      <div class="registro-card-acoes">
-        <button class="btn ghost sm" type="button" data-req-ver="${r.id}">👁️ Ver/editar</button>
-        <button class="btn ghost sm" type="button" data-req-rm="${r.id}">🗑️ Excluir</button>
-      </div></article>`;
-  }).join('') : `<div class="vazio"><span class="big">🛒</span>Nenhuma requisição criada.</div>`;
+  if(cards) cards.innerHTML = list.length? list.map(r=>{
+    const itens=itensReqCompra(r);
+    const forn=nomeFornecedorReqCompra(r);
+    const osRot=rotuloOrdemReqCompra(r);
+    return `<article class="registro-card"${reqCompraUrgente(r)?' style="border-left:4px solid #ef4444"':''}>
+      <div class="registro-card-topo"><div>
+        <div class="nm">Nº ${esc(r.numero||'—')} · ${esc(r.solicitante||'—')}${r.prioridade==='urgente'?' 🔥':''}</div>
+        <div class="mt">${fmtData(dataReqCompra(r))} · ${itens.length} item(ns)${itens[0]?' · '+esc(itens[0].nome||itens[0].desc||''):''}</div>
+        ${forn?`<div class="mt">🚚 ${esc(forn)}</div>`:''}
+        ${osRot?`<div class="mt">🛠️ ${esc(osRot)}</div>`:''}
+        <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${seloPrazoReqCompra(r)}${seloEstoqueReqCompra(r)}${reqCompraArquivada(r)?`<span class="selo info">📦 arquivada</span>`:''}</div>
+      </div>
+      <div style="text-align:right">${badgeReqCompra(r.status)}${admin&&totalReqCompra(r)>0?`<div class="nm" style="margin-top:6px">${brl(totalReqCompra(r))}</div>`:''}</div></div>
+      <label class="mobile-record-status" style="margin-top:10px"><span>Status</span>
+        <select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" data-req-status="${r.id}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+      <div class="registro-card-acoes">${acoesReqCompraHTML(r,true)}</div></article>`;
+  }).join('') : `<div class="vazio"><span class="big">${filtroReqCompra.arquivadas?'📦':'🛒'}</span>${vazio}</div>`;
+  const cont=document.getElementById('contReqCompra');
+  if(cont) cont.textContent = `${list.length} de ${listaRequisicoesCompra().filter(r=>reqCompraArquivada(r)===!!filtroReqCompra.arquivadas).length} requisição(ões)${filtroReqCompra.arquivadas?' arquivada(s)':''}`;
   [tb,cards].forEach(raiz=>{
     if(!raiz) return;
-    raiz.querySelectorAll('[data-req-ver]').forEach(b=>b.onclick=()=>formRequisicaoCompra(b.dataset.reqVer));
-    raiz.querySelectorAll('[data-req-rm]').forEach(b=>{ b.onclick=()=>{ const rr=listaRequisicoesCompra().find(x=>x.id===b.dataset.reqRm); if(!rr)return; if(!confirm('Excluir esta requisição?'))return; db.requisicoesCompra=listaRequisicoesCompra().filter(x=>x.id!==rr.id); salvar(); render(); toast('Requisição excluída.'); };});
+    raiz.querySelectorAll('[data-req-ver]').forEach(b=>b.onclick=()=>verReqCompra(b.dataset.reqVer));
+    raiz.querySelectorAll('[data-req-editar]').forEach(b=>b.onclick=()=>formRequisicaoCompra(b.dataset.reqEditar));
+    raiz.querySelectorAll('[data-req-pdf]').forEach(b=>b.onclick=()=>enviarPdfReqCompraZap(b.dataset.reqPdf));
+    raiz.querySelectorAll('[data-req-estoque]').forEach(b=>b.onclick=()=>formEntradaEstoqueReqCompra(b.dataset.reqEstoque));
+    raiz.querySelectorAll('[data-req-duplicar]').forEach(b=>b.onclick=()=>duplicarReqCompra(b.dataset.reqDuplicar));
+    raiz.querySelectorAll('[data-req-arquivar]').forEach(b=>b.onclick=()=>arquivarReqCompra(b.dataset.reqArquivar));
+    raiz.querySelectorAll('[data-req-desarquivar]').forEach(b=>b.onclick=()=>desarquivarReqCompra(b.dataset.reqDesarquivar));
+    raiz.querySelectorAll('[data-req-rm]').forEach(b=>b.onclick=()=>excluirReqCompra(b.dataset.reqRm));
+    raiz.querySelectorAll('[data-req-status]').forEach(sel=>sel.onchange=()=>mudarStatusReqCompra(sel.dataset.reqStatus, sel.value));
   });
 }
 function formRequisicaoCompra(id){
-  const r = id ? listaRequisicoesCompra().find(x=>x.id===id) : null;
-  const v = r || {id:uid('REQ'), numero: String((listaRequisicoesCompra().length+1)).padStart(4,'0'), solicitante:'', status:'pendente', itens:[], obs:'', criadoEm:Date.now()};
+  const r = id ? buscarReqCompra(id) : null;
+  if(id && !r) return;
+  const admin = reqCompraAdmin();
+  const v = r || {id:uid(), numero:novoNumeroReqCompra(), solicitante:'', fornecedorId:'', osId:'', prioridade:'normal', prazo:'', status:'pendente', itens:[], obs:'', criadoEm:Date.now()};
+  let itensForm = itensReqCompra(v).map(i=>({id:i.id||uid(), produtoId:i.produtoId||'', nome:i.nome||i.desc||'', qtd:qtdReqItem(i)||1, un:i.un||'un', valorEstimado:valorReqItem(i), obs:i.obs||'', estoqueLancadoEm:i.estoqueLancadoEm||'', estoqueQtdLancada:i.estoqueQtdLancada||0}));
+  if(!itensForm.length) itensForm=[{id:uid(), produtoId:'', nome:'', qtd:1, un:'un', valorEstimado:0, obs:''}];
+  const produtos = listaProdutos().filter(p=>!['servico','serviço','h','hora'].includes(semAcento(p.un||'')))
+    .slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  const ordensAbertas = listaOrdens().filter(o=>!['concluida','cancelada'].includes(o.status)||o.id===v.osId)
+    .slice().sort((a,b)=>String(b.criadoEm||b.data||'').localeCompare(String(a.criadoEm||a.data||''))).slice(0,80);
   abrirModal(`
     <form id="fReqCompra">
-      <div class="modal-h"><h2>${r?'✏️ Requisição de compra':'＋ Nova requisição de compra'}</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-h"><h2>${r?'✏️ Requisição de compra nº '+esc(v.numero||''):'＋ Nova requisição de compra'}</h2><button type="button" class="x" data-fechar>×</button></div>
       <div class="modal-b">
         <div class="form-grid">
-          <div class="campo"><label>Nº</label><input name="numero" value="${esc(v.numero)}"></div>
-          <div class="campo"><label>Solicitante</label><input name="solicitante" value="${esc(v.solicitante)}"></div>
-          <div class="campo"><label>Status</label><select name="status"><option value="pendente" ${v.status==='pendente'?'selected':''}>Pendente</option><option value="aprovada" ${v.status==='aprovada'?'selected':''}>Aprovada</option><option value="comprando" ${v.status==='comprando'?'selected':''}>Em compra</option><option value="recebida" ${v.status==='recebida'?'selected':''}>Recebida</option><option value="cancelada" ${v.status==='cancelada'?'selected':''}>Cancelada</option></select></div>
-          <div class="campo full"><label>Itens da requisição</label><textarea name="itens" rows="6" placeholder="Um por linha: Produto / Quantidade / Observação">${esc((Array.isArray(v.itens)?v.itens:[]).map(x=>[x.nome,x.qtd,x.obs].filter(Boolean).join(' | ')).join('\n'))}</textarea><div class="mini">Ex.: Arroz 5kg | 2 | Marca preferida</div></div>
-          <div class="campo full"><label>Observações</label><textarea name="obs" rows="3">${esc(v.obs||'')}</textarea></div>
+          <div class="campo"><label>Nº</label><input name="numero" value="${esc(v.numero||'')}" maxlength="20"></div>
+          <div class="campo"><label>Solicitante</label><input name="solicitante" value="${esc(v.solicitante||'')}" maxlength="80" placeholder="Quem está pedindo"></div>
+          <div class="campo"><label>Fornecedor</label><select name="fornecedorId">
+            <option value="">— A definir —</option>
+            ${listaFornecedores().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR')).map(f=>`<option value="${f.id}" ${v.fornecedorId===f.id?'selected':''}>🚚 ${esc(f.nome)}</option>`).join('')}
+          </select></div>
+          <div class="campo"><label>OS / cliente vinculado</label><select name="osId">
+            <option value="">— Estoque / uso geral —</option>
+            ${ordensAbertas.map(o=>`<option value="${o.id}" ${v.osId===o.id?'selected':''}>${esc(o.numero||'OS')} · ${esc(nomeClienteOrdem(o))}</option>`).join('')}
+          </select></div>
+          <div class="campo"><label>Prioridade</label><select name="prioridade">
+            <option value="normal" ${v.prioridade!=='urgente'?'selected':''}>Normal</option>
+            <option value="urgente" ${v.prioridade==='urgente'?'selected':''}>🔥 Urgente</option>
+          </select></div>
+          <div class="campo"><label>Precisa até (prazo)</label><input name="prazo" type="date" value="${esc(v.prazo||'')}"></div>
+          <div class="campo"><label>Status</label><select name="status">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(v.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></div>
+          <div class="campo full">
+            <label>Itens da requisição</label>
+            <div id="reqItens"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+              <button type="button" class="btn ghost sm" id="btnAddItemReq">＋ Adicionar item</button>
+              ${admin?`<span class="mini" id="reqTotalEstimado" style="font-weight:700"></span>`:`<span class="mini">Vincule o produto do catálogo quando existir — facilita a entrada no estoque ao receber.</span>`}
+            </div>
+          </div>
+          <div class="campo full"><label>Observações</label><textarea name="obs" rows="3" maxlength="1000" placeholder="Ex.: entregar na loja, marca preferida, condição de pagamento...">${esc(v.obs||'')}</textarea></div>
         </div>
       </div>
-      <div class="modal-f"><button type="button" class="btn ghost" data-fechar>Cancelar</button><button class="btn primary">Salvar</button></div>
+      <div class="modal-f" style="flex-wrap:wrap">
+        <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+        ${r?`<button type="button" class="btn ghost" id="btnVerReqForm">👁️ Documento</button>`:''}
+        <button class="btn primary">💾 Salvar requisição</button>
+      </div>
     </form>
-  `);
+  `, true);
   const m=modalAtivo(); const f=m.querySelector('#fReqCompra');
+  const caixaItens=m.querySelector('#reqItens');
+  function linhaItemHTML(i, idx){
+    return `<div class="req-item-row" data-idx="${idx}">
+      <select data-campo="produtoId" aria-label="Produto do catálogo">
+        <option value="">Produto livre (digitar →)</option>
+        ${produtos.map(p=>`<option value="${p.id}" ${i.produtoId===p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}
+      </select>
+      <input data-campo="nome" value="${esc(i.nome)}" maxlength="140" placeholder="Item / material *" aria-label="Nome do item">
+      <input data-campo="qtd" type="number" inputmode="decimal" min="0" step="any" value="${i.qtd}" aria-label="Quantidade" title="Quantidade">
+      <input data-campo="un" value="${esc(i.un||'un')}" maxlength="10" aria-label="Unidade" title="Unidade">
+      ${admin?`<input data-campo="valorEstimado" type="number" inputmode="decimal" min="0" step="0.01" value="${i.valorEstimado||''}" placeholder="Valor est. R$" aria-label="Valor estimado unitário" title="Valor estimado unitário (R$)">`:''}
+      <input data-campo="obs" value="${esc(i.obs||'')}" maxlength="160" placeholder="Obs. do item" aria-label="Observação do item">
+      <button type="button" class="icon-btn del" data-remover-item title="Remover item" ${itensForm.length<=1?'disabled':''}>🗑️</button>
+      ${i.estoqueLancadoEm?`<span class="selo ok req-item-lancado">✅ já lançado no estoque</span>`:''}
+    </div>`;
+  }
+  function lerItensForm(){
+    caixaItens.querySelectorAll('.req-item-row').forEach(row=>{
+      const i = itensForm[Number(row.dataset.idx)]; if(!i) return;
+      row.querySelectorAll('[data-campo]').forEach(campo=>{
+        const nome=campo.dataset.campo;
+        if(nome==='qtd'||nome==='valorEstimado') i[nome]=Math.max(0,Number(String(campo.value).replace(',','.'))||0);
+        else i[nome]=campo.value;
+      });
+      i.nome=String(i.nome||'').trim();
+    });
+  }
+  function atualizarTotalForm(){
+    if(!admin) return;
+    lerItensForm();
+    const total=itensForm.reduce((s,i)=>s+(Number(i.qtd)||0)*(Number(i.valorEstimado)||0),0);
+    const el=m.querySelector('#reqTotalEstimado');
+    if(el) el.textContent = total>0?`Total estimado: ${brl(total)}`:'';
+  }
+  function pintarItens(){
+    caixaItens.innerHTML = itensForm.map(linhaItemHTML).join('');
+    caixaItens.querySelectorAll('.req-item-row').forEach(row=>{
+      const idx=Number(row.dataset.idx);
+      const selProd=row.querySelector('[data-campo="produtoId"]');
+      if(selProd) selProd.onchange=()=>{
+        lerItensForm();
+        const p=buscarProd(selProd.value);
+        if(p){
+          itensForm[idx].nome=p.nome;
+          itensForm[idx].un=p.un||'un';
+          if(admin && Number(p.custo)>0) itensForm[idx].valorEstimado=Number(p.custo);
+        }
+        pintarItens();
+      };
+      row.querySelectorAll('input').forEach(inp=>inp.addEventListener('input', atualizarTotalForm));
+      const btnRem=row.querySelector('[data-remover-item]');
+      if(btnRem) btnRem.onclick=()=>{ lerItensForm(); itensForm.splice(idx,1); if(!itensForm.length) itensForm=[{id:uid(),produtoId:'',nome:'',qtd:1,un:'un',valorEstimado:0,obs:''}]; pintarItens(); };
+    });
+    atualizarTotalForm();
+  }
+  pintarItens();
+  m.querySelector('#btnAddItemReq').onclick=()=>{ lerItensForm(); itensForm.push({id:uid(),produtoId:'',nome:'',qtd:1,un:'un',valorEstimado:0,obs:''}); pintarItens();
+    const linhas=caixaItens.querySelectorAll('.req-item-row'); const ultima=linhas[linhas.length-1];
+    if(ultima) ultima.querySelector('[data-campo="nome"]')?.focus(); };
+  const btnVer=m.querySelector('#btnVerReqForm');
+  if(btnVer) btnVer.onclick=()=>verReqCompra(r.id);
+  f.onsubmit=e=>{
+    e.preventDefault();
+    lerItensForm();
+    const fd=new FormData(f);
+    const itens=itensForm.filter(i=>String(i.nome||'').trim()).map(i=>({
+      id:i.id||uid(), produtoId:i.produtoId||'', nome:String(i.nome).trim(),
+      qtd:Math.max(0,Number(i.qtd)||0), un:String(i.un||'un').trim()||'un',
+      valorEstimado:Math.max(0,Number(i.valorEstimado)||0), obs:String(i.obs||'').trim(),
+      ...(i.estoqueLancadoEm?{estoqueLancadoEm:i.estoqueLancadoEm, estoqueQtdLancada:i.estoqueQtdLancada||0}:{})
+    }));
+    if(!itens.length){ toast('Adicione ao menos um item à requisição.','erro'); return; }
+    if(itens.some(i=>!(i.qtd>0))){ toast('Informe a quantidade de todos os itens (maior que zero).','erro'); return; }
+    const fornecedorId=String(fd.get('fornecedorId')||'');
+    const forn=fornecedorId?buscarForn(fornecedorId):null;
+    const statusNovo=String(fd.get('status')||'pendente');
+    const obj={
+      id:v.id,
+      numero:String(fd.get('numero')||v.numero||'').trim()||v.numero,
+      solicitante:String(fd.get('solicitante')||'').trim(),
+      fornecedorId, fornecedorNome:forn?forn.nome:'',
+      osId:String(fd.get('osId')||''),
+      prioridade:String(fd.get('prioridade')||'normal')==='urgente'?'urgente':'normal',
+      prazo:String(fd.get('prazo')||''),
+      status:statusNovo, itens,
+      obs:String(fd.get('obs')||'').trim(),
+      criadoEm:v.criadoEm||Date.now(), atualizadoEm:agoraDT()
+    };
+    if(reqCompraAberta(obj)){
+      const dup=reqCompraDuplicada(obj, r?r.id:null);
+      if(dup && !confirm(`Já existe a requisição nº ${dup.numero||''} em aberto (${statusReqCompra(dup.status).label}) com os mesmos itens${obj.fornecedorId?' para o mesmo fornecedor':''}.\n\nSalvar mesmo assim?`)) return;
+    }
+    const statusAntes=r?(r.status||'pendente'):null;
+    if(r){
+      Object.assign(r,obj);
+      if(statusNovo==='recebida'&&!r.recebidaEm) r.recebidaEm=agoraDT();
+      if(!['recebida','cancelada'].includes(statusNovo)&&reqCompraArquivada(r)) delete r.arquivadaEm;
+    } else {
+      if(statusNovo==='recebida') obj.recebidaEm=agoraDT();
+      listaRequisicoesCompra().unshift(obj);
+    }
+    auditar('compra', `Requisição ${obj.numero||''} ${r?'atualizada':'criada'} (${statusReqCompra(statusNovo).label}, ${itens.length} item(ns))`);
+    salvar(); fecharModal(); view='compras'; filtroReqCompra.arquivadas=false; render();
+    toast('Requisição salva. 🛒');
+    if(statusNovo==='recebida'&&statusAntes!=='recebida'&&admin&&itens.some(i=>i.produtoId&&buscarProd(i.produtoId)&&!i.estoqueLancadoEm)){
+      formEntradaEstoqueReqCompra(obj.id);
+    }
+  };
+}
+function reqCompraDocHTML(r){
+  const em = db.emissor || emissorVazio();
+  const admin = reqCompraAdmin();
+  const forn = fornecedorReqCompra(r);
+  const fornNome = nomeFornecedorReqCompra(r);
+  const osRot = rotuloOrdemReqCompra(r);
+  const itens = itensReqCompra(r);
+  const total = totalReqCompra(r);
+  const temEm = em.nome || em.telefone || em.email || em.endereco;
+  return `<div class="orc-orcamento">
+    <div class="orc-head">
+      <div class="orc-head-left">
+        <img class="orc-logo" src="${LOGO_DATA_URI}" alt="${esc(MARCA_NOME)}">
+        <div class="orc-emp">
+          <div class="orc-emp-nome">${em.nome?esc(textoCabecalho(em.nome)):esc(MARCA_NOME)}</div>
+          ${em.endereco?`<div class="orc-emp-info">${esc(textoCabecalho(em.endereco))}</div>`:''}
+          ${em.telefone?`<div class="orc-emp-info">Tel.: ${esc(em.telefone)}</div>`:''}
+          ${em.email?`<div class="orc-emp-info">${esc(textoCabecalho(em.email))}</div>`:''}
+          ${em.doc?`<div class="orc-emp-info">${esc(em.doc)}</div>`:''}
+          ${!temEm?`<div class="orc-emp-info" style="color:#64748b">Preencha seus dados na aba Dados</div>`:''}
+        </div>
+      </div>
+      <div class="orc-head-right">
+        <div class="orc-titulo">REQUISIÇÃO DE COMPRA</div>
+        <div class="orc-num">Nº ${esc(r.numero||'')}</div>
+        <div class="orc-datas">
+          <div>Data: ${fmtData(dataReqCompra(r))}</div>
+          ${r.prazo?`<div>Precisa até: ${fmtData(r.prazo)}</div>`:''}
+          <div>Status: ${esc(statusReqCompra(r.status).label)}${r.prioridade==='urgente'?' · 🔥 URGENTE':''}</div>
+        </div>
+      </div>
+    </div>
+    <div class="orc-blocos">
+      <div class="orc-bloco">
+        <div class="orc-bloco-titulo">Fornecedor</div>
+        <div class="orc-bloco-corpo">
+          <div><b>${esc(fornNome||'A definir — favor cotar')}</b></div>
+          ${forn&&forn.contato?`<div><b>Contato:</b> ${esc(forn.contato)}</div>`:''}
+          ${forn&&forn.telefone?`<div><b>Telefone:</b> ${esc(forn.telefone)}</div>`:''}
+          ${forn&&forn.email?`<div><b>E-mail:</b> ${esc(String(forn.email).toLowerCase())}</div>`:''}
+          ${forn&&forn.documento?`<div><b>CNPJ/CPF:</b> ${esc(fmtDoc(forn.documento))}</div>`:''}
+        </div>
+      </div>
+      <div class="orc-bloco">
+        <div class="orc-bloco-titulo">Solicitação</div>
+        <div class="orc-bloco-corpo">
+          ${r.solicitante?`<div><b>Solicitante:</b> ${esc(r.solicitante)}</div>`:''}
+          <div><b>Itens:</b> ${itens.length}</div>
+          ${osRot?`<div><b>Destino:</b> ${esc(osRot)}</div>`:`<div><b>Destino:</b> Estoque / uso geral</div>`}
+          ${r.recebidaEm?`<div><b>Recebida em:</b> ${esc(fmtDT(r.recebidaEm))}</div>`:''}
+        </div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>DESCRIÇÃO</th><th class="num-c">QTDE</th><th class="num-c">UN</th>${admin?'<th class="num-c">UNIT. EST.</th><th class="num-c">TOTAL EST.</th>':''}</tr></thead>
+      <tbody>
+        ${itens.map(i=>`<tr>
+            <td>${esc(i.nome||i.desc||'—')}${i.obs?`<div style="font-size:10px">${esc(i.obs)}</div>`:''}</td>
+            <td class="num-c">${qtdReqItem(i).toLocaleString('pt-BR',{maximumFractionDigits:4})}</td>
+            <td class="num-c">${esc(i.un||'un')}</td>
+            ${admin?`<td class="num-c">${valorReqItem(i)>0?brl(valorReqItem(i)):'—'}</td><td class="num-c">${valorReqItem(i)>0?brl(qtdReqItem(i)*valorReqItem(i)):'—'}</td>`:''}
+          </tr>`).join('')}
+      </tbody>
+    </table>
+    ${admin&&total>0?`<div class="orc-totais-wrap"><div class="orc-totais">
+      <div class="orc-tot-linha geral"><span>TOTAL ESTIMADO</span><span>${brl(total)}</span></div>
+    </div></div>`:''}
+    ${r.obs?`<div class="orc-obs"><div class="orc-obs-titulo">OBSERVAÇÕES</div><div class="orc-obs-corpo">${esc(r.obs)}</div></div>`:''}
+    <div class="orc-assin-linha" style="display:flex;gap:32px;flex-wrap:wrap">
+      <div class="orc-assin-bloco">SOLICITANTE${r.solicitante?`<div style="font-size:10px;margin-top:2px">${esc(r.solicitante)}</div>`:''}</div>
+      <div class="orc-assin-bloco">APROVAÇÃO</div>
+    </div>
+    ${htmlMensagemFestasDoc()}
+    <div class="orc-rodape">
+      <div style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;align-items:center">
+        ${em.telefone?`<a href="tel:${esc(soDigitos(em.telefone))}" style="color:#0b4ea2;text-decoration:none">${esc(em.telefone)}</a>`:''}
+        ${em.email?`<a href="mailto:${esc(String(em.email).trim())}" style="color:#0b4ea2;text-decoration:none">${esc(String(em.email).toLowerCase())}</a>`:''}
+        <span>Requisição de compra nº ${esc(r.numero||'')}</span>
+      </div>
+    </div>
+  </div>`;
+}
+function verReqCompra(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  espelharDoc(reqCompraDocHTML(r));
+  const podeEntrada = reqCompraAdmin() && r.status==='recebida' && itensReqCompra(r).some(i=>!i.estoqueLancadoEm);
+  abrirModal(`
+    <div class="modal-h"><h2>🛒 Requisição nº ${esc(r.numero||'')} · ${esc(statusReqCompra(r.status).label)}</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b" style="background:#f1f5f9">
+      <div class="orc-doc" style="border:1px solid var(--borda);border-radius:12px;padding:24px;box-shadow:var(--sombra)">${reqCompraDocHTML(r)}</div>
+    </div>
+    <div class="modal-f modal-f-acoes" style="flex-wrap:wrap">
+      <button type="button" class="btn ghost" data-fechar>Fechar</button>
+      <button type="button" class="btn ghost" id="btnEditarReqVer">✏️ Editar</button>
+      <button type="button" class="btn ghost" id="btnDuplicarReqVer">⧉ Duplicar</button>
+      ${podeEntrada?`<button type="button" class="btn primary" id="btnEstoqueReqVer">📥 Entrada no estoque</button>`:''}
+      ${reqCompraArquivada(r)?`<button type="button" class="btn ghost" id="btnDesarquivarReqVer">📤 Desarquivar</button>`:(reqCompraArquivavel(r)?`<button type="button" class="btn ghost" id="btnArquivarReqVer">📦 Arquivar</button>`:'' )}
+      <button type="button" class="btn ok" id="btnPdfReqVer">📄 Enviar PDF no WhatsApp</button>
+      <button type="button" class="btn primary" id="btnImprimirReqVer">🖨️ Imprimir / PDF</button>
+    </div>`, true);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  document.getElementById('btnEditarReqVer').onclick=()=>{ fecharModal(); formRequisicaoCompra(r.id); };
+  document.getElementById('btnDuplicarReqVer').onclick=()=>{ fecharModal(); duplicarReqCompra(r.id); };
+  document.getElementById('btnPdfReqVer').onclick=()=>enviarPdfReqCompraZap(r.id);
+  document.getElementById('btnImprimirReqVer').onclick=()=>imprimirDoc(reqCompraDocHTML(r));
+  const bEst=document.getElementById('btnEstoqueReqVer'); if(bEst) bEst.onclick=()=>formEntradaEstoqueReqCompra(r.id);
+  const bArq=document.getElementById('btnArquivarReqVer'); if(bArq) bArq.onclick=()=>{ fecharModal(); arquivarReqCompra(r.id); };
+  const bDes=document.getElementById('btnDesarquivarReqVer'); if(bDes) bDes.onclick=()=>{ fecharModal(); desarquivarReqCompra(r.id); };
+}
+/* Entrada no estoque ao receber: só admin, quantidades conferidas
+   por ele na tela — nada entra automático. Item já lançado não
+   entra de novo (sem duplicar estoque). */
+function formEntradaEstoqueReqCompra(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  if(!reqCompraAdmin()) return toast('Entrada no estoque é só para administrador.','erro');
+  if(r.status!=='recebida') return toast('Marque a requisição como Recebida antes de lançar no estoque.','erro');
+  const itens = itensReqCompra(r);
+  const vinculados = itens.map((i,idx)=>({i,idx,p:i.produtoId?buscarProd(i.produtoId):null}));
+  const pendentes = vinculados.filter(x=>x.p&&!x.i.estoqueLancadoEm);
+  const semProduto = vinculados.filter(x=>!x.p);
+  abrirModal(`
+    <form id="fEntradaReq">
+      <div class="modal-h"><h2>📥 Entrada no estoque · Requisição nº ${esc(r.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
+      <div class="modal-b">
+        <p class="mini" style="margin:0 0 12px">Confira as quantidades que realmente chegaram e confirme. Só entra no estoque o que estiver marcado — nada é automático.</p>
+        ${pendentes.length?pendentes.map(x=>`
+          <div class="req-entrada-row">
+            <label style="display:flex;gap:8px;align-items:flex-start;flex:1;min-width:0">
+              <input type="checkbox" name="lancar" value="${x.idx}" checked style="margin-top:3px">
+              <span><b>${esc(x.p.nome)}</b><br><span class="mini">Pedido: ${qtdReqItem(x.i)} ${esc(x.i.un||x.p.un||'un')} · estoque atual: ${estoqueDe(x.p)==null?'não definido':estoqueDe(x.p)}</span></span>
+            </label>
+            <div class="campo" style="width:130px"><label>Qtd. recebida</label>
+              <input name="qtd_${x.idx}" type="number" inputmode="decimal" min="0" step="any" value="${qtdReqItem(x.i)}"></div>
+          </div>`).join(''):'<div class="vazio"><span class="big">✅</span>Nenhum item vinculado pendente de lançamento.</div>'}
+        ${vinculados.filter(x=>x.p&&x.i.estoqueLancadoEm).map(x=>`<div class="mini" style="margin-top:8px">✅ ${esc(x.p.nome)} — já lançado (${esc(String(x.i.estoqueQtdLancada||''))}) em ${esc(fmtDT(x.i.estoqueLancadoEm))}</div>`).join('')}
+        ${semProduto.length?`<div class="orc-obs" style="margin-top:14px"><div class="orc-obs-titulo">SEM PRODUTO VINCULADO (não entra no estoque)</div>
+          <div class="orc-obs-corpo">${semProduto.map(x=>esc(x.i.nome||x.i.desc||'—')).join(' · ')}<br>
+          <span class="mini">Para lançar, edite a requisição e vincule cada item a um produto do catálogo.</span></div></div>`:''}
+      </div>
+      <div class="modal-f" style="flex-wrap:wrap">
+        <button type="button" class="btn ghost" data-fechar>Agora não</button>
+        ${semProduto.length?`<button type="button" class="btn ghost" id="btnEditarReqEntrada">✏️ Editar e vincular</button>`:''}
+        ${pendentes.length?`<button class="btn primary">📥 Confirmar entrada no estoque</button>`:''}
+      </div>
+    </form>`);
+  const m=modalAtivo(); const f=m.querySelector('#fEntradaReq');
+  const bEd=m.querySelector('#btnEditarReqEntrada');
+  if(bEd) bEd.onclick=()=>{ fecharModal(); formRequisicaoCompra(r.id); };
   f.onsubmit=e=>{
     e.preventDefault();
     const fd=new FormData(f);
-    const itensTxt=String(fd.get('itens')||'');
-    const itens=itensTxt.split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{
-      const parts=l.split('|').map(p=>p.trim());
-      return {nome:parts[0]||'', qtd:parts[1]||'', obs:parts[2]||''};
+    const marcados=fd.getAll('lancar').map(v=>Number(v));
+    if(!marcados.length){ toast('Marque ao menos um item para lançar.','erro'); return; }
+    let lancados=0; const erros=[];
+    marcados.forEach(idx=>{
+      const item=itensReqCompra(r)[idx]; if(!item||item.estoqueLancadoEm) return;
+      const p=item.produtoId?buscarProd(item.produtoId):null; if(!p) return;
+      const qtd=Number(String(fd.get('qtd_'+idx)||'').replace(',','.'));
+      if(!(qtd>0)){ erros.push(`${p.nome}: quantidade inválida`); return; }
+      const res=ajustarEstoqueProduto(p.id,'entrada',String(qtd),`Requisição de compra nº ${r.numero||''}`);
+      if(!res.ok){ erros.push(`${p.nome}: ${res.erro}`); return; }
+      item.estoqueLancadoEm=agoraDT();
+      item.estoqueQtdLancada=(Number(item.estoqueQtdLancada)||0)+qtd;
+      lancados++;
     });
-    const obj={id:v.id, numero:String(fd.get('numero')||v.numero), solicitante:String(fd.get('solicitante')||''), status:String(fd.get('status')||'pendente'), itens, obs:String(fd.get('obs')||''), criadoEm:v.criadoEm||Date.now(), atualizadoEm:Date.now()};
-    if(r){ db.requisicoesCompra = listaRequisicoesCompra().map(x=>x.id===r.id?obj:x); } else { db.requisicoesCompra=[obj,...listaRequisicoesCompra()]; }
-    salvar(); fecharModal(); render(); toast('Requisição salva.');
+    const vinculadosAgora=itensReqCompra(r).filter(i=>i.produtoId&&buscarProd(i.produtoId));
+    if(vinculadosAgora.length&&vinculadosAgora.every(i=>i.estoqueLancadoEm)) r.estoqueLancadoEm=agoraDT();
+    r.atualizadoEm=agoraDT();
+    auditar('compra', `Requisição ${r.numero||''}: entrada no estoque de ${lancados} item(ns)`);
+    salvar(); fecharModal(); render();
+    if(erros.length) toast('Lançado com pendências: '+erros.join(' · '),'erro');
+    else toast(`Entrada no estoque confirmada: ${lancados} item(ns). 📥`);
   };
+}
+/* PDF da requisição (mesma interface do documento, logo inteira,
+   cabeçalho centrado; valores só para admin). */
+function gerarPdfReqCompra(r){
+  const JsPDF = window.jspdf && window.jspdf.jsPDF;
+  if(!JsPDF) throw new Error('O gerador de PDF não foi carregado. Verifique sua conexão e tente novamente.');
+  const pdf = new JsPDF({unit:'mm',format:'a4'});
+  const margem=15, largura=pdf.internal.pageSize.getWidth(), altura=pdf.internal.pageSize.getHeight();
+  const x0=margem+1, x1=largura-margem-1, larguraConteudo=x1-x0, limite=altura-margem-8;
+  let y=margem;
+  const AZUL=[11,78,162], AZUL_CLARO=[227,238,252], BORDA=[185,210,238], CINZA=[71,85,105], PRETO=[15,23,42], ZEBRA=[242,247,253];
+  const em=db.emissor||emissorVazio();
+  const admin=reqCompraAdmin();
+  const forn=fornecedorReqCompra(r), fornNome=nomeFornecedorReqCompra(r), osRot=rotuloOrdemReqCompra(r);
+  const itens=itensReqCompra(r), total=totalReqCompra(r);
+  function cor(c){ if(pdf.setTextColor) pdf.setTextColor(c[0],c[1],c[2]); }
+  function fonte(tam,bold){ if(pdf.setFont) pdf.setFont('helvetica',bold?'bold':'normal'); if(pdf.setFontSize) pdf.setFontSize(tam); }
+  function medir(t,tam,bold){ fonte(tam,bold); return pdf.getTextWidth?pdf.getTextWidth(String(t||'')):String(t||'').length*tam*0.22; }
+  function textoEm(t,x,yy,tam,bold,c,alinhar){ fonte(tam,bold); cor(c||PRETO); pdf.text(String(t||''),x,yy,{align:alinhar||'left'}); }
+  function quebrar(t,larg,tam,bold){
+    const palavras=String(t||'').split(/\s+/).filter(Boolean); const linhas=[]; let atual='';
+    palavras.forEach(p=>{ const teste=atual?atual+' '+p:p;
+      if(medir(teste,tam,bold)<=larg||!atual) atual=teste; else { linhas.push(atual); atual=p; } });
+    if(atual||!linhas.length) linhas.push(atual);
+    return linhas;
+  }
+  function garantir(alt){ if(y+alt>limite){ pdf.addPage(); y=margem; cabecalho(); } }
+  function cabecalho(){
+    const yTopo=y, largDir=58, xDir=x1-largDir, largLogo=40, altLogo=largLogo*248/600;
+    let temLogo=true;
+    try{ pdf.addImage(LOGO_DATA_URI,'JPEG',x0,yTopo,largLogo,altLogo); }catch(e){ temLogo=false; }
+    const xEmp=temLogo?x0+largLogo+3.5:x0, largEmp=Math.max(30,xDir-3.5-xEmp);
+    let yEmp=yTopo+4;
+    quebrar(textoCabecalho(em.nome)||MARCA_NOME,largEmp,10.5,true).forEach(l=>{ textoEm(l,xEmp+largEmp/2,yEmp,10.5,true,AZUL,'center'); yEmp+=4.6; });
+    [textoCabecalho(em.endereco), em.telefone?`Tel.: ${em.telefone}`:'', textoCabecalho(em.email), em.doc].filter(Boolean)
+      .forEach(d=>quebrar(d,largEmp,8.5,false).forEach(l=>{ textoEm(l,xEmp+largEmp/2,yEmp,8.5,false,CINZA,'center'); yEmp+=3.8; }));
+    let yDir=yTopo+4.5;
+    textoEm('REQUISIÇÃO DE COMPRA',x1,yDir,12.5,true,AZUL,'right'); yDir+=5;
+    textoEm(`Nº ${r.numero||''}`,x1,yDir,10.5,true,PRETO,'right'); yDir+=4.6;
+    [`Data: ${fmtData(dataReqCompra(r))}`, r.prazo?`Precisa até: ${fmtData(r.prazo)}`:'',
+     `Status: ${statusReqCompra(r.status).label}${r.prioridade==='urgente'?' · URGENTE':''}`].filter(Boolean)
+      .forEach(d=>{ textoEm(d,x1,yDir,8.5,false,CINZA,'right'); yDir+=3.8; });
+    y=Math.max(yTopo+altLogo,yEmp,yDir)+3;
+    if(pdf.setDrawColor) pdf.setDrawColor(BORDA[0],BORDA[1],BORDA[2]);
+    if(pdf.setLineWidth) pdf.setLineWidth(0.5);
+    if(pdf.line) pdf.line(x0,y,x1,y);
+    y+=5;
+  }
+  function bloco(titulo,linhas,x,larg){
+    const conteudo=[];
+    linhas.filter(Boolean).forEach(l=>quebrar(l,larg-6,9,false).forEach(p=>conteudo.push(p)));
+    const alt=8+Math.max(1,conteudo.length)*4.2+3;
+    if(pdf.setFillColor) pdf.setFillColor(AZUL_CLARO[0],AZUL_CLARO[1],AZUL_CLARO[2]);
+    if(pdf.rect) pdf.rect(x,y,larg,7,'F');
+    textoEm(titulo,x+3,y+4.8,8.5,true,AZUL);
+    let yy=y+11;
+    conteudo.forEach(l=>{ textoEm(l,x+3,yy,9,false,PRETO); yy+=4.2; });
+    return alt;
+  }
+  cabecalho();
+  const largBloco=(larguraConteudo-6)/2;
+  const altA=bloco('FORNECEDOR',[fornNome||'A definir — favor cotar',
+    forn&&forn.contato?`Contato: ${forn.contato}`:'', forn&&forn.telefone?`Telefone: ${forn.telefone}`:'',
+    forn&&forn.email?`E-mail: ${String(forn.email).toLowerCase()}`:'',
+    forn&&forn.documento?`CNPJ/CPF: ${fmtDoc(forn.documento)}`:''],x0,largBloco);
+  const altB=bloco('SOLICITAÇÃO',[r.solicitante?`Solicitante: ${r.solicitante}`:'',
+    `Itens: ${itens.length}`, osRot?`Destino: ${osRot}`:'Destino: Estoque / uso geral',
+    r.recebidaEm?`Recebida em: ${fmtDT(r.recebidaEm)}`:''],x0+largBloco+6,largBloco);
+  y+=Math.max(altA,altB)+4;
+  const cols=admin?[0.46,0.12,0.10,0.16,0.16]:[0.68,0.17,0.15];
+  const cab=admin?['DESCRIÇÃO','QTDE','UN','UNIT. EST.','TOTAL EST.']:['DESCRIÇÃO','QTDE','UN'];
+  function linhaTabela(celulas,bold,fundoCor){
+    const larguras=cols.map(c=>c*larguraConteudo);
+    const quebradas=celulas.map((c,i)=>quebrar(c,larguras[i]-4,8.5,bold));
+    const alt=Math.max(...quebradas.map(l=>l.length))*4+3.4;
+    garantir(alt);
+    if(fundoCor&&pdf.setFillColor){ pdf.setFillColor(fundoCor[0],fundoCor[1],fundoCor[2]); if(pdf.rect) pdf.rect(x0,y,larguraConteudo,alt,'F'); }
+    let x=x0;
+    quebradas.forEach((linhas,i)=>{
+      linhas.forEach((l,j)=>textoEm(l,i===0?x+2:x+larguras[i]/2,y+4.6+j*4,8.5,bold,bold?AZUL:PRETO,i===0?'left':'center'));
+      x+=larguras[i];
+    });
+    y+=alt;
+  }
+  linhaTabela(cab,true,AZUL_CLARO);
+  itens.forEach((i,idx)=>{
+    const desc=(i.nome||i.desc||'—')+(i.obs?` (${i.obs})`:'');
+    const base=[desc,qtdReqItem(i).toLocaleString('pt-BR',{maximumFractionDigits:4}),i.un||'un'];
+    if(admin) base.push(valorReqItem(i)>0?brl(valorReqItem(i)):'—',valorReqItem(i)>0?brl(qtdReqItem(i)*valorReqItem(i)):'—');
+    linhaTabela(base,false,idx%2?ZEBRA:null);
+  });
+  if(admin&&total>0){
+    y+=3; garantir(10);
+    if(pdf.setFillColor) pdf.setFillColor(AZUL_CLARO[0],AZUL_CLARO[1],AZUL_CLARO[2]);
+    if(pdf.rect) pdf.rect(x1-72,y,72,9,'F');
+    textoEm('TOTAL ESTIMADO',x1-69,y+6,9,true,AZUL);
+    textoEm(brl(total),x1-3,y+6,10,true,PRETO,'right');
+    y+=12;
+  }
+  if(r.obs){
+    y+=2;
+    const linhas=quebrar(r.obs,larguraConteudo-6,9,false);
+    garantir(10+linhas.length*4.2);
+    textoEm('OBSERVAÇÕES',x0,y+4,8.5,true,AZUL); y+=8;
+    linhas.forEach(l=>{ textoEm(l,x0,y,9,false,PRETO); y+=4.2; });
+    y+=2;
+  }
+  garantir(24); y+=10;
+  if(pdf.setDrawColor) pdf.setDrawColor(CINZA[0],CINZA[1],CINZA[2]);
+  if(pdf.line){ pdf.line(x0,y,x0+62,y); pdf.line(x1-62,y,x1,y); }
+  textoEm('SOLICITANTE'+(r.solicitante?` · ${r.solicitante}`:''),x0+31,y+4.5,8,false,CINZA,'center');
+  textoEm('APROVAÇÃO',x1-31,y+4.5,8,false,CINZA,'center');
+  y+=10;
+  const paginas=pdf.internal.getNumberOfPages?pdf.internal.getNumberOfPages():1;
+  for(let p=1;p<=paginas;p++){
+    if(pdf.setPage) pdf.setPage(p);
+    const rodape=[textoCabecalho(em.nome)||MARCA_NOME,em.telefone,em.email?String(em.email).toLowerCase():'',`Requisição nº ${r.numero||''}`].filter(Boolean).join(' · ');
+    textoEm(rodape,largura/2,altura-margem+2,7.5,false,CINZA,'center');
+    if(paginas>1) textoEm(`${p}/${paginas}`,x1,altura-margem+2,7.5,false,CINZA,'right');
+  }
+  return pdf;
+}
+function textoProntoReqCompra(r){
+  const itens=itensReqCompra(r);
+  const linhas=itens.map(i=>`• ${qtdReqItem(i)} ${i.un||'un'} — ${i.nome||i.desc||''}${i.obs?` (${i.obs})`:''}`).join('\n');
+  const total=totalReqCompra(r);
+  return `Olá${nomeFornecedorReqCompra(r)?' '+nomeFornecedorReqCompra(r):''}! Segue a requisição de compra nº ${r.numero||''} da Suport Max:\n\n${linhas}${r.prazo?`\n\nPrecisamos até ${fmtData(r.prazo)}.` : ''}${reqCompraAdmin()&&total>0?`\nTotal estimado: ${brl(total)}.` : ''}\n\nSegue o PDF em anexo. Qualquer dúvida estou à disposição.`;
+}
+function enviarPdfReqCompraZap(id){
+  const r = buscarReqCompra(id); if(!r) return;
+  const nome = `requisicao-compra-${String(r.numero||r.id||'documento').replace(/[^\w-]/g,'-')}.pdf`;
+  let blob, arquivo;
+  try{
+    blob = gerarPdfReqCompra(r).output('blob');
+    if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
+  }catch(e){
+    console.error('Erro ao gerar PDF da requisição:',e);
+    toast(e&&e.message?e.message:'Não foi possível gerar o PDF da requisição.','erro');
+    return;
+  }
+  const mensagem = textoProntoReqCompra(r);
+  if(arquivo && navigator.share && navigator.canShare){
+    let pode=false;
+    try{ pode=navigator.canShare({files:[arquivo]}); }catch(e){ console.error(e); }
+    if(pode){
+      try{
+        return navigator.share({files:[arquivo],title:`Requisição de compra ${r.numero||''}`,text:mensagem})
+          .then(()=>toast('PDF compartilhado. Selecione o WhatsApp do fornecedor para enviar.'))
+          .catch(e=>{ if(e&&e.name==='AbortError') return;
+            console.error('Erro ao compartilhar PDF da requisição:',e);
+            toast('Não foi possível compartilhar o PDF.','erro'); });
+      }catch(e){ console.error(e); toast('Não foi possível compartilhar o PDF.','erro'); }
+      return;
+    }
+  }
+  baixarBlob(blob,nome);
+  const forn=fornecedorReqCompra(r);
+  const tel=forn?soDigitos(forn.telefone):'';
+  const link=tel?`https://wa.me/${tel.startsWith('55')?tel:'55'+tel}?text=${encodeURIComponent(mensagem)}`
+    :`https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+  const janela=window.open(link,'_blank');
+  if(janela) janela.opener=null;
+  toast('PDF baixado. Anexe o arquivo à conversa no WhatsApp antes de enviar.');
 }
 function listaCatFiltrada(){
   const q = filtroCat.busca.trim().toLowerCase();

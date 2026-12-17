@@ -2251,3 +2251,16 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 @media(max-width:900px){
   input,select,textarea{font-size:16px}
 }
+
+/* v123: requisição de compra — linhas de item e entrada no estoque */
+.req-item-row{display:grid;grid-template-columns:1.5fr 1.6fr 76px 64px 118px 1.2fr auto;gap:8px;align-items:center;margin-bottom:8px;min-width:0}
+.req-item-row input,.req-item-row select{width:100%;min-width:0}
+.req-item-lancado{grid-column:1/-1;justify-self:start}
+.req-entrada-row{display:flex;gap:12px;align-items:flex-end;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--borda)}
+@media(max-width:900px){
+  .req-item-row{grid-template-columns:1fr 1fr;gap:8px;padding:10px;border:1px solid var(--borda);border-radius:12px}
+  .req-item-row select[data-campo="produtoId"]{grid-column:1/-1}
+  .req-item-row input[data-campo="nome"]{grid-column:1/-1}
+  .req-item-row input[data-campo="obs"]{grid-column:1/-2}
+  .req-entrada-row{flex-wrap:wrap}
+}
