@@ -97,6 +97,8 @@ function contextoPainel() {
       { id: 'o4', status: 'aprovado', data: '2026-11-04' },
     ],
     listaOrdens: () => [{ id: 's1', status: 'aberta' }, { id: 's2', status: 'concluida' }],
+    osAguardandoPagamento: (o) => !!(o && o.status === 'aguardando_pagamento'),
+    totalOS: () => 500,
     totalOrc: () => 1000,
     abertoOrc: () => 400,
     orcVendaFechada: (o) => ['aprovado', 'aguardando_pagamento'].includes(o.status),
@@ -179,5 +181,5 @@ test('compras e contratos de serviço têm cards no celular', () => {
 });
 
 test('cache v97', () => {
-  assert.ok(sw.includes('suportmax-crm-v120'));
+  assert.ok(sw.includes('suportmax-crm-v121'));
 });

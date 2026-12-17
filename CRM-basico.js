@@ -2563,7 +2563,7 @@ function render(){
   pill.style.display = pend ? '' : 'none';
   pill.textContent = pend;
 
-  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status)).length;
+  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status)).length;
   const pillOS = document.getElementById('pillOS');
   if(pillOS){ pillOS.style.display = osAbertas ? '' : 'none'; pillOS.textContent = osAbertas; }
 
@@ -2628,6 +2628,7 @@ function render(){
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='abertas'?'primary':''}" data-osr="abertas">Abertas</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='vencer'?'primary':''}" data-osr="vencer">Vencem hoje</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='vencidas'?'primary':''}" data-osr="vencidas">Vencidas</button>
+        <button type="button" class="btn sm ghost ${filtroOS.rapido==='aguardando_pagamento'?'primary':''}" data-osr="aguardando_pagamento">💸 Aguardando pagamento</button>
         <button type="button" class="btn sm ghost ${filtroOS.rapido==='minhas'?'primary':''}" data-osr="minhas">Minhas</button>
       `;
       tb.querySelectorAll('[data-osr]').forEach(b=>b.onclick=()=>{ filtroOS.rapido=b.dataset.osr; render(); });
@@ -2667,7 +2668,7 @@ function pendenciasPainel(){
   const hoje=hojeISO();
   return {
     acompanhamentos:listaOrcamentos().filter(acompanhamentoOrcPendente),
-    ordensAtrasadas:listaOrdens().filter(o=>o.prazo&&o.prazo<hoje&&!['concluida','cancelada','vendida'].includes(o.status)),
+    ordensAtrasadas:listaOrdens().filter(o=>o.prazo&&o.prazo<hoje&&!['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status)),
     cobrancasAtrasadas:contasReceber().filter(c=>c.vencido),
     contratosProximos:contratosUrgentes(),
     tarefasPendentes:listaTarefas().filter(t=>!t.arquivada&&statusTarefa(t)!=='concluida'&&t.data&&t.data<=hoje)
@@ -2685,7 +2686,8 @@ function irPainel(acao){
   else if(acao==='boletos-vencendo'&&admin){ filtroBol.status='aberto'; view='faturamentos'; }
   else if(acao==='contas-vencidas'&&admin){ filtroFin.status='vencido'; view='financeiro'; }
   else if(acao==='financeiro'&&admin){ view='financeiro'; }
-  else if(acao==='os-atrasadas'){ filtroOS.rapido='vencidas'; view='ordens'; }
+  else if(acao==='os-atrasadas'){ filtroOS.rapido='vencidas'; filtroOS.status='todos'; filtroOS.arquivadas=false; view='ordens'; }
+  else if(acao==='os-aguardando-pagamento'){ filtroOS.rapido='aguardando_pagamento'; filtroOS.status='todos'; filtroOS.arquivadas=false; view='ordens'; }
   else if(acao==='ordens'){ filtroOS.rapido='abertas'; view='ordens'; }
   else if(acao==='clientes'){ view='clientes'; }
   else if(acao==='clientes-incompletos'){ filtro.cadastro='incompleto'; filtro.situacao='todos'; view='clientes'; }
@@ -2703,7 +2705,7 @@ function painelIndicadores(admin){
   const orcs = listaOrcamentos();
   const aguardandoPgto = orcs.filter(o=>o.status==='aguardando_pagamento');
   const aguardandoAprov = orcs.filter(o=>o.status==='aguardando_aprovacao'||o.status==='enviado');
-  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
+  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status));
   const pend = pendenciasPainel();
   const bol = adm ? boletosAlertas() : {vencidos:[], vencendo:[]};
   const contratos = resumoContratosMes(null, adm);
@@ -2726,6 +2728,7 @@ function painelIndicadores(admin){
     acompanhamentos:pend.acompanhamentos.length,
     nfPendentes:orcs.filter(nfPendente).length,
     osAbertas:osAbertas.length,
+    osAguardandoPagamento:(()=>{ const l=listaOrdens().filter(osAguardandoPagamento); return {qtd:l.length, valor:l.reduce((soma,o)=>soma+totalOS(o),0)}; })(),
     osAtrasadas:pend.ordensAtrasadas.length,
     garantias:garantiasAlertas().length,
     contratos:{ativos:contratos.ativos, mrr:contratos.mrr, vencidos:contratos.vencidos,
@@ -2785,6 +2788,8 @@ function htmlPainel(){
       `🚨 ${ind.osAtrasadas} ordem(ns) de serviço com prazo vencido`));
     if(ind.aguardandoPagamento.qtd) linhas.push(alertaPainel('aguardando-pagamento','vence',
       `💸 ${ind.aguardandoPagamento.qtd} orçamento(s) aguardando pagamento${ind.admin?` — ${brl(ind.aguardandoPagamento.valor)} em aberto`:''}`));
+    if(ind.osAguardandoPagamento && ind.osAguardandoPagamento.qtd) linhas.push(alertaPainel('os-aguardando-pagamento','vence',
+      `💸 ${ind.osAguardandoPagamento.qtd} ordem(ns) de serviço aguardando pagamento${ind.admin?` — ${brl(ind.osAguardandoPagamento.valor)} em aberto`:''}`));
     if(ind.contasVencidas && ind.contasVencidas.qtd) linhas.push(alertaPainel('contas-vencidas','vence',
       `💰 ${ind.contasVencidas.qtd} conta(s) a receber vencida(s) — ${brl(ind.contasVencidas.valor)}`));
     if(ind.contratos.hoje || ind.contratos.em7) linhas.push(alertaPainel('contratos','info',
@@ -2959,8 +2964,8 @@ function resumoMensalCard(){
   const fupMes = agendaPendentes().filter(c=>String(c.followup.data).slice(0,7)===mes).length;
   const osMes = listaOrdens().filter(o=>String(o.criadoEm||o.data||'').slice(0,7)===mes).length;
   const hojeIso = hojeISO();
-  const osVencidas = listaOrdens().filter(o=>o.prazo && o.prazo < hojeIso && !['concluida','vendida','cancelada'].includes(o.status)).length;
-  const osVencerHoje = listaOrdens().filter(o=>o.prazo === hojeIso && !['concluida','vendida','cancelada'].includes(o.status)).length;
+  const osVencidas = listaOrdens().filter(o=>o.prazo && o.prazo < hojeIso && !['concluida','vendida','cancelada','aguardando_pagamento'].includes(o.status)).length;
+  const osVencerHoje = listaOrdens().filter(o=>o.prazo === hojeIso && !['concluida','vendida','cancelada','aguardando_pagamento'].includes(o.status)).length;
   const produtos = listaProdutos();
   const estoqueBaixo = produtosEstoqueBaixo().slice(0,5);
   const mrrV = mrr();
@@ -3751,6 +3756,8 @@ document.getElementById('view').addEventListener('click', e=>{
   const abrir = e.target.closest('[data-abrir]');
   if(abrir && !e.target.closest('[data-act]')){ formCliente(abrir.dataset.abrir); return; }
 
+  const osr = e.target.closest('[data-osr]');
+  if(osr){ filtroOS.rapido=osr.dataset.osr; render(); return; }
   const btn = e.target.closest('[data-act]');
   if(!btn) return;
   if(btn.dataset.act==='dash-orc'){ formOrcamento(null); return; }
@@ -3810,6 +3817,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='os-arquivar-concluidas') arquivarConcluidasOS();
   else if(btn.dataset.act==='os-desarquivar-todas') desarquivarTodasOS();
   else if(btn.dataset.act==='os-ver-arquivadas'){ filtroOS.arquivadas=!filtroOS.arquivadas; render(); }
+  else if(btn.dataset.act==='os-filtrar-aguardando-pagamento'){ filtroOS.arquivadas=false; filtroOS.status='todos'; filtroOS.rapido='aguardando_pagamento'; render(); }
   else if(btn.dataset.act==='cli-ficha') fichaCliente(id);
   else if(btn.dataset.act==='cli-orc') formOrcamento(null, id);
   else if(btn.dataset.act==='cli-os') formOrdem(null, id);
@@ -8590,6 +8598,7 @@ const STATUS_OS = [
   {id:'aberta',     label:'Aberta',        cor:'#2563eb'},
   {id:'andamento',  label:'Em andamento',  cor:'#f59e0b'},
   {id:'aguardando', label:'Aguardando cliente', cor:'#8b5cf6'},
+  {id:'aguardando_pagamento', label:'Aguardando pagamento', cor:'#ea580c'},
   {id:'vendida',    label:'Vendida',      cor:'#0d9488'},
   {id:'concluida',  label:'Concluída',     cor:'#10b981'},
   {id:'cancelada',  label:'Cancelada',     cor:'#ef4444'}
@@ -8634,7 +8643,16 @@ function desarquivarTodasOS(){
   filtroOS.arquivadas = false;
   salvar(); render(); toast(`${arquivadas.length} ordem(ns) devolvida(s) para a lista. 📤`);
 }
-function badgeOS(id){ const s=statusOS(id); return `<span class="badge" style="--c:${s.cor}">${s.label}</span>`; }
+function badgeOS(id){ const s=statusOS(id); return `<span class="badge" style="--c:${s.cor}">${s.id==='aguardando_pagamento'?'💸 ':''}${s.label}</span>`; }
+function osAguardandoPagamento(o){ return !!(o && o.status==='aguardando_pagamento'); }
+/* Boleto/faturamento vinculado à OS: só indicação, baixa continua manual. */
+function seloBoletoOS(os){
+  if(!osAguardandoPagamento(os) || !(typeof souAdmin==='function'&&souAdmin())) return '';
+  const bols=(db.boletos||[]).filter(b=>b&&b.osId===os.id&&b.status!=='cancelado');
+  if(!bols.length) return '';
+  const abertos=bols.filter(b=>b.status!=='pago').length;
+  return `<div style="margin-top:4px"><span class="selo ${abertos?'vence':'ok'}">🧾 ${bols.length} cobrança(s) vinculada(s)${abertos?` · ${abertos} em aberto`:' · paga(s)'}</span></div>`;
+}
 function novoNumeroOS(){ const n = Math.max(Number(db.seqOS)||0, maiorSeqAtual(listaOrdens(),'numero')) + 1; db.seqOS = n; return 'OS-'+new Date().getFullYear()+'-'+String(n).padStart(4,'0'); }
 function osProgresso(os){
   const itens = os.checklist||[];
@@ -8720,7 +8738,7 @@ async function urlsFotosOS(fotos){
 
 function htmlOrdens(){
   const todas = listaOrdens().slice().sort((a,b)=>String(b.criadoEm||b.data||'').localeCompare(String(a.criadoEm||a.data||'')));
-  const abertas = todas.filter(o=>!['concluida','cancelada','vendida'].includes(o.status));
+  const abertas = todas.filter(o=>!['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status));
   const valor = todas.filter(o=>o.status==='concluida').reduce((s,o)=>s+totalOS(o),0);
   const vendidas = todas.filter(o=>o.status==='vendida');
   const arquivadasOS = todas.filter(osArquivada);
@@ -8729,6 +8747,7 @@ function htmlOrdens(){
   <div class="grid-stats">
     ${stat('Ordens abertas', abertas.length, '🛠️')}
     ${stat('Concluídas', todas.filter(o=>o.status==='concluida'&&!osArquivada(o)).length, '✅')}
+    ${stat('Aguardando pagamento', todas.filter(osAguardandoPagamento).length, '💸', todas.some(osAguardandoPagamento), 'data-act="os-filtrar-aguardando-pagamento" title="Ver ordens aguardando pagamento"')}
     ${stat('Valor concluído', brl(valor), '💰')}
     ${stat('Vendas', vendidas.length, '🧾')}
     ${stat('Valor vendido', brl(vendidas.reduce((s,o)=>s+totalOS(o),0)), '💳')}
@@ -8749,7 +8768,9 @@ function htmlOrdens(){
     <button class="btn primary" id="btnNovaOS">＋ Nova ordem de serviço</button>
   </div>
   ${filtroOS.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só ordens arquivadas (${arquivadasOS.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista. Relatórios e vínculos continuam contando.</p>`:''}
-  <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px"></div>
+  <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px">
+    ${[['todas','Todas'],['abertas','Abertas'],['aguardando_pagamento','💸 Aguardando pagamento'],['vencer','Vencem hoje'],['vencidas','Vencidas'],['minhas','Minhas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroOS.rapido===id?'primary':''}" data-osr="${id}">${rot}</button>`).join('')}
+  </div>
   <div class="contagem" id="contOS"></div>
   <div class="tabela-wrap tabela-os-desktop"><table>
     <thead><tr><th>Ordem</th><th>Cliente</th><th>Valor</th><th>Progresso</th><th>Status</th><th style="text-align:right">Ações</th></tr></thead>
@@ -8773,23 +8794,24 @@ function listaOSFiltrada(){
     if(osArquivada(o)!==!!filtroOS.arquivadas) return false;
     if(filtroOS.status!=='todos' && o.status!==filtroOS.status) return false;
     if(filtroOS.fornecedor && o.fornecedorId!==filtroOS.fornecedor) return false;
-    if(filtroOS.rapido==='abertas' && ['concluida','cancelada','vendida'].includes(o.status)) return false;
+    if(filtroOS.rapido==='abertas' && ['concluida','cancelada','vendida','aguardando_pagamento'].includes(o.status)) return false;
+    if(filtroOS.rapido==='aguardando_pagamento' && !osAguardandoPagamento(o)) return false;
     if(filtroOS.rapido==='vencidas'){
       if(!o.prazo) return false;
       if(o.prazo >= hoje) return false;
-      if(o.status==='concluida'||o.status==='vendida') return false;
+      if(o.status==='concluida'||o.status==='vendida'||o.status==='aguardando_pagamento') return false;
     }
     if(filtroOS.rapido==='vencer'){
       if(!o.prazo) return false;
       if(o.prazo !== hoje) return false;
-      if(o.status==='concluida'||o.status==='vendida') return false;
+      if(o.status==='concluida'||o.status==='vendida'||o.status==='aguardando_pagamento') return false;
     }
     if(filtroOS.rapido==='minhas'){
       if(!o.responsavel || !o.responsavel.trim()) return false;
     }
     if(!q) return true;
     const forn = o.fornecedorId ? buscarForn(o.fornecedorId) : null;
-    return [o.numero, o.clienteNome, nomeClienteOrdem(o), o.descricao, o.responsavel, forn&&forn.nome].some(v=>String(v||'').toLowerCase().includes(q));
+    return [o.numero, o.clienteNome, nomeClienteOrdem(o), o.descricao, o.responsavel, statusOS(o.status).label, forn&&forn.nome].some(v=>String(v||'').toLowerCase().includes(q));
   }).sort((a,b)=>String(b.criadoEm||b.data||'').localeCompare(String(a.criadoEm||a.data||'')));
 }
 function nomeClienteOrdem(o){ const c = buscarCli(o.clienteId); return c ? c.nome : (o.clienteNome||'Cliente removido'); }
@@ -8801,7 +8823,7 @@ function tabelaOSHTML(){
     const pr = osProgresso(os);
     const vendida = !!vendaDaOS(os);
     return `<tr style="border-left:4px solid ${vendida?'#10b981':'#ef4444'}">
-      <td><div class="nm">${esc(os.numero||'—')}</div><div class="mt">${fmtData(os.data)}</div>${osArquivada(os)?`<div style="margin-top:4px"><span class="selo info">📦 arquivada${os.arquivadaEm?' · '+esc(fmtDT(os.arquivadaEm)):''}</span></div>`:''}</td>
+      <td><div class="nm">${esc(os.numero||'—')}</div><div class="mt">${fmtData(os.data)}</div>${osArquivada(os)?`<div style="margin-top:4px"><span class="selo info">📦 arquivada${os.arquivadaEm?' · '+esc(fmtDT(os.arquivadaEm)):''}</span></div>`:''}${seloBoletoOS(os)}</td>
       <td><div class="nm">${esc(nomeClienteOrdem(os))}</div><div class="mt">${esc((buscarCli(os.clienteId)||{}).empresa||'')}</div>${os.fornecedorId&&buscarForn(os.fornecedorId)?`<div style="margin-top:4px"><span class="selo info" title="Fornecedor">🚚 ${esc(buscarForn(os.fornecedorId).nome)}</span></div>`:''}</td>
       <td class="vl-total">${brl(totalOS(os))}</td>
       <td>${pr.total?`<div style="font-size:12px;color:var(--suave)">${pr.feito}/${pr.total} · ${pr.pct}%</div><div class="meta-barra" style="width:90px"><i style="width:${pr.pct}%"></i></div>`:'<span class="mini">sem checklist</span>'}</td>
@@ -8833,7 +8855,7 @@ function cardsOSHTML(){
     const fornecedor = os.fornecedorId&&buscarForn(os.fornecedorId);
     return `<article class="mobile-record-card mobile-os-card" style="border-left:4px solid ${venda?'#10b981':'#ef4444'}">
       <div class="mobile-record-head">
-        <div><strong>${esc(os.numero||'—')}</strong><small>${fmtData(os.data)}</small>${osArquivada(os)?`<span class="selo info">📦 arquivada</span>`:''}</div>
+        <div><strong>${esc(os.numero||'—')}</strong><small>${fmtData(os.data)}</small>${osArquivada(os)?`<span class="selo info">📦 arquivada</span>`:''}${seloBoletoOS(os)}</div>
         <strong class="mobile-record-total">${brl(totalOS(os))}</strong>
       </div>
       <div class="mobile-record-details">
@@ -11045,7 +11067,7 @@ function relOrdensVendidas(){
 function relOrdensComLucro(){
   const {ini,fim,cliente}=relFiltro;
   return listaOrdens().filter(o=>{
-    if(!['vendida','concluida'].includes(o.status)) return false;
+    if(!['vendida','concluida','aguardando_pagamento'].includes(o.status)) return false;
     if(cliente!=='todos'&&o.clienteId!==cliente) return false;
     const data=dataVendaOS(o);
     if(ini&&data<ini) return false;
@@ -12950,7 +12972,7 @@ function htmlRelatorios(){
     <div class="rel-os-cards">${ordensComLucro.map(o=>{
         const custo=custoOS(o), valor=(o.status==='vendida'?valorVendaOS(o):totalOS(o)), resultado=valor-custo;
         return `<div class="rel-os-card">
-          <div class="rel-os-topo"><b>${esc(o.numero||'—')}</b><span class="badge" style="--c:${o.status==='vendida'?'#15803d':'#2563eb'}">${o.status==='vendida'?'Vendida':'Concluída'}</span></div>
+          <div class="rel-os-topo"><b>${esc(o.numero||'—')}</b><span class="badge" style="--c:${statusOS(o.status).cor}">${statusOS(o.status).label}</span></div>
           <div class="rel-os-cliente">${esc(nomeClienteOrdem(o))}</div>
           <div class="rel-os-linhas">
             <span>Data</span><b>${fmtData(dataVendaOS(o))}</b>
@@ -12965,7 +12987,7 @@ function htmlRelatorios(){
       <tbody>${ordensComLucro.map(o=>{
         const custo=custoOS(o), resultado=(o.status==='vendida'?valorVendaOS(o):totalOS(o))-custo;
         return `<tr>
-          <td><b>${esc(o.numero||'—')}</b><div class="mt">${o.status==='vendida'?'Vendida':'Concluída'}</div></td>
+          <td><b>${esc(o.numero||'—')}</b><div class="mt">${statusOS(o.status).label}</div></td>
           <td>${fmtData(dataVendaOS(o))}</td>
           <td>${esc(nomeClienteOrdem(o))}</td>
           <td>${brl(o.status==='vendida'?valorVendaOS(o):totalOS(o))}</td>
@@ -12973,7 +12995,7 @@ function htmlRelatorios(){
           <td class="vl-total" style="color:${resultado>=0?'#15803d':'#b91c1c'}">${brl(resultado)}</td>
         </tr>`;
       }).join('')}</tbody>
-    </table></div>`:`<div class="vazio"><span class="big">🛠️</span>Nenhuma ordem concluída ou vendida no período selecionado.</div>`}`):''}
+    </table></div>`:`<div class="vazio"><span class="big">🛠️</span>Nenhuma ordem concluída, vendida ou aguardando pagamento no período selecionado.</div>`}`):''}
 
   ${relSecao('rel-sec-vendas','🧾 Vendas das Ordens de Serviço', `
     ${vendas.length ? `
