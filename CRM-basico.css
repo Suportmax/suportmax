@@ -2330,3 +2330,10 @@ button,a,input,select,textarea,label{touch-action:manipulation}
   .imp-os-linha>strong{text-align:left;flex-basis:100%}
   .imp-os-rodape .btn{flex:1 1 auto}
 }
+
+/* Parcelas na conversão em venda (v127) */
+.parcelas-venda{display:grid;gap:8px;margin-top:6px;min-width:0}
+.parcela-venda-linha{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;min-width:0}
+.parcela-venda-linha input{min-width:0;width:100%;box-sizing:border-box}
+.parcela-venda-num{font-weight:700;text-align:center;white-space:nowrap}
+@media (max-width:480px){.parcela-venda-linha{grid-template-columns:38px minmax(0,1fr) minmax(0,1.15fr);gap:6px}}

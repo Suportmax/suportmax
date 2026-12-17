@@ -6,7 +6,7 @@ import test from 'node:test';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
-test('cache v121', () => assert.ok(sw.includes('suportmax-crm-v126')));
+test('cache v121', () => assert.ok(sw.includes('suportmax-crm-v127')));
 test('status aguardando pagamento na OS com cor própria', () => {
   assert.ok(app.includes("{id:'aguardando_pagamento', label:'Aguardando pagamento', cor:'#ea580c'}"));
   assert.ok(app.includes('function osAguardandoPagamento(o)'));

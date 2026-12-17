@@ -8677,8 +8677,16 @@ function osAguardandoPagamento(o){ return !!(o && o.status==='aguardando_pagamen
 /* Já recebeu/separou, só falta entregar ao cliente (manual dele):
    continua aberta na lista, não conta concluída e não arquiva. */
 function osAguardandoEntrega(o){ return !!(o && o.status==='aguardando_entrega'); }
-/* Boleto/faturamento vinculado à OS: só indicação, baixa continua manual. */
+/* Parcelas/cobranças vinculadas à OS: contagem para todos, valores só admin. */
 function seloBoletoOS(os){
+  const r=resumoParcelasOS(os);
+  if(r.parcelas.length){
+    const admin=(typeof souAdmin==='function'&&souAdmin());
+    const txt=r.abertas
+      ? `💸 ${r.pagas}/${r.parcelas.length} parcela(s) paga(s) · aguardando ${r.abertas===1?'a parcela final':r.abertas+' parcelas'}${admin?' · saldo '+brl(r.saldo):''}`
+      : `✅ ${r.parcelas.length}/${r.parcelas.length} parcela(s) paga(s)`;
+    return `<div style="margin-top:4px"><span class="selo ${r.abertas?'vence':'ok'}">${txt}</span></div>`;
+  }
   if(!osAguardandoPagamento(os) || !(typeof souAdmin==='function'&&souAdmin())) return '';
   const bols=(db.boletos||[]).filter(b=>b&&b.osId===os.id&&b.status!=='cancelado');
   if(!bols.length) return '';
@@ -8699,6 +8707,96 @@ function valorServicoOS(os){ return Math.max(0, Number(os && os.valor)||0); }
 /* Total da OS = soma dos itens + valor de serviço avulso (OS antigas, sem itens, valem só o valor) */
 function totalOS(os){ return Math.max(0, subtotalOS(os) + valorServicoOS(os)); }
 function vendaDaOS(os){ return (os && os.venda && (os.venda.id||os.venda.lancamentoId)) ? os.venda : null; }
+/* Parcelas da venda (v127): cada parcela é uma cobrança em Faturamentos
+   (db.boletos) vinculada à OS. Baixa sempre manual, conferindo comprovante. */
+function parcelasVendaOS(os){
+  if(!os) return [];
+  return (db.boletos||[]).filter(b=>b&&b.osId===os.id&&Number(b.parcelaNumero)>0&&b.status!=='cancelado')
+    .sort((a,b)=>(Number(a.parcelaNumero)||0)-(Number(b.parcelaNumero)||0));
+}
+function resumoParcelasOS(os){
+  const parcelas=parcelasVendaOS(os);
+  const pagas=parcelas.filter(b=>b.status==='pago');
+  const abertas=parcelas.filter(b=>b.status!=='pago');
+  const soma=l=>Math.round(l.reduce((t,b)=>t+(Number(b.valor)||0),0)*100)/100;
+  return {parcelas, pagas:pagas.length, abertas:abertas.length,
+    totalPago:soma(pagas), saldo:soma(abertas), total:soma(parcelas)};
+}
+function rotuloPlanoVenda(plano, qtd){
+  if(plano==='50-50') return '50% + 50%';
+  if(plano==='parcelado') return 'Parcelado em '+(Number(qtd)||2)+'x';
+  return 'À vista';
+}
+function montarParcelasVenda(total, plano, qtd, dataBase){
+  const n = plano==='50-50' ? 2 : plano==='parcelado' ? Math.min(12,Math.max(2,Number(qtd)||2)) : 1;
+  const centavos = Math.round((Number(total)||0)*100);
+  const base = Math.floor(centavos/n);
+  const parcelas=[];
+  for(let i=0;i<n;i++){
+    const c = i===n-1 ? centavos-base*(n-1) : base;
+    parcelas.push({numero:i+1, totalParcelas:n, valor:c/100,
+      vencimento: i===0 ? (dataBase||hojeISO()) : somarMesesISO(dataBase||hojeISO(), i)});
+  }
+  return parcelas;
+}
+function criarParcelasVendaOS(os, venda, parcelas, forma){
+  const existentes=parcelasVendaOS(os);
+  if(existentes.length) return {criadas:0, duplicado:true, parcelas:existentes};
+  if(!Array.isArray(db.boletos)) db.boletos=[];
+  const novas=parcelas.map(parc=>({id:uid(), criadoEm:agoraDT(),
+    cliente:nomeClienteOrdem(os), clienteId:os.clienteId||'',
+    descricao:`Parcela ${parc.numero}/${parc.totalParcelas} — venda ${os.numero||''}`.trim(),
+    valor:Math.round((Number(parc.valor)||0)*100)/100, vencimento:parc.vencimento,
+    emissao:venda.data||hojeISO(), nossoNumero:'', linhaDigitavel:'',
+    banco: forma==='Boleto' ? 'Inter Empresas' : (forma||'Pix'),
+    formaPagamento:forma||'', status:'aberto', dataPagamento:'',
+    obs:`Parcela ${parc.numero} de ${parc.totalParcelas} da venda da ordem ${os.numero||''} (${rotuloPlanoVenda(venda.plano,venda.qtdParcelas)}).`,
+    contratoId:'', orcamentoId:os.orcamentoId||'', osId:os.id, vendaId:venda.id,
+    parcelaNumero:parc.numero, parcelaTotal:parc.totalParcelas, atualizadoEm:agoraDT()}));
+  novas.slice().reverse().forEach(b=>db.boletos.unshift(b));
+  return {criadas:novas.length, duplicado:false, parcelas:novas};
+}
+/* Depois da baixa manual de uma parcela: lança a receita da parcela (uma vez)
+   e, se era a última, oferece fechar a OS como concluída (confirmação dele). */
+function aposBaixaParcelaOS(boleto, confirmar){
+  if(!boleto || !boleto.osId || !(Number(boleto.parcelaNumero)>0) || boleto.status!=='pago')
+    return {parcela:false, fechou:false, restantes:0};
+  const os=buscarOrdem(boleto.osId);
+  if(!listaLancamentos().some(l=>l&&l.boletoId===boleto.id)){
+    listaLancamentos().unshift({id:uid(), criadoEm:agoraDT(), tipo:'receita',
+      descricao:`Parcela ${boleto.parcelaNumero}/${boleto.parcelaTotal||''} — venda ${os?os.numero||'':''} — ${boleto.cliente||''}`.trim(),
+      valor:Number(boleto.valor)||0, data:boleto.dataPagamento||hojeISO(),
+      categoria:'Venda parcelada', forma:boleto.formaPagamento||'',
+      obs:`Baixa manual da parcela ${boleto.parcelaNumero}/${boleto.parcelaTotal||''} da ordem ${os?os.numero||'':''}`,
+      osId:boleto.osId, boletoId:boleto.id});
+  }
+  if(!os) return {parcela:true, fechou:false, restantes:0};
+  const r=resumoParcelasOS(os);
+  if(r.abertas>0){
+    if(os.status!=='concluida'&&os.status!=='cancelada') os.status='aguardando_pagamento';
+    os.atualizadoEm=agoraDT();
+    return {parcela:true, fechou:false, restantes:r.abertas, saldo:r.saldo};
+  }
+  let fechou=false;
+  if(os.status==='aguardando_pagamento'){
+    const pergunta=`Última parcela paga! 🎉\n\nFechar a ordem ${os.numero||''} como Concluída agora?`;
+    const ok = typeof confirmar==='function' ? confirmar(pergunta)
+      : (typeof confirm==='function' ? confirm(pergunta) : false);
+    if(ok){ os.status='concluida'; fechou=true; }
+    os.atualizadoEm=agoraDT();
+    if(typeof auditar==='function') auditar('ordem', fechou
+      ? `Ordem ${os.numero||''} concluída após a última parcela paga`
+      : `Última parcela da ordem ${os.numero||''} paga; fechamento não confirmado`);
+  }
+  return {parcela:true, fechou, restantes:0, saldo:0};
+}
+function htmlParcelasVendaOS(os, mostrarValores){
+  const r=resumoParcelasOS(os);
+  if(!r.parcelas.length) return '';
+  const v=vendaDaOS(os)||{};
+  const linhas=r.parcelas.map(b=>`Parcela ${b.parcelaNumero}/${b.parcelaTotal||r.parcelas.length}${mostrarValores?' · '+brl(b.valor):''} · vence ${fmtData(b.vencimento)} · ${b.status==='pago'?'✅ paga'+(b.dataPagamento?' em '+fmtData(b.dataPagamento):''):'⏳ em aberto'}`).join('<br>');
+  return `<div class="orc-obs"><div class="orc-obs-titulo">PAGAMENTO PARCELADO — ${esc(rotuloPlanoVenda(v.plano,v.qtdParcelas))}${v.forma?' · '+esc(v.forma):''}</div><div class="orc-obs-corpo">${linhas}${mostrarValores?`<br><b>Recebido: ${brl(r.totalPago)} · Saldo restante: ${brl(r.saldo)}</b>`:''}</div></div>`;
+}
 const BUCKET_FOTOS_OS = 'crm-os-fotos';
 function comprimirFotoOS(file){
   return new Promise((resolve,reject)=>{
@@ -9731,7 +9829,8 @@ function osDocHTML(os,fotos){
     ${os.descricao?`<div class="orc-obs"><div class="orc-obs-titulo">SERVIÇO</div><div class="orc-obs-corpo">${esc(os.descricao)}</div></div>`:''}
     ${pr.total?`<div class="orc-obs"><div class="orc-obs-titulo">CHECKLIST (${pr.feito}/${pr.total} — ${pr.pct}%)</div><div class="orc-obs-corpo">${(os.checklist||[]).map(i=>`${i.feito?'☑':'☐'} ${esc(i.tarefa)}`).join('<br>')}</div></div>`:''}
     ${os.obs?`<div class="orc-obs"><div class="orc-obs-titulo">OBSERVAÇÕES</div><div class="orc-obs-corpo">${esc(os.obs)}</div></div>`:''}
-    ${vendaDaOS(os)?`<div class="orc-obs"><div class="orc-obs-titulo">VENDA</div><div class="orc-obs-corpo">Vendida em ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${esc(os.venda.forma)}`:''}${os.venda.numero?` · pedido nº ${esc(os.venda.numero)}`:''}.</div></div>`:''}
+    ${vendaDaOS(os)?`<div class="orc-obs"><div class="orc-obs-titulo">VENDA</div><div class="orc-obs-corpo">Vendida em ${fmtData(os.venda.data)}${os.venda.forma?` · pagamento: ${esc(os.venda.forma)}`:''}${os.venda.plano&&os.venda.plano!=='avista'?` · ${esc(rotuloPlanoVenda(os.venda.plano,os.venda.qtdParcelas))}`:''}${os.venda.numero?` · pedido nº ${esc(os.venda.numero)}`:''}.</div></div>`:''}
+    ${htmlParcelasVendaOS(os, (typeof souAdmin==='function'&&souAdmin()))}
     ${fotos&&fotos.length?`<div class="os-doc-fotos"><b>Fotos do serviço</b><div>${fotos.map(f=>`<figure><img src="${esc(f.url)}" alt="Foto do ${f.etapa==='depois'?'depois':'antes'}"><figcaption>${f.etapa==='depois'?'Depois':'Antes'}</figcaption></figure>`).join('')}</div></div>`:''}
 
     <div class="assinaturas">
@@ -9769,6 +9868,7 @@ async function verOrdem(id){
       ${vendaDaOS(os)
         ? `<button type="button" class="btn ghost" id="btnCompOS">🧾 Comprovante da venda</button>`
         : `<button type="button" class="btn primary" id="btnVendaOS">💰 Converter em venda</button>`}
+      ${(os.status==='aguardando_pagamento'&&resumoParcelasOS(os).parcelas.length&&!resumoParcelasOS(os).abertas)?`<button type="button" class="btn ok" id="btnConcluirParcelasOS">✅ Concluir OS (parcelas pagas)</button>`:''}
       ${(typeof souAdmin==='function'&&souAdmin())?`<button type="button" class="btn ghost" id="btnSebraeOS">🧾 Enviar pro Sebrae</button>`:''}
       ${osArquivada(os)?`<button type="button" class="btn ghost" id="btnDesarquivarOS">📤 Desarquivar</button>`:(osArquivavel(os)?`<button type="button" class="btn ghost" id="btnArquivarOS">📦 Arquivar</button>`:'')}
       <button type="button" class="btn ghost" id="btnContratoOS">📝 ${contratoDaOS(os.id)?'Contrato '+(contratoDaOS(os.id).numero||''):'Gerar contrato'}</button>
@@ -9782,6 +9882,13 @@ async function verOrdem(id){
   if(btnCompOS) btnCompOS.onclick = ()=>{ fecharModal(); verComprovanteOS(id); };
   const btnVendaOS = document.getElementById('btnVendaOS');
   if(btnVendaOS) btnVendaOS.onclick = ()=>{ fecharModal(); converterOSemVenda(id); };
+  const btnConcluirParcelasOS = document.getElementById('btnConcluirParcelasOS');
+  if(btnConcluirParcelasOS) btnConcluirParcelasOS.onclick = ()=>{
+    if(!confirm(`Fechar a ordem ${os.numero||''} como Concluída? Todas as parcelas já foram pagas.`)) return;
+    os.status='concluida'; os.atualizadoEm=agoraDT();
+    auditar('ordem', `Ordem ${os.numero||''} concluída (parcelas pagas)`);
+    salvar(); fecharModal(); render(); toast('Ordem concluída. ✅');
+  };
   const btnSebraeOS = document.getElementById('btnSebraeOS');
   if(btnSebraeOS) btnSebraeOS.onclick = ()=>{ fecharModal(); formNotaFiscalOS(id); };
   document.getElementById('btnContratoOS').onclick = ()=>{ fecharModal(); gerarContratoDaOS(id); };
@@ -9821,9 +9928,16 @@ function converterOSemVenda(id){
           </div>
           <div class="linha-campos">
             <div class="campo"><label>Forma de pagamento</label><select name="forma">${FORMAS_PGTO.concat(['Outro']).map(f=>`<option>${esc(f)}</option>`).join('')}</select></div>
+            <div class="campo"><label>Condição</label><select name="plano" id="planoVendaOS">
+              <option value="avista">À vista</option>
+              <option value="50-50">50% + 50%</option>
+              <option value="parcelado">Parcelado</option>
+            </select></div>
+            <div class="campo" id="campoQtdParcelas" hidden><label>Parcelas</label><select name="qtdParcelas" id="qtdParcelasOS">${[2,3,4,5,6,7,8,9,10,11,12].map(n=>`<option value="${n}" ${n===3?'selected':''}>${n}x</option>`).join('')}</select></div>
           </div>
+          <div class="campo full" id="parcelasVendaOS" hidden></div>
           <div class="campo full"><label>Observações</label><input name="obs" maxlength="180" placeholder="Ex.: cliente pagou no balcão, 2x, etc."></div>
-          <div class="campo full"><div class="mini">Ao confirmar: entra como <b>receita</b> no Financeiro, baixa o <b>estoque</b> dos produtos, a OS fica <b>Vendida</b> e o comprovante do pedido é gerado para entregar ao cliente.</div></div>
+          <div class="campo full"><div class="mini" id="miniVendaOS">Ao confirmar: entra como <b>receita</b> no Financeiro, baixa o <b>estoque</b> dos produtos, a OS fica <b>Vendida</b> e o comprovante do pedido é gerado para entregar ao cliente.</div></div>
         </div>
       </div>
       <div class="modal-f">
@@ -9833,31 +9947,89 @@ function converterOSemVenda(id){
     </form>`, true);
 
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
-  document.getElementById('fVendaOS').onsubmit = e=>{
+  const formVenda=document.getElementById('fVendaOS');
+  const renderParcelasVenda=()=>{
+    const plano=formVenda.plano.value;
+    const qtd=Number(formVenda.qtdParcelas.value)||3;
+    const valor=Math.max(0,Number(formVenda.valor.value)||0);
+    const data=formVenda.data.value||hojeISO();
+    document.getElementById('campoQtdParcelas').hidden = plano!=='parcelado';
+    const box=document.getElementById('parcelasVendaOS');
+    const mini=document.getElementById('miniVendaOS');
+    if(plano==='avista'){
+      box.hidden=true; box.innerHTML='';
+      mini.innerHTML='Ao confirmar: entra como <b>receita</b> no Financeiro, baixa o <b>estoque</b> dos produtos, a OS fica <b>Vendida</b> e o comprovante do pedido é gerado para entregar ao cliente.';
+      return;
+    }
+    const parcelas=montarParcelasVenda(valor, plano, qtd, data);
+    box.hidden=false;
+    box.innerHTML=`<label>Parcelas (valores e vencimentos editáveis)</label>
+      <div class="parcelas-venda">${parcelas.map((parc,i)=>`
+        <div class="parcela-venda-linha">
+          <span class="parcela-venda-num">${parc.numero}/${parc.totalParcelas}</span>
+          <input type="number" name="parcValor_${i}" min="0" step="0.01" value="${parc.valor.toFixed(2)}" aria-label="Valor da parcela ${parc.numero}">
+          <input type="date" name="parcVenc_${i}" value="${parc.vencimento}" aria-label="Vencimento da parcela ${parc.numero}">
+        </div>`).join('')}</div>
+      <div class="mini">Soma das parcelas: <b id="somaParcelasVenda">${brl(parcelas.reduce((t,x)=>t+x.valor,0))}</b> · entrada na data da venda, demais mensais. Ajuste se combinou diferente.</div>`;
+    box.querySelectorAll('input[type="number"]').forEach(inp=>inp.addEventListener('input',()=>{
+      const soma=[...box.querySelectorAll('input[type="number"]')].reduce((t,x)=>t+(Number(x.value)||0),0);
+      const el=document.getElementById('somaParcelasVenda'); if(el) el.textContent=brl(soma);
+    }));
+    mini.innerHTML='Ao confirmar: baixa o <b>estoque</b>, gera as <b>parcelas em Faturamentos</b> (cobrança Pix/boleto por parcela) e a OS fica <b>Aguardando pagamento</b> até a última parcela. A receita entra no Financeiro a cada baixa manual sua, conferindo o comprovante.';
+  };
+  ['plano','qtdParcelas','valor','data'].forEach(nome=>{
+    formVenda[nome].addEventListener('change', renderParcelasVenda);
+    if(nome==='valor') formVenda[nome].addEventListener('input', ()=>{
+      if(formVenda.plano.value!=='avista') renderParcelasVenda();
+    });
+  });
+  renderParcelasVenda();
+  formVenda.onsubmit = e=>{
     e.preventDefault();
     const f = new FormData(e.target);
     const valor = Math.max(0, Number(f.get('valor'))||0);
     if(!(valor>0)){ toast('Informe o valor da venda.','erro'); return; }
     const data = String(f.get('data')||hojeISO());
     const forma = String(f.get('forma')||'');
+    const plano = ['50-50','parcelado'].includes(String(f.get('plano')))?String(f.get('plano')):'avista';
+    const qtdParcelas = plano==='50-50'?2:plano==='parcelado'?Math.min(12,Math.max(2,Number(f.get('qtdParcelas'))||2)):1;
     const obs = String(f.get('obs')||'').trim();
     const numero = 'PED-'+String(os.numero||'').replace(/\D/g,'');
-
-    const lanc = {id:uid(), criadoEm:agoraDT(), tipo:'receita',
-      descricao:`Venda ${os.numero||''} — ${nomeClienteOrdem(os)}`.replace(/\s—\s$/,''),
-      valor, data, categoria:'Venda avulsa', forma,
-      obs: obs || `Pedido ${numero} · origem: ordem de serviço ${os.numero||''}`,
-      osId: os.id};
-    listaLancamentos().unshift(lanc);
+    let parcelas=[];
+    if(plano!=='avista'){
+      parcelas=montarParcelasVenda(valor, plano, qtdParcelas, data).map((parc,i)=>({
+        ...parc,
+        valor:Math.round((Number(f.get('parcValor_'+i))||0)*100)/100,
+        vencimento:String(f.get('parcVenc_'+i)||parc.vencimento)
+      }));
+      if(parcelas.some(x=>!(x.valor>0)||!x.vencimento)){ toast('Confira valor e vencimento de todas as parcelas.','erro'); return; }
+      const soma=Math.round(parcelas.reduce((t,x)=>t+x.valor,0)*100)/100;
+      if(Math.abs(soma-valor)>0.005){ toast(`A soma das parcelas (${brl(soma)}) precisa fechar com o valor da venda (${brl(valor)}).`,'erro'); return; }
+    }
 
     baixarEstoque(itensOS(os));
-    os.status = 'vendida';
-    os.venda = {id:uid(), numero, data, valor, forma, obs, lancamentoId:lanc.id, emitidoEm:agoraDT()};
+    if(plano==='avista'){
+      const lanc = {id:uid(), criadoEm:agoraDT(), tipo:'receita',
+        descricao:`Venda ${os.numero||''} — ${nomeClienteOrdem(os)}`.replace(/\s—\s$/,''),
+        valor, data, categoria:'Venda avulsa', forma,
+        obs: obs || `Pedido ${numero} · origem: ordem de serviço ${os.numero||''}`,
+        osId: os.id};
+      listaLancamentos().unshift(lanc);
+      os.status = 'vendida';
+      os.venda = {id:uid(), numero, data, valor, forma, plano, qtdParcelas:1, obs, lancamentoId:lanc.id, emitidoEm:agoraDT()};
+    }else{
+      os.venda = {id:uid(), numero, data, valor, forma, plano, qtdParcelas, obs, lancamentoId:'', emitidoEm:agoraDT()};
+      const geradas=criarParcelasVendaOS(os, os.venda, parcelas, forma);
+      if(geradas.duplicado){ toast('Esta OS já tem parcelas geradas; não dupliquei. Veja em Faturamentos.','erro'); }
+      os.status = 'aguardando_pagamento';
+    }
     os.atualizadoEm = agoraDT();
     const arquivado = arquivarOrcamento(os, 'Serviço vendido');
-    auditar('ordem', `Ordem ${os.numero} convertida em venda — ${brl(valor)} (${forma||'forma não informada'}) · pedido ${numero}`);
+    auditar('ordem', `Ordem ${os.numero} convertida em venda — ${brl(valor)} (${forma||'forma não informada'}, ${rotuloPlanoVenda(plano,qtdParcelas)}) · pedido ${numero}`);
     salvar(); fecharModal(); render();
-    toast(arquivado ? 'Venda registrada! Comprovante pronto para imprimir. O orçamento foi movido para Arquivados.' : 'Venda registrada! Comprovante pronto para imprimir.','ok');
+    toast(plano==='avista'
+      ? (arquivado ? 'Venda registrada! Comprovante pronto para imprimir. O orçamento foi movido para Arquivados.' : 'Venda registrada! Comprovante pronto para imprimir.')
+      : `Venda parcelada registrada! ${qtdParcelas} parcela(s) em Faturamentos e OS aguardando pagamento até a última. 💸`,'ok');
     setTimeout(()=>verComprovanteOS(os.id), 80);
   };
 }
@@ -9890,7 +10062,7 @@ function comprovanteVendaHTML(os){
       ${c&&docCliente(c)?`<div><b>${docCliente(c).rotulo}:</b> ${esc(docCliente(c).valor)}</div>`:''}
       ${c&&c.telefone?`<div><b>Telefone:</b> ${esc(c.telefone)}</div>`:''}
       <div><b>Data do pedido:</b> ${fmtData(v.data||hojeISO())}</div>
-      ${v.forma?`<div><b>Forma de pagamento:</b> ${esc(v.forma)}</div>`:''}
+      ${v.forma?`<div><b>Forma de pagamento:</b> ${esc(v.forma)}${v.plano&&v.plano!=='avista'?` · ${esc(rotuloPlanoVenda(v.plano,v.qtdParcelas))}`:''}</div>`:''}
       ${os.numero?`<div><b>Ordem de serviço:</b> ${esc(os.numero)}</div>`:''}
     </div>
     ${itens.length?`<table>
@@ -9908,6 +10080,7 @@ function comprovanteVendaHTML(os){
       <div class="tot-line geral"><span>TOTAL DO PEDIDO</span><b>${brl(totalOS(os))}</b></div>
     </div>
     ${itens.length?`<div class="obs"><b>Valor por extenso:</b> ${esc(valorEmTexto(totalOS(os)))}</div>`:''}
+    ${htmlParcelasVendaOS(os, true)}
     ${v.obs?`<div class="obs"><b>Observações:</b><br>${esc(v.obs)}</div>`:''}
     <div class="obs">Pedido registrado em ${fmtData(v.emitidoEm?String(v.emitidoEm).slice(0,10):hojeISO())}. Guarde este comprovante: ele representa os produtos e serviços contratados.</div>
     <div class="assinaturas">
@@ -12854,6 +13027,7 @@ function formBoleto(id, prefill){
     /* Vínculos existentes são preservados: editar nunca apaga contrato/orçamento/OS. */
     Object.assign(novo, dados);
     if(novo.status==='aberto') delete novo.arquivadoEm; /* voltou a aberto: sai do arquivo */
+    if(novo.status==='pago') aposBaixaParcelaOS(novo);
     if(!id) listaBoletos().unshift(novo);
     let repetidos = 0, pulados = 0;
     const repetir = !id && document.getElementById('bolRepetir')?.checked;
@@ -12907,8 +13081,12 @@ function formPagarBoleto(id){
     if(d.arquivar) b.arquivadoEm = agoraDT();
     b.atualizadoEm = agoraDT();
     auditar('faturamento', `Boleto pago: ${brl(b.valor)} — ${b.cliente||''} em ${fmtData(b.dataPagamento)}${d.arquivar?' (arquivado)':''}`);
+    const baixaParcela=aposBaixaParcelaOS(b);
     salvar(); fecharModal(); render();
-    toast(d.arquivar?'Baixa dada e boleto arquivado. ✅📦':'Boleto marcado como pago. ✅');
+    toast(baixaParcela.fechou ? 'Última parcela paga e OS concluída! 🎉✅'
+      : baixaParcela.parcela && baixaParcela.restantes>0 ? `Baixa dada. Ainda falta(m) ${baixaParcela.restantes} parcela(s) — OS aguardando pagamento. 💸`
+      : baixaParcela.parcela ? 'Última parcela paga. Feche a OS quando quiser pelo botão na ordem. ✅'
+      : d.arquivar?'Baixa dada e boleto arquivado. ✅📦':'Boleto marcado como pago. ✅');
   });
 }
 function cancelarBoleto(id){
