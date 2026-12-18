@@ -14,7 +14,34 @@
 <meta property="og:url" content="https://suportmax.github.io/suportmax/">
 <meta property="og:image" content="https://suportmax.github.io/suportmax/marca.png">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Suport Max — Tecnologia da Informação","slogan":"Conectando você com o futuro!","url":"https://suportmax.github.io/suportmax/","telephone":"+55-71-98158-9773","email":"suportmaxba@gmail.com","sameAs":["https://www.instagram.com/suportmaxba/"],"logo":"https://suportmax.github.io/suportmax/marca.png","areaServed":[{"@type":"City","name":"Lauro de Freitas"},{"@type":"City","name":"Salvador"},{"@type":"City","name":"Camaçari"}],"address":{"@type":"PostalAddress","addressLocality":"Lauro de Freitas","addressRegion":"BA","addressCountry":"BR"},"makesOffer":[{"@type":"Offer","itemOffered":{"@type":"Service","name":"CFTV e monitoramento"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Segurança eletrônica"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Redes e infraestrutura"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Automação de portas e portões"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Suporte especializado"}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Suport Max — Tecnologia da Informação","slogan":"Conectando você com o futuro!","url":"https://suportmax.github.io/suportmax/","telephone":"+55-71-98158-9773","email":"suportmaxba@gmail.com","sameAs":["https://www.instagram.com/suportmaxba/"],"logo":"https://suportmax.github.io/suportmax/marca.png","areaServed":[{"@type":"City","name":"Lauro de Freitas"},{"@type":"City","name":"Salvador"},{"@type":"City","name":"Camaçari"}],"address":{"@type":"PostalAddress","addressLocality":"Lauro de Freitas","addressRegion":"BA","addressCountry":"BR"},"makesOffer":[{"@type":"Offer","itemOffered":{"@type":"Service","name":"CFTV e monitoramento"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Segurança eletrônica"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Redes e infraestrutura"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Automação de portas e portões"}},{"@type":"Offer","itemOffered":{"@type":"Service","name":"Suporte especializado"}}]}
+// Carrossel de trabalhos: passa sozinho, pausa ao tocar/passar o mouse
+(function(){
+ const box=document.getElementById('shots'); if(!box) return;
+ const count=document.getElementById('carCount');
+ const visible=()=>[...box.querySelectorAll('.shot')].filter(sh=>sh.style.display!=='none');
+ const step=()=>{const v=visible()[0];return v?v.offsetWidth+16:340;};
+ let paused=false,timer=null;
+ function update(){const v=visible();const i=Math.min(v.length,Math.round(box.scrollLeft/step())+1);count.textContent=v.length?i+' de '+v.length:'';}
+ function go(dir){const max=box.scrollWidth-box.clientWidth-4;
+   if(dir>0&&box.scrollLeft>=max)box.scrollTo({left:0,behavior:'smooth'});
+   else if(dir<0&&box.scrollLeft<=4)box.scrollTo({left:max,behavior:'smooth'});
+   else box.scrollBy({left:dir*step(),behavior:'smooth'});}
+ function play(){clearInterval(timer);timer=setInterval(()=>{if(!paused&&!document.hidden)go(1);},3500);}
+ document.getElementById('carPrev').addEventListener('click',()=>{go(-1);play();});
+ document.getElementById('carNext').addEventListener('click',()=>{go(1);play();});
+ ['pointerdown','touchstart','mouseenter','focusin'].forEach(e=>box.addEventListener(e,()=>paused=true,{passive:true}));
+ ['pointerup','touchend','mouseleave','focusout'].forEach(e=>box.addEventListener(e,()=>{paused=false;play();},{passive:true}));
+ box.addEventListener('scroll',()=>requestAnimationFrame(update),{passive:true});
+ document.querySelectorAll('[data-gal]').forEach(b=>b.addEventListener('click',()=>setTimeout(()=>{box.scrollTo({left:0});update();},30)));
+ update();play();
+ // Clientes: carrossel lento
+ const logos=document.querySelector('.logos');
+ if(logos){let lp=false;setInterval(()=>{if(lp||document.hidden)return;const max=logos.scrollWidth-logos.clientWidth-4;if(logos.scrollLeft>=max)logos.scrollTo({left:0,behavior:'smooth'});else logos.scrollBy({left:214,behavior:'smooth'});},4000);
+ ['pointerdown','touchstart','mouseenter'].forEach(e=>logos.addEventListener(e,()=>lp=true,{passive:true}));
+ ['pointerup','touchend','mouseleave'].forEach(e=>logos.addEventListener(e,()=>lp=false,{passive:true}));}
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -89,7 +116,7 @@ section{padding:34px 0 10px}
 .step p,.perk p{color:var(--muted);font-size:.94rem}
 .perks{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
 .perk .ico{font-size:1.9rem;margin-bottom:8px}
-.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.shots{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 14px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.shots::-webkit-scrollbar{display:none}.shot{flex:0 0 min(340px,86%);scroll-snap-align:start}.car-ctrl{display:flex;align-items:center;gap:10px;margin:2px 0 6px}.car-btn{width:46px;height:46px;border-radius:50%;border:0;background:var(--blue);color:#fff;font-size:1.25rem;font-weight:800;cursor:pointer;box-shadow:0 6px 16px rgba(0,61,130,.3)}.car-btn:active{transform:scale(.94)}.car-count{font-family:Archivo;font-weight:700;color:var(--blue-deep)}.car-hint{color:var(--muted);font-size:.88rem}
 .shot{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .shot-btn{display:block;width:100%;border:0;padding:0;background:#dbe9f7;cursor:zoom-in}
 .shot img{display:block;width:100%;height:200px;object-fit:cover}
@@ -97,7 +124,7 @@ section{padding:34px 0 10px}
 .shot strong{display:block;color:var(--blue-deep);font-size:.95rem}
 .shot span{color:var(--muted);font-size:.87rem}
 .gal-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-.logos{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.logos{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 12px;scrollbar-width:none}.logos::-webkit-scrollbar{display:none}.logo{flex:0 0 min(200px,44%);scroll-snap-align:start}
 .logo{background:#fff;border:1px solid var(--line);border-radius:12px;min-height:100px;display:grid;place-items:center;padding:12px}
 .logo img{width:100%;height:76px;object-fit:contain}
 .quote-panel{background:linear-gradient(120deg,var(--blue-dark),var(--blue) 60%,#0078dd);border-radius:20px;color:#fff;padding:34px;display:grid;grid-template-columns:1fr 1fr;gap:30px}
@@ -138,12 +165,12 @@ dialog figcaption{padding:12px 4px 2px;color:var(--blue-deep);font-weight:700}
 dialog .desc{color:var(--muted);font-size:.93rem;padding:0 4px}
 .dlg-controls{display:flex;justify-content:space-between;gap:10px;margin-top:12px}
 .dlg-controls button{min-height:44px;padding:9px 16px;border-radius:9px;border:0;background:var(--blue);color:#fff;font-weight:700;cursor:pointer;font-family:Archivo}
-@media(max-width:980px){.cards,.shots,.steps,.help{grid-template-columns:repeat(2,1fr)}.perks{grid-template-columns:repeat(2,1fr)}.logos{grid-template-columns:repeat(3,1fr)}.quote-panel{grid-template-columns:1fr}.head-call{display:none}}
+@media(max-width:980px){.cards,.steps,.help{grid-template-columns:repeat(2,1fr)}.perks{grid-template-columns:repeat(2,1fr)}.logos{grid-template-columns:repeat(3,1fr)}.quote-panel{grid-template-columns:1fr}.head-call{display:none}}
 @media(max-width:680px){
  .wrap{width:calc(100% - 24px)}.head{flex-wrap:wrap;gap:10px;padding:10px 0}
  .logo-box img{height:42px}.search{order:3;flex-basis:100%}.btn-quote{margin-left:auto;padding:12px 14px}
  .banners{grid-template-columns:1fr}.banner{min-height:240px}.banner-txt{padding:22px}
- .cards,.shots,.steps,.help,.perks{grid-template-columns:1fr}.logos{grid-template-columns:repeat(2,1fr)}
+ .cards,.steps,.help,.perks{grid-template-columns:1fr}
  .foot{grid-template-columns:1fr}.fab{display:block}.quote-panel{padding:24px 18px}
  html{scroll-padding-top:190px}
 }
@@ -233,10 +260,11 @@ dialog .desc{color:var(--muted);font-size:.93rem;padding:0 4px}
  </section>
 
  <section id="trabalhos">
-  <div class="sec-head"><h2>📸 Trabalhos realizados</h2><p>Fotos reais de instalações e manutenções da Suport Max. Toque para ampliar.</p></div>
+  <div class="sec-head"><h2>📸 Trabalhos realizados</h2><p>Fotos reais de instalações e manutenções da Suport Max. Passe para o lado ou deixe passar sozinho. Toque para ampliar.</p></div>
   <div class="gal-filters">
    <button class="pill active" data-gal="todos">Todos</button><button class="pill" data-gal="cftv">CFTV</button><button class="pill" data-gal="redes">Redes</button><button class="pill" data-gal="infra">Infraestrutura</button><button class="pill" data-gal="suporte">Suporte</button>
   </div>
+  <div class="car-ctrl"><button class="car-btn" id="carPrev" aria-label="Foto anterior">‹</button><button class="car-btn" id="carNext" aria-label="Próxima foto">›</button><span class="car-count" id="carCount"></span><span class="car-hint">arraste para ver mais</span></div>
   <div class="shots" id="shots"><figure class="shot" data-cat="suporte"><button class="shot-btn" data-full="serviços/alinhamento.jpg" data-title="Estação de alinhamento automotivo" data-desc="Computador e monitor em operação com o sistema usado na rotina de alinhamento da oficina."><img src="serviços/alinhamento.jpg" alt="Computador e monitor de um equipamento de alinhamento automotivo" loading="lazy"></button><figcaption><strong>Estação de alinhamento automotivo</strong><span>Computador e monitor em operação com o sistema usado na rotina de alinhamento da oficina.</span></figcaption></figure>
 <figure class="shot" data-cat="cftv"><button class="shot-btn" data-full="serviços/cftv.jpg" data-title="Instalação de câmera de segurança" data-desc="Câmera instalada em área externa, com cabeamento protegido para acompanhar o perímetro."><img src="serviços/cftv.jpg" alt="Câmera de segurança instalada em poste" loading="lazy"></button><figcaption><strong>Instalação de câmera de segurança</strong><span>Câmera instalada em área externa, com cabeamento protegido para acompanhar o perímetro.</span></figcaption></figure>
 <figure class="shot" data-cat="infra"><button class="shot-btn" data-full="serviços/instalaçao cabeamentos.jpg" data-title="Infraestrutura em galpão" data-desc="Preparação da infraestrutura em área elevada para a passagem de cabeamento em ambiente comercial."><img src="serviços/instalaçao cabeamentos.jpg" alt="Plataforma elevatória em galpão durante trabalho na estrutura do teto" loading="lazy"></button><figcaption><strong>Infraestrutura em galpão</strong><span>Preparação da infraestrutura em área elevada para a passagem de cabeamento em ambiente comercial.</span></figcaption></figure>
