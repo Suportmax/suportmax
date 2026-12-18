@@ -3970,6 +3970,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='orc-contrato'){ formContratoServico(null, id); }
   /* Tarefas da semana */
    else if(btn.dataset.act==='tarefa-novo'){ formTarefa(null, btn.dataset.data||'', btn.dataset.status||'pendente'); }
+  else if(btn.dataset.act==='tarefa-importar'){ abrirImportarTarefaClaude(); }
   else if(btn.dataset.act==='tarefa-editar'){ formTarefa(id); }
   else if(btn.dataset.act==='tarefa-feito'){ concluirTarefa(id); }
   else if(btn.dataset.act==='tarefa-mapa'){ mapaTarefa(id); }
@@ -17353,6 +17354,7 @@ function htmlTarefas(){
       <button class="btn ghost" data-act="tarefa-todas">📋 Todas</button>
       <button class="btn ghost" data-act="tarefa-arquivadas">${filtroTarefas.arquivo?'↩️ Voltar ao quadro':'📦 Arquivados ('+arq.length+')'}</button>
       <button class="btn ghost" data-act="tarefa-imprimir">🖨️ Imprimir roteiro</button>
+      ${(typeof souAdmin==='function'&&souAdmin())?'<button class="btn ghost" data-act="tarefa-importar">📥 Importar tarefa do Muse</button>':''}
       <button class="btn primary" data-act="tarefa-novo">＋ Nova tarefa</button>
     </div>
   </div>`;
@@ -17418,6 +17420,214 @@ function arquivarTarefa(id){
   t.arquivada=!t.arquivada; t.arquivadaEm=t.arquivada?agoraDT():'';
   salvar(); render();
   toast(t.arquivada?'Cartão arquivado.':'Cartão restaurado.');
+}
+
+/* =========================================================
+   IMPORTAR TAREFA DO CLAUDE (v129)
+   Mesmo padrão seguro da OS (v126): o CLAUDIO fala no chat
+   os locais que vai atender, o Muse devolve um código
+   SUPORTMAX-TAREFA-v1:<base64url de JSON UTF-8> e ele cola
+   aqui. Nada é salvo sem prévia conferida e confirmada.
+   Só admin, como a importação de OS.
+   Campos: titulo (obrigatório), local, endereco, data
+   (AAAA-MM-DD; sem data = hoje), hora (HH:MM), clienteNome
+   (vincula só se já existir cliente com esse nome; não cria
+   cliente novo), obs, prioridade (alta|normal|baixa),
+   status (pendente|andamento|concluida).
+   ========================================================= */
+const IMPORT_TAREFA_PREFIXO = 'SUPORTMAX-TAREFA-v1:';
+const IMPORT_TAREFA_LIMITE = 12000;
+function decodificarCodigoImportTarefa(codigo){
+  const limpo = String(codigo==null?'':codigo).replace(/\s+/g,'');
+  if(!limpo) throw new Error('Cole o código que o Muse te passou e toque em Conferir.');
+  if(limpo.length>IMPORT_TAREFA_LIMITE) throw new Error('Esse código é grande demais para uma tarefa. Confira se colou só o código, sem texto junto.');
+  if(!limpo.startsWith(IMPORT_TAREFA_PREFIXO))
+    throw new Error('Esse texto não é um código de tarefa do Muse (ele começa com SUPORTMAX-TAREFA-v1:). Confira o que foi colado.');
+  const b64 = limpo.slice(IMPORT_TAREFA_PREFIXO.length);
+  if(!b64 || !/^[A-Za-z0-9_-]+={0,2}$/.test(b64))
+    throw new Error('O código está incompleto ou foi alterado ao colar. Copie de novo, inteiro, do chat com o Muse.');
+  let bruto;
+  try{
+    const padrao = b64.replace(/-/g,'+').replace(/_/g,'/');
+    const binario = atob(padrao + '='.repeat((4 - padrao.length % 4) % 4));
+    const bytes = Uint8Array.from(binario, c=>c.charCodeAt(0));
+    bruto = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+  }catch(e){
+    throw new Error('Não consegui ler esse código (pode ter cortado no meio). Copie de novo, inteiro, do chat com o Muse.');
+  }
+  let obj;
+  try{ obj = JSON.parse(bruto); }
+  catch(e){ throw new Error('O conteúdo desse código está danificado. Peça um código novo ao Muse.'); }
+  if(!obj || typeof obj!=='object' || Array.isArray(obj))
+    throw new Error('O conteúdo desse código não é uma tarefa. Peça um código novo ao Muse.');
+  const campos = ['titulo','local','endereco','data','hora','clienteNome','obs','prioridade','status'];
+  const desconhecido = Object.keys(obj).find(k=>!campos.includes(k));
+  if(desconhecido) throw new Error(`O código traz um campo que o CRM não conhece ("${desconhecido}"). Peça um código novo ao Muse.`);
+  const hora = textoImportOS(obj.hora, 'o horário', 5, false);
+  if(hora && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora))
+    throw new Error('O horário do código precisa ser HH:MM válido. Peça um código novo ao Muse.');
+  const prioridade = textoImportOS(obj.prioridade, 'a prioridade', 10, false) || 'normal';
+  if(!['alta','normal','baixa'].includes(prioridade))
+    throw new Error('A prioridade do código precisa ser alta, normal ou baixa. Peça um código novo ao Muse.');
+  const status = textoImportOS(obj.status, 'a etapa', 12, false) || 'pendente';
+  if(!STATUS_TAREFAS.some(s=>s.id===status))
+    throw new Error('A etapa do código precisa ser pendente, andamento ou concluida. Peça um código novo ao Muse.');
+  return {
+    titulo: textoImportOS(obj.titulo, 'o título da tarefa', 160, true),
+    local: textoImportOS(obj.local, 'o local', 120, false),
+    endereco: textoImportOS(obj.endereco, 'o endereço', 200, false),
+    data: dataImportOS(obj.data, 'o dia da tarefa'),
+    hora,
+    clienteNome: textoImportOS(obj.clienteNome, 'o nome do cliente', 120, false),
+    obs: textoImportOS(obj.obs, 'as observações', 1200, false),
+    prioridade,
+    status
+  };
+}
+function duplicadaImportTarefa(dados){
+  const titulo = normalizarImportOS(dados.titulo);
+  const data = dados.data || hojeISO();
+  return listaTarefas().find(t=>{
+    if(!t || t.arquivada) return false;
+    if(normalizarImportOS(t.titulo)!==titulo) return false;
+    if(String(t.data||'')!==data) return false;
+    return true;
+  }) || null;
+}
+function previaImportTarefa(dados){
+  return {
+    cliente: dados.clienteNome ? clienteExistenteImportOS(dados.clienteNome) : null,
+    duplicada: duplicadaImportTarefa(dados)
+  };
+}
+function htmlPreviaImportTarefa(dados, previa){
+  const linha = (rotulo, valor)=>`<div class="imp-os-linha"><span>${rotulo}</span><strong>${valor}</strong></div>`;
+  const rotuloPrioridade = dados.prioridade==='alta'?'🔴 Alta':dados.prioridade==='baixa'?'⚪ Baixa':'🔵 Normal';
+  return `
+    ${linha('Tarefa', esc(dados.titulo))}
+    ${dados.local?linha('Local', esc(dados.local)):''}
+    ${dados.endereco?linha('Endereço', esc(dados.endereco)):''}
+    ${linha('Dia', dados.data?fmtData(dados.data):'hoje ('+fmtData(hojeISO())+')')}
+    ${dados.hora?linha('Horário', esc(dados.hora)):''}
+    ${linha('Etapa no quadro', esc(nomeStatusTarefa(dados.status)))}
+    ${linha('Prioridade', rotuloPrioridade)}
+    ${dados.clienteNome?linha('Cliente', esc(dados.clienteNome) + (previa.cliente
+      ? ' <span class="selo ok">já cadastrado — será vinculado</span>'
+      : ' <span class="selo vence">não cadastrado — fica só anotado na observação</span>')):''}
+    ${dados.obs?linha('Observações', esc(dados.obs)):''}
+    ${previa.duplicada?`<div class="imp-os-alerta" role="alert">⚠️ Já existe uma tarefa igual no quadro: <b>${esc(previa.duplicada.titulo||'')}</b>, no mesmo dia (${fmtData(previa.duplicada.data)}). Para não duplicar, o botão de criar fica travado — marque a confirmação abaixo só se for outro atendimento de verdade.</div>
+    <label class="imp-os-confirma"><input type="checkbox" id="impTarefaConfirmaDuplicada"> Entendi, é outro atendimento — criar mesmo assim</label>`:''}`;
+}
+function salvarImportTarefa(dados, confirmarDuplicada){
+  if(!(typeof souAdmin==='function' && souAdmin()))
+    throw new Error('Acesso somente do administrador.');
+  const previa = previaImportTarefa(dados);
+  if(previa.duplicada && !confirmarDuplicada)
+    throw new Error('Já existe uma tarefa igual no mesmo dia. Nada foi salvo.');
+  let obs = dados.obs;
+  if(dados.clienteNome && !previa.cliente)
+    obs = ('Cliente: '+dados.clienteNome+(obs?'\n'+obs:'')).slice(0,1200);
+  const tarefa = {
+    id: uid(), criadoEm: agoraDT(), feitoEm: '', arquivada: false,
+    titulo: dados.titulo, local: dados.local, endereco: dados.endereco,
+    data: dados.data || hojeISO(), hora: dados.hora,
+    clienteId: previa.cliente ? previa.cliente.id : '',
+    obs, prioridade: dados.prioridade, status: dados.status
+  };
+  definirStatusTarefa(tarefa, dados.status);
+  listaTarefas().push(tarefa);
+  auditar('tarefa', `Tarefa importada do Muse: ${tarefa.titulo} (${fmtData(tarefa.data)}${tarefa.local?' · '+tarefa.local:''})`);
+  salvar();
+  return tarefa;
+}
+function abrirImportarTarefaClaude(){
+  if(!(typeof souAdmin==='function' && souAdmin())){ toast('Acesso somente do administrador.','erro'); return; }
+  abrirModal(`
+    <div class="modal-h"><h2>📥 Importar tarefa do Muse</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b imp-os">
+      <div id="impTarefaEtapaCodigo">
+        <p class="mini imp-os-dica">Fale no chat com o Muse onde você vai atender, copie o código que ele devolver (começa com <b>SUPORTMAX-TAREFA-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no quadro sem a sua confirmação.</p>
+        <div class="campo full" style="margin-top:10px">
+          <label for="impTarefaCodigo">Código da tarefa</label>
+          <textarea id="impTarefaCodigo" class="imp-os-codigo" rows="5" data-nao-maiusculas="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="SUPORTMAX-TAREFA-v1:..."></textarea>
+        </div>
+        <div class="imp-os-erro" id="impTarefaErro" role="alert" hidden></div>
+      </div>
+      <div id="impTarefaEtapaPrevia" hidden>
+        <p class="mini imp-os-dica">Confira se está tudo certo. Só entra no quadro quando você tocar em <b>Criar tarefa</b>.</p>
+        <div id="impTarefaPrevia" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <div class="modal-f imp-os-rodape">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="button" class="btn ghost" id="impTarefaVoltar" hidden>← Voltar</button>
+      <button type="button" class="btn primary" id="impTarefaConferir">Conferir código</button>
+      <button type="button" class="btn primary" id="impTarefaCriar" hidden>Criar tarefa</button>
+    </div>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
+  const etapaCodigo = document.getElementById('impTarefaEtapaCodigo');
+  const etapaPrevia = document.getElementById('impTarefaEtapaPrevia');
+  const campoCodigo = document.getElementById('impTarefaCodigo');
+  const erroEl = document.getElementById('impTarefaErro');
+  const btnConferir = document.getElementById('impTarefaConferir');
+  const btnCriar = document.getElementById('impTarefaCriar');
+  const btnVoltar = document.getElementById('impTarefaVoltar');
+  let dados = null;
+  btnConferir.onclick = ()=>{
+    try{
+      dados = decodificarCodigoImportTarefa(campoCodigo.value);
+    }catch(e){
+      dados = null;
+      erroEl.textContent = e.message;
+      erroEl.hidden = false;
+      campoCodigo.focus();
+      return;
+    }
+    erroEl.hidden = true;
+    const previa = previaImportTarefa(dados);
+    document.getElementById('impTarefaPrevia').innerHTML = htmlPreviaImportTarefa(dados, previa);
+    etapaCodigo.hidden = true;
+    etapaPrevia.hidden = false;
+    btnConferir.hidden = true;
+    btnVoltar.hidden = false;
+    btnCriar.hidden = false;
+    btnCriar.disabled = !!previa.duplicada;
+    const confirma = document.getElementById('impTarefaConfirmaDuplicada');
+    if(confirma) confirma.onchange = ()=>{ btnCriar.disabled = !confirma.checked; };
+  };
+  btnVoltar.onclick = ()=>{
+    etapaPrevia.hidden = true;
+    etapaCodigo.hidden = false;
+    btnCriar.hidden = true;
+    btnVoltar.hidden = true;
+    btnConferir.hidden = false;
+    campoCodigo.focus();
+  };
+  btnCriar.onclick = ()=>{
+    if(!dados) return;
+    const confirma = document.getElementById('impTarefaConfirmaDuplicada');
+    let tarefa;
+    try{
+      tarefa = salvarImportTarefa(dados, !!(confirma && confirma.checked));
+    }catch(e){
+      toast(e.message, 'erro');
+      return;
+    }
+    fecharModal();
+    /* mostra a semana da tarefa importada no quadro */
+    const segunda = (iso)=>{
+      const d = dataDeISO(iso); if(!d) return null;
+      const dif = (d.getDay()===0) ? -6 : (1-d.getDay());
+      d.setDate(d.getDate()+dif); return d;
+    };
+    const segTarefa = segunda(tarefa.data), segHoje = segunda(hojeISO());
+    if(segTarefa && segHoje)
+      sessionStorage.setItem('crm_sem_tar_off', String(Math.round((segTarefa-segHoje)/86400000)));
+    filtroTarefas.arquivo = false;
+    view = 'tarefas';
+    render();
+    toast(`Tarefa criada no quadro: ${tarefa.titulo} 📋`);
+  };
 }
 /* ---------- Formulário ---------- */
 function formTarefa(id, dataPre, statusPre='pendente'){

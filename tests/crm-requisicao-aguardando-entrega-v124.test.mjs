@@ -7,7 +7,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v124', () => assert.ok(sw.includes('suportmax-crm-v128')));
+test('cache v124', () => assert.ok(sw.includes('suportmax-crm-v129')));
 
 test('aguardando entrega é o rótulo, id comprada preservado (sync/dados antigos)', () => {
   assert.ok(app.includes("{id:'comprada',  label:'Aguardando entrega'"));

@@ -183,5 +183,5 @@ test('compras e contratos de serviço têm cards no celular', () => {
 });
 
 test('cache v97', () => {
-  assert.ok(sw.includes('suportmax-crm-v128'));
+  assert.ok(sw.includes('suportmax-crm-v129'));
 });
