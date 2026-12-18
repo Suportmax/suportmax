@@ -1531,6 +1531,8 @@ function mesclarTarefasCompartilhadas(base, local, remoto){
   return saida;
 }
 function tarefasCompartilhadasAtivo(){ return !!(tarefasComp && tarefasComp.ativo); }
+/* v131: usuário com owner_id (tarefas compartilhadas) vê SÓ as tarefas. */
+function somenteTarefas(){ return tarefasCompartilhadasAtivo(); }
 function tarefasCompAplicarRemoto(remoto){
   const tarefas = validarTarefasCompartilhadas((remoto && remoto.tarefas) || []);
   db.tarefas = tarefas;
@@ -1619,6 +1621,8 @@ async function tarefasCompVerificar(){
 }
 async function ativarTarefasCompartilhadas(ownerId){
   tarefasComp.ativo = true;
+  view = 'tarefas';   /* v131: cai direto nas tarefas ao entrar */
+  aplicarPermissoes();
   tarefasComp.ownerId = ownerId || null;
   /* Desliga a sincronização do estado inteiro: comum compartilhado não
      lê nem grava o registro completo (nem o próprio, para não divergir). */
@@ -2733,6 +2737,7 @@ try{
 }catch(e){}
 
 function render(){
+  if(somenteTarefas() && view!=='tarefas') view='tarefas';   /* v131 */
   if(view==='funil') view='painel';
   if(!souAdmin() && VIEWS_ADMIN.includes(view)) view='painel';
   document.body.dataset.view=view;
@@ -4150,15 +4155,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='tarefa-todas'){ verTodasTarefas(); }
   else if(btn.dataset.act==='tarefa-arquivar'){ arquivarTarefa(id); }
   else if(btn.dataset.act==='tarefa-arquivadas'){ filtroTarefas.arquivo=!filtroTarefas.arquivo; filtroTarefas.busca=''; filtroTarefas.estado='todas'; render(); }
-  else if(btn.dataset.act==='tarefa-excluir'){
-    const t=buscarTarefa(id);
-    if(t && confirm(`Excluir a tarefa "${t.titulo||''}"?`)){
-      db.tarefas=listaTarefas().filter(x=>x.id!==id);
-      salvar(); render();
-      if(modal && modal.querySelector('[data-act="tarefa-editar"]')) verTodasTarefas();
-      toast('Tarefa excluída.');
-    }
-  }
+  else if(btn.dataset.act==='tarefa-excluir'){ confirmarExcluirTarefa(id); }
   /* Mensagens */
   else if(btn.dataset.act==='msg-editar') formMensagem(id);
   else if(btn.dataset.act==='msg-excluir') excluirMensagem(id);
@@ -15826,6 +15823,7 @@ async function carregarPapel(user){
     else if(error) console.warn('Não foi possível confirmar o papel do usuário; acesso comum aplicado.', error);
   }catch(e){ console.warn('Não foi possível confirmar o papel do usuário; acesso comum aplicado.', e); }
   papelConfirmado = true;
+  if(db.role !== 'admin' && ownerId) view = 'tarefas';   /* v131 */
   aplicarPermissoes();
   render();
   if(db.role !== 'admin' && ownerId){
@@ -15835,6 +15833,9 @@ async function carregarPapel(user){
 function souAdmin(){ return papelConfirmado && db.role === 'admin'; }
 function aplicarPermissoes(){
   const comum = !souAdmin();
+  /* v131: compartilhado (owner_id) só enxerga Tarefas/Meu dia/Sair/tema. */
+  document.body.classList.toggle('somente-tarefas', somenteTarefas());
+  if(somenteTarefas()) view = 'tarefas';
   /* Contas "comum" não veem dados da empresa, fornecedores/custos nem apagar tudo */
   document.querySelectorAll('[data-view="dados"], [data-view="catalogo"], [data-view="faturamentos"], [data-view="estoque"]').forEach(b=>{ b.style.display = comum ? 'none' : ''; });
   document.querySelectorAll('[data-needs-admin]').forEach(b=>{
@@ -17401,6 +17402,7 @@ function atualizarContadorHoje(){
 function htmlPlanoHoje(opt){
   opt = opt||{};
   const p = planoHoje();
+  if(somenteTarefas()){ p.visitas=[]; p.fups=[]; p.total=p.tarefas.length; }   /* v131 */
   const limite = opt.compacto ? 3 : 999;
   let html='';
   if(p.visitas.length){
@@ -17426,10 +17428,10 @@ function htmlPlanoHoje(opt){
       <span class="cnt">${p.total}</span>
       <span class="plano-sub">${p.total?`${p.total} coisa(s) para fazer`:'dia livre por enquanto'}</span>
       <div class="plano-acoes">
-        <button class="btn sm ghost" data-act="hoje-visita" title="Agendar uma visita">📍 Visita</button>
+        ${somenteTarefas()?'':'<button class="btn sm ghost" data-act="hoje-visita" title="Agendar uma visita">📍 Visita</button>'}
         <button class="btn sm ghost" data-act="hoje-tarefa" title="Criar uma tarefa para hoje">✅ Tarefa</button>
         ${p.visitas.length?`<button class="btn sm ghost" data-act="hoje-rota" title="Ver o roteiro com o trajeto">🗺️ Rota</button>`:''}
-        ${opt.linkAgenda?`<button class="btn sm ghost" data-act="ir-agenda">Abrir agenda ›</button>`:''}
+        ${opt.linkAgenda && !somenteTarefas()?`<button class="btn sm ghost" data-act="ir-agenda">Abrir agenda ›</button>`:''}
       </div>
     </div>
     <div class="plano-lista">${html}</div>
@@ -17888,6 +17890,27 @@ function abrirImportarTarefaClaude(){
   };
 }
 /* ---------- Formulário ---------- */
+/* v131: confirmação dentro do app (confirm() nativo falha em alguns navegadores). */
+function confirmarExcluirTarefa(id){
+  const t=buscarTarefa(id);
+  if(!t) return;
+  const voltarTodas = !!(modal && modal.querySelector('[data-act="tarefa-editar"]'));
+  abrirModal(`
+    <div class="modal-h"><h2>🗑️ Excluir tarefa</h2><button type="button" class="x" data-fechar>×</button></div>
+    <div class="modal-b"><p>Excluir a tarefa <strong>"${esc(t.titulo||'')}"</strong>? Essa ação não pode ser desfeita.</p></div>
+    <div class="modal-f">
+      <button type="button" class="btn ghost" data-fechar>Cancelar</button>
+      <button type="button" class="btn danger" id="btnConfirmarExcluirTarefa">🗑️ Excluir</button>
+    </div>`);
+  modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=()=>{ fecharModal(); if(voltarTodas) verTodasTarefas(); });
+  document.getElementById('btnConfirmarExcluirTarefa').onclick=()=>{
+    db.tarefas=listaTarefas().filter(x=>x.id!==id);
+    salvar();   /* compartilhado: sincroniza via RPC; admin: nuvem normal */
+    fecharModal(); render();
+    if(voltarTodas) verTodasTarefas();
+    toast('Tarefa excluída.');
+  };
+}
 function formTarefa(id, dataPre, statusPre='pendente'){
   const t0=id?buscarTarefa(id):null;
   if(id && !t0) return;

@@ -2340,3 +2340,14 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 
 /* Sincronizar dados da empresa (Editar cliente) */
 .sync-empresa-btn{width:100%;min-width:0;white-space:normal}
+
+/* v131: usuário de tarefas compartilhadas só vê Tarefas/Meu dia/Sair/tema */
+body.somente-tarefas .nav-item:not([data-view="tarefas"]),
+body.somente-tarefas .nav-label,
+body.somente-tarefas .busca-global,
+body.somente-tarefas #btnBackupTopo,
+body.somente-tarefas #btnExportRapido,
+body.somente-tarefas #btnInstalar,
+body.somente-tarefas .mobile-bottom-nav-item:not(#mobileNavTarefas):not(#mobileNavMenu){display:none!important}
+body.somente-tarefas #mobileNavTarefas{display:flex}
+#mobileNavTarefas{display:none}
