@@ -2337,3 +2337,6 @@ button,a,input,select,textarea,label{touch-action:manipulation}
 .parcela-venda-linha input{min-width:0;width:100%;box-sizing:border-box}
 .parcela-venda-num{font-weight:700;text-align:center;white-space:nowrap}
 @media (max-width:480px){.parcela-venda-linha{grid-template-columns:38px minmax(0,1fr) minmax(0,1.15fr);gap:6px}}
+
+/* Sincronizar dados da empresa (Editar cliente) */
+.sync-empresa-btn{width:100%;min-width:0;white-space:normal}

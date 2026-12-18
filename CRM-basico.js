@@ -3562,6 +3562,19 @@ async function consultarCnpjsClientes(clientes, opcoes){
   }
   return {resultados, cancelado, limiteWs};
 }
+
+function planoSincronizacaoEmpresaCliente(c, dados){
+  /* Prévia da sincronização individual (Editar cliente): lista TODOS os
+     campos divergentes, mas só recomenda (pré-marca) preencher vazio/
+     inválido, metadados da Receita e IE vazia/ISENTO. Trocar dado manual
+     divergente exige ele marcar na prévia. */
+  return planoAtualizacaoCnpjCliente(c, dados, {modo:'tudo'}).map(a=>({
+    ...a,
+    recomendado: campoVazioOuInvalidoCli(a.campo, a.antes)
+      || ['razaoSocial','situacaoCadastral','cnaePrincipal'].includes(a.campo)
+      || (a.campo==='ie' && (!textoCnpjCli(a.antes) || /^isento$/i.test(textoCnpjCli(a.antes))))
+  }));
+}
 /* CLIENTES-CORE-FIM */
 
 function listaFiltrada(){
@@ -4507,6 +4520,120 @@ function aplicarAtualizacaoCnpjClientes(marcados, escolhasIe, isentos){
   if(bc) bc.onclick=()=>conferenciaClientesNfe();
 }
 
+
+/* =========================================================
+   SINCRONIZAR DADOS DA EMPRESA (Editar cliente, admin)
+   Mesma fonte gratuita da Gestão Clientes (CNPJ.ws com IE,
+   BrasilAPI de reserva): prévia campo a campo, nada gravado
+   antes de ele confirmar o que entra.
+   ========================================================= */
+function clienteDoFormularioSync(form, base){
+  const val=n=>{ const el=form && form.elements ? form.elements[n] : null;
+    return el ? String(el.value||'').trim() : String((base&&base[n])||''); };
+  return { ...(base||{}),
+    nome:val('nome'), empresa:val('empresa'), telefone:val('telefone'), email:val('email'),
+    cnpj:val('cnpj'), razaoSocial:val('razaoSocial'), cep:val('cep'), endereco:val('endereco'),
+    numero:val('numero'), complemento:val('complemento'), bairro:val('bairro'), ie:val('ie'),
+    municipio:val('municipio'), uf:val('uf'), codMun:val('codMun'),
+    situacaoCadastral:val('situacaoCadastral'), cnaePrincipal:val('cnaePrincipal') };
+}
+async function sincronizarEmpresaCliente(form, clienteReal, btn){
+  if(!souAdmin()){ toast('Acesso somente do administrador.','erro'); return; }
+  const msg=document.getElementById('cliSyncMsg');
+  const dizer=(t,erro)=>{ if(msg){ msg.textContent=t||'';
+    msg.style.color=erro?'var(--perigo,#c0392b)':'var(--suave)'; } };
+  const atual=clienteDoFormularioSync(form, clienteReal);
+  const cnpj=digCli(atual.cnpj);
+  if(cnpj.length!==14){ dizer('Informe o CNPJ da empresa para sincronizar.',true);
+    toast('Informe o CNPJ da empresa para sincronizar.','erro'); return; }
+  if(!cnpjValidoCli(cnpj)){ dizer('CNPJ inválido — confira os dígitos antes de sincronizar.',true);
+    toast('CNPJ inválido — confira os dígitos.','erro'); return; }
+  const rotulo=btn.textContent;
+  btn.disabled=true; btn.textContent='⏳ Sincronizando dados da empresa…';
+  dizer('Consultando a base pública (incluindo a IE)…');
+  try{
+    const {resultados}=await consultarCnpjsClientes([atual], {pausaMs:0, pausaWsMs:0});
+    const r=resultados[0]||{};
+    if(r.erro || !r.dados){
+      dizer('Não foi possível sincronizar: '+(r.erro||'fonte indisponível')+'. Nada foi alterado.',true);
+      toast('Não foi possível sincronizar: '+(r.erro||'fonte indisponível'),'erro');
+      return;
+    }
+    dizer('');
+    previaSincronizacaoEmpresaCliente(form, clienteReal, atual, r.dados, btn);
+  }catch(e){
+    dizer('Não foi possível sincronizar agora (fonte fora do ar?). Nada foi alterado.',true);
+    toast('Não foi possível sincronizar agora. Tente de novo mais tarde.','erro');
+  }finally{
+    btn.disabled=!cnpjValidoCli(document.getElementById('cliCnpj')?.value||'');
+    btn.textContent=rotulo;
+  }
+}
+function previaSincronizacaoEmpresaCliente(form, clienteReal, atual, dados, btnOrigem){
+  const alteracoes=planoSincronizacaoEmpresaCliente(atual, dados);
+  const ieDecidir=dados.ieStatus==='multiplas'
+    || ((dados.ieStatus==='nenhuma'||dados.ieStatus==='inativa') && !String(atual.ie||'').trim());
+  const linha=a=>`
+    <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer;padding:8px 0;border-bottom:1px solid var(--borda)">
+      <input type="checkbox" class="sync-cli-campo" data-campo="${esc(a.campo)}" ${a.recomendado?'checked':''}
+        style="width:auto;min-width:auto;margin-top:3px">
+      <span style="flex:1;min-width:0;overflow-wrap:anywhere">
+        <b>${esc(a.rotulo)}:</b> ${a.antes?esc(a.antes):'<i>vazio</i>'} → <b>${esc(a.depois)}</b>
+        ${a.campo==='ie'?'<span class="selo ok">contribuinte</span>':''}
+        <span class="selo ${a.recomendado?'ok':'vence'}">${a.recomendado?'preencher/atualizar':'troca dado atual — confira'}</span>
+      </span>
+    </label>`;
+  abrirModal2(`
+    <div class="modal-h"><h2>🔄 Sincronizar dados da empresa</h2><button type="button" class="x" data-fechar2>×</button></div>
+    <div class="modal-b">
+      <p class="mini" style="margin-bottom:10px"><b>${esc(atual.nome||atual.empresa||'Cliente')}</b> · CNPJ ${esc(atual.cnpj||'')}
+      — confira campo a campo. <b>Nada foi gravado ainda.</b>
+      Campos vazios já vêm marcados; trocar dado que você cadastrou manualmente só entra se você marcar.</p>
+      ${alteracoes.length?alteracoes.map(linha).join('')
+        :'<p class="mini" style="margin-bottom:10px">✅ Cadastro já está igual ao da base pública — nenhuma mudança.</p>'}
+      ${blocoIePreviaHTML({cliente:atual, dados, indice:0})}
+      <p class="mini" style="margin-top:10px">Fonte pública gratuita (CNPJ.ws, com BrasilAPI de reserva), incluindo a inscrição estadual (IE).
+      ISENTO só entra com a sua confirmação.</p>
+    </div>
+    <div class="modal-f">
+      <button type="button" class="btn ghost" data-fechar2>Cancelar</button>
+      <button type="button" class="btn primary" id="cliSyncAplicar" ${alteracoes.length||ieDecidir?'':'disabled'}>✅ Aplicar sincronização</button>
+    </div>`, true);
+  modal2.querySelectorAll('[data-fechar2]').forEach(b=>b.onclick=()=>fecharModal2(btnOrigem));
+  const ba=document.getElementById('cliSyncAplicar');
+  if(ba) ba.onclick=()=>{
+    const marcados=new Set([...modal2.querySelectorAll('.sync-cli-campo:checked')].map(ch=>ch.dataset.campo));
+    let finais=alteracoes.filter(a=>marcados.has(a.campo));
+    const selIe=modal2.querySelector('.cnpj-ie-escolha');
+    if(selIe && selIe.value && !finais.some(a=>a.campo==='ie'))
+      finais=[...finais, {campo:'ie', rotulo:'Inscrição estadual (IE)',
+        antes:String(atual.ie||''), depois:selIe.value, ieConfirmada:true}];
+    const chkIsento=modal2.querySelector('.cnpj-ie-isento:checked');
+    if(chkIsento && !String(atual.ie||'').trim())
+      finais=[...finais.filter(a=>a.campo!=='ie'),
+        {campo:'ie', rotulo:'Inscrição estadual (IE)', antes:'', depois:'ISENTO', ieConfirmada:true}];
+    if(!finais.length){ toast('Marque pelo menos um campo para sincronizar.','erro'); return; }
+    /* Reflete no formulário aberto (ele confere e salva o restante da edição). */
+    finais.forEach(a=>{ const el=form && form.elements ? form.elements[a.campo] : null;
+      if(el) el.value=a.depois; });
+    let salvo=false;
+    if(clienteReal){
+      salvarBackupInterno('Antes de sincronizar dados da empresa pelo CNPJ');
+      aplicarAtualizacaoCnpjCliente(clienteReal, finais, agoraDT());
+      if(dados.ieStatus==='pendente') clienteReal.cnpjAtualizadoEm='';
+      auditar('cliente', 'Dados da empresa sincronizados pelo CNPJ: "'+(clienteReal.nome||'')+'" ('+finais.length+' campo(s)'
+        +(finais.some(a=>a.campo==='ie')?', IE: '+(finais.find(a=>a.campo==='ie')||{}).depois:'')+')');
+      salvar(); salvo=true;
+    }
+    fecharModal2(btnOrigem);
+    const msg=document.getElementById('cliSyncMsg');
+    if(msg) msg.textContent='✅ '+finais.length+' campo(s) sincronizado(s)'
+      +(finais.some(a=>a.campo==='ie')?' · IE: '+(finais.find(a=>a.campo==='ie')||{}).depois:'')
+      +(salvo?' e salvo no cliente.':' — confira e salve o cliente.');
+    toast('✅ Dados da empresa sincronizados ('+finais.length+' campo(s))'+(salvo?' e salvos.':'.'),'ok');
+  };
+}
+
 /* =========================================================
    FORMULÁRIO DE CLIENTE
    ========================================================= */
@@ -4581,6 +4708,13 @@ function formCliente(id, etapaPre){
             <div class="cadastro-secao-conteudo">
               <div class="campo"><label>CPF</label><input name="cpf" maxlength="18" value="${esc(v.cpf||'')}" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off" data-mask="cpf"></div>
               <div class="campo"><label>CNPJ</label><input id="cliCnpj" name="cnpj" maxlength="20" value="${esc(v.cnpj||'')}" placeholder="00.000.000/0000-00" inputmode="numeric" autocomplete="off" data-mask="cnpj"><small style="color:var(--suave);font-size:11px">Ao sair do campo, tentamos preencher os dados da empresa.</small></div>
+              ${souAdmin()?`<div class="campo full">
+                <button type="button" class="btn ghost sync-empresa-btn" id="cliSincronizarEmpresa" ${cnpjValidoCli(v.cnpj||'')?'':'disabled'}>🔄 Sincronizar dados da empresa</button>
+                <small style="color:var(--suave);font-size:11px">Busca razão social, endereço completo, telefone, e-mail, situação, CNAE e a <b>inscrição estadual (IE)</b> pelo CNPJ, com prévia antes de gravar.</small>
+                <small id="cliSyncMsg" style="color:var(--suave);font-size:11px" aria-live="polite"></small>
+              </div>`:''}
+              <input type="hidden" name="situacaoCadastral" value="${esc(v.situacaoCadastral||'')}">
+              <input type="hidden" name="cnaePrincipal" value="${esc(v.cnaePrincipal||'')}">
               <div class="campo full"><label>Razão social</label><input name="razaoSocial" maxlength="120" value="${esc(v.razaoSocial||'')}" placeholder="Preenchida pela consulta do CNPJ"></div>
               <div class="campo"><label>CEP</label><input id="cliCep" name="cep" maxlength="9" value="${esc(v.cep||'')}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code"><small style="color:var(--suave);font-size:11px">Ao sair do campo, buscamos o endereço.</small></div>
               <div class="campo full"><label>Endereço</label><input name="endereco" maxlength="150" value="${esc(v.endereco||'')}" placeholder="Rua / logradouro" autocomplete="street-address"></div>
@@ -4664,6 +4798,13 @@ function formCliente(id, etapaPre){
       finally{ inpCnpj.disabled = false; }
     });
   }
+  const btnSyncEmpresa=document.getElementById('cliSincronizarEmpresa');
+  if(btnSyncEmpresa){
+    const atualizarBtnSync=()=>{ btnSyncEmpresa.disabled=!cnpjValidoCli(inpCnpj?inpCnpj.value:''); };
+    if(inpCnpj) inpCnpj.addEventListener('input', atualizarBtnSync);
+    atualizarBtnSync();
+    btnSyncEmpresa.onclick=()=>sincronizarEmpresaCliente(document.getElementById('fCliente'), c, btnSyncEmpresa);
+  }
   // Autopreenchimento por CEP
   const inpCep = document.getElementById('cliCep');
   if(inpCep){
@@ -4713,6 +4854,8 @@ function formCliente(id, etapaPre){
       municipio: String(f.get('municipio')||'').trim(),
       uf: String(f.get('uf')||'').trim().toUpperCase(),
       codMun: String(f.get('codMun')||'').replace(/\D/g,'').slice(0,7),
+      situacaoCadastral: String(f.get('situacaoCadastral')||'').trim(),
+      cnaePrincipal: String(f.get('cnaePrincipal')||'').trim(),
       origem: String(f.get('origem')||''),
       tipoCliente: String(f.get('tipoCliente')||''),
       tags: String(f.get('tags')||'').split(',').map(t=>t.trim()).filter(Boolean),
