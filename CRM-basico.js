@@ -2690,6 +2690,8 @@ document.getElementById('btnBackupTopo').addEventListener('click', baixarBackupA
   if(bm) bm.addEventListener('click', alternarTema);
   const bh = document.getElementById('btnHoje');
   if(bh) bh.addEventListener('click', abrirPlanoHoje);
+  const bhm = document.getElementById('mobileNavHoje');
+  if(bhm) bhm.addEventListener('click', abrirPlanoHoje);
   const bhl = document.getElementById('btnHojeLateral');
   if(bhl) bhl.addEventListener('click', ()=>{ fecharMenu(); abrirPlanoHoje(); });
 })();
@@ -2760,7 +2762,7 @@ function render(){
   if(pillOS){ pillOS.style.display = osAbertas ? '' : 'none'; pillOS.textContent = osAbertas; }
 
   /* contador de tarefas pendentes (hoje e próximos dias) */
-  const pendTarefas = listaTarefas().filter(t=>!t.feito && t.data && diasAte(t.data)<=6).length;
+  const pendTarefas = listaTarefas().filter(t=>!t.feito && !t.arquivada && t.data && diasAte(t.data)<=6).length; /* pendentes/atrasadas até 6 dias, sem arquivadas */
   const pillTarefas = document.getElementById('pillTarefas');
   if(pillTarefas){ pillTarefas.style.display = pendTarefas ? '' : 'none'; pillTarefas.textContent = pendTarefas; }
 
@@ -17368,8 +17370,8 @@ function itemPlanoTarefa(t){
     </div>
     <div class="pi-acoes">
       ${t.endereco?`<a class="btn sm ghost" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t.endereco)}" target="_blank" rel="noopener" title="Abrir no mapa">🗺️</a>`:''}
-      ${(cli&&cli.telefone)?`<button class="btn sm ghost" data-act="tarefa-zap" data-id="${t.id}" title="WhatsApp do cliente">💬</button>`:''}
-      <button class="btn sm ghost" data-act="tarefa-editar" data-id="${t.id}" title="Editar">✏️</button>
+      ${(cli&&cli.telefone)?`<button class="btn sm ghost" data-act="tarefa-zap" data-id="${t.id}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}
+      <button class="btn sm ghost" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button>
     </div>
   </div>`;
 }
@@ -17576,10 +17578,10 @@ function itemTarefaHTML(t){
   const status=statusTarefa(t), prioridade=['alta','normal','baixa'].includes(t.prioridade)?t.prioridade:'normal';
   const atrasada=!t.feito&&t.data&&t.data<hojeISO();
   return `<article class="tk-card ${atrasada?'atrasada':''}" draggable="true" data-tarefa-card="${t.id}">
-    <div class="tk-card-topo"><div class="tk-card-titulo">${esc(t.titulo||'Sem título')}</div><span class="tk-prioridade ${prioridade}">${prioridade==='alta'?'🔴 Alta':prioridade==='baixa'?'⚪ Baixa':'🔵 Normal'}</span></div>
-    <div class="tk-card-meta"><span>${atrasada?'⚠️ Atrasada':'📅 '+fmtData(t.data)}</span>${t.hora?`<span>⏰ ${esc(t.hora)}</span>`:''}${t.local?`<span>📍 ${esc(t.local)}</span>`:''}${cli?`<span>👤 ${esc(cli.nome)}${cli.empresa?' · '+esc(cli.empresa):''}</span>`:''}${t.endereco?`<span title="${esc(t.endereco)}">🏠 ${esc(t.endereco)}</span>`:''}</div>
+    <div class="tk-card-topo"><div class="tk-card-titulo">${esc(t.titulo||'Sem título')}</div></div>
+    <div class="tk-card-meta"><span class="tk-prioridade ${prioridade}">${prioridade==='alta'?'🔴 Alta':prioridade==='baixa'?'⚪ Baixa':'🔵 Normal'}</span><span>${atrasada?'⚠️ Atrasada · '+fmtData(t.data):'📅 '+fmtData(t.data)}</span>${t.hora?`<span>⏰ ${esc(t.hora)}</span>`:''}${t.local?`<span>📍 ${esc(t.local)}</span>`:''}${cli?`<span>👤 ${esc(cli.nome)}${cli.empresa?' · '+esc(cli.empresa):''}</span>`:''}${t.endereco?`<span title="${esc(t.endereco)}">🏠 ${esc(t.endereco)}</span>`:''}</div>
     ${t.obs?`<div class="tk-card-obs">${esc(t.obs)}</div>`:''}${t.feito&&t.feitoEm?`<div class="mini" style="margin-top:6px">✅ Concluída em ${fmtData(t.feitoEm)}</div>`:''}
-    <div class="tk-card-acoes"><div class="tk-card-botoes">${t.endereco?`<button class="icon-btn" data-act="tarefa-mapa" data-id="${t.id}" title="Abrir no mapa">🗺️</button>`:''}${(cli&&cli.telefone)?`<button class="icon-btn" data-act="tarefa-zap" data-id="${t.id}" title="WhatsApp do cliente">💬</button>`:''}<button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" title="Editar">✏️</button><button class="icon-btn" data-act="tarefa-arquivar" data-id="${t.id}" title="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}">${t.arquivada?'↩️':'📦'}</button><button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" title="Excluir">🗑️</button></div><select class="filtro tk-mover" data-mover-tarefa="${t.id}" aria-label="Mover tarefa de coluna">${STATUS_TAREFAS.map(s=>`<option value="${s.id}" ${status===s.id?'selected':''}>${esc(nomeStatusTarefa(s.id))}</option>`).join('')}</select></div>
+    <div class="tk-card-acoes"><div class="tk-card-botoes">${t.endereco?`<button class="icon-btn" data-act="tarefa-mapa" data-id="${t.id}" aria-label="Abrir no mapa" title="Abrir no mapa">🗺️</button>`:''}${(cli&&cli.telefone)?`<button class="icon-btn" data-act="tarefa-zap" data-id="${t.id}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}<button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button><button class="icon-btn" data-act="tarefa-arquivar" data-id="${t.id}" aria-label="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}" title="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}">${t.arquivada?'↩️':'📦'}</button><button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" aria-label="Excluir tarefa" title="Excluir">🗑️</button></div><select class="filtro tk-mover" data-mover-tarefa="${t.id}" aria-label="Mover tarefa de coluna">${STATUS_TAREFAS.map(s=>`<option value="${s.id}" ${status===s.id?'selected':''}>${esc(nomeStatusTarefa(s.id))}</option>`).join('')}</select></div>
   </article>`;
 }
 function htmlTarefas(){
@@ -17589,37 +17591,27 @@ function htmlTarefas(){
   const pend=sem.filter(t=>statusTarefa(t)==='pendente').length;
   const andamento=sem.filter(t=>statusTarefa(t)==='andamento').length;
   const feitas=sem.filter(t=>statusTarefa(t)==='concluida').length;
-  const locais=[...new Set(sem.map(t=>String(t.local||'').trim()).filter(Boolean))];
 
-  const stats=`<div class="grid-stats">
-    ${stat('Cartões nesta semana', sem.length, '📋')}
-    ${stat(esc(nomeStatusTarefa('pendente')), pend, '📥', pend>0)}
-    ${stat(esc(nomeStatusTarefa('andamento')), andamento, '⚙️', andamento>0)}
-    ${stat(esc(nomeStatusTarefa('concluida')), feitas, '🎉')}
+  const stats=`<div class="tk-contadores" role="status" aria-label="Resumo da semana">
+    <span><b>${sem.length}</b> na semana</span><span>📥 <b>${pend}</b> ${esc(nomeStatusTarefa('pendente'))}</span><span>⚙️ <b>${andamento}</b> ${esc(nomeStatusTarefa('andamento'))}</span><span>✅ <b>${feitas}</b> ${esc(nomeStatusTarefa('concluida'))}</span>
   </div>`;
 
   const topo=`<div class="tarefa-topo">
-    <div class="tarefa-topo-info">
-      <b>Quadro da semana</b>
-      <span>Organize os serviços por etapa. Arraste os cartões entre colunas ou mude a etapa pelo seletor.</span>
-      ${locais.length?`<div class="tarefa-locais">${locais.map(l=>`<span>📍 ${esc(l)}</span>`).join('')}</div>`:''}
+    <div class="tarefa-semana">
+      <button class="cal-nav" data-t-sem="prev" title="Semana anterior" aria-label="Semana anterior">‹</button>
+      <span class="sem-titulo">${semanaTarefasLabel()}</span>
+      <button class="cal-nav" data-t-sem="next" title="Próxima semana" aria-label="Próxima semana">›</button>
+      <button class="btn ghost sm" data-t-sem="hoje">Esta semana</button>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <div class="tarefa-semana">
-        <button class="cal-nav" data-t-sem="prev" title="Semana anterior">‹</button>
-        <span class="sem-titulo">${semanaTarefasLabel()}</span>
-        <button class="cal-nav" data-t-sem="next" title="Próxima semana">›</button>
-        <button class="btn ghost sm" data-t-sem="hoje">Esta semana</button>
-      </div>
-      <button class="btn ghost" data-act="tarefa-todas">📋 Todas</button>
-      <button class="btn ghost" data-act="tarefa-arquivadas">${filtroTarefas.arquivo?'↩️ Voltar ao quadro':'📦 Arquivados ('+arq.length+')'}</button>
-      <button class="btn ghost" data-act="tarefa-imprimir">🖨️ Imprimir roteiro</button>
-      ${(typeof souAdmin==='function'&&souAdmin())?'<button class="btn ghost" data-act="tarefa-importar">📥 Importar tarefa do Muse</button>':''}
-      <button class="btn primary" data-act="tarefa-novo">＋ Nova tarefa</button>
+    <div class="tk-acoes-topo">
+      <button class="btn ghost sm" data-act="tarefa-todas">📋 Todas</button>
+      <button class="btn ghost sm" data-act="tarefa-arquivadas">${filtroTarefas.arquivo?'↩️ Voltar ao quadro':'📦 Arquivados ('+arq.length+')'}</button>
+      <button class="btn ghost sm" data-act="tarefa-imprimir">🖨️ Imprimir roteiro</button>
+      ${(typeof souAdmin==='function'&&souAdmin())?'<button class="btn ghost sm" data-act="tarefa-importar">📥 Importar tarefa do Muse</button>':''}
     </div>
   </div>`;
 
-  const toolbar=`<div class="toolbar" style="margin-top:14px">
+  const toolbar=`<div class="toolbar tk-toolbar">
     <div class="busca"><input id="buscaTarefa" placeholder="Buscar por local, serviço, cliente, endereço..." value="${esc(filtroTarefas.busca)}"></div>
     ${filtroTarefas.arquivo?'<span class="selo info">📦 Arquivados</span>':''}<select class="filtro" id="fEstadoTarefa" ${filtroTarefas.arquivo?'disabled':''}>
       <option value="todas" ${filtroTarefas.estado==='todas'?'selected':''}>Todas (${sem.length})</option>
@@ -18017,8 +18009,8 @@ function verTodasTarefas(){
       <td><span class="selo ${statusTarefa(t)==='concluida'?'ok':statusTarefa(t)==='andamento'?'info':'vence'}">${esc(nomeStatusTarefa(statusTarefa(t)))}</span>${t.prioridade==='alta'?'<div class="mini">🔴 Alta prioridade</div>':''}</td>
       <td><div class="acoes">
         <button class="icon-btn" data-act="tarefa-feito" data-id="${t.id}" title="${t.feito?'Reabrir':'Marcar como feita'}">${t.feito?'↩️':'✓'}</button>
-        <button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" title="Editar">✏️</button>
-        <button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" title="Excluir">🗑️</button>
+        <button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button>
+        <button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" aria-label="Excluir tarefa" title="Excluir">🗑️</button>
       </div></td>
     </tr>`;
   }).join('');

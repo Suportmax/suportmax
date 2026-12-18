@@ -2351,3 +2351,34 @@ body.somente-tarefas #btnInstalar,
 body.somente-tarefas .mobile-bottom-nav-item:not(#mobileNavTarefas):not(#mobileNavMenu){display:none!important}
 body.somente-tarefas #mobileNavTarefas{display:flex}
 #mobileNavTarefas{display:none}
+
+/* ===== v132: tela de Tarefas compacta (mobile-first) ===== */
+.topbar{background:var(--painel)!important;box-shadow:0 1px 0 var(--borda)}
+body.tema-escuro .topbar{background:#101f36!important}
+.menu-mobile{align-self:center;flex:0 0 auto;min-width:44px;min-height:44px;align-items:center;justify-content:center}
+.tk-contadores{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
+.tk-contadores span{font-size:12.8px;color:var(--texto);background:var(--painel);border:1px solid var(--borda);border-radius:999px;padding:5px 11px;white-space:nowrap}
+.tarefa-topo{margin-top:0;padding:10px 12px;gap:10px}
+.tk-acoes-topo{display:flex;gap:7px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tk-acoes-topo::-webkit-scrollbar{display:none}
+.tk-acoes-topo .btn{flex:0 0 auto;min-height:38px;white-space:nowrap}
+.tarefa-semana{flex-wrap:nowrap}
+.tarefa-semana .sem-titulo{min-width:0}
+.tk-toolbar{margin-top:10px}
+.tk-card-meta{font-size:12.6px;color:var(--texto);opacity:.88;align-items:center}
+.tk-card-botoes{gap:8px}
+.tk-card-botoes .icon-btn{width:38px;height:38px;font-size:16px}
+.tk-card-botoes .icon-btn.del{margin-left:10px}
+.tarefas-quadro{scroll-snap-type:x mandatory;scroll-padding-left:2px}
+.tarefas-coluna{scroll-snap-align:start}
+@media(max-width:850px){
+  .tarefas-quadro{grid-template-columns:repeat(3,minmax(248px,84vw));margin-right:-14px;padding-right:14px;
+    -webkit-mask-image:linear-gradient(90deg,#000 92%,transparent);mask-image:linear-gradient(90deg,#000 92%,transparent)}
+  .tarefa-topo{flex-direction:column;align-items:stretch}
+  .tarefa-semana{justify-content:space-between}
+  .tk-contadores span{flex:1 1 auto;text-align:center}
+  .topbar .sub{font-size:12px}
+}
+body.somente-tarefas .mobile-bottom-nav-item:not(#mobileNavTarefas):not(#mobileNavHoje):not(#mobileNavMenu){display:none!important}
+body.somente-tarefas #mobileNavHoje{display:flex!important}
+#mobileNavHoje{display:none}

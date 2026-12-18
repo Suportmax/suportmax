@@ -36,7 +36,7 @@ function montar() {
   return { api:ctx.__api, db:ctx.db, os };
 }
 
-test('cache v127', () => assert.ok(sw.includes('suportmax-crm-v130')));
+test('cache v127', () => assert.ok(sw.includes('suportmax-crm-v132')));
 
 test('50/50: duas parcelas iguais, entrada hoje e final em 1 mês', () => {
   const { api } = montar();

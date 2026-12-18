@@ -53,7 +53,7 @@ function montarContexto({ clientes = [], tarefas = [], admin = true } = {}) {
   return { api: ctx.__api, db: ctx.db, eventos };
 }
 
-test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v130')));
+test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v132')));
 
 test('importar tarefa: código válido decodifica, prévia e cria cartão a fazer no dia', () => {
   const { api, db, eventos } = montarContexto();
@@ -123,6 +123,6 @@ test('importar tarefa: usuário comum não salva; botão só pro admin no quadro
   const dados = api.decodificarCodigoImportTarefa(codigoDe(ALICE));
   assert.throws(() => api.salvarImportTarefa(dados, false), /somente do administrador/);
   assert.equal(db.tarefas.length, 0);
-  assert.match(app, /souAdmin\(\)\)\?'<button class="btn ghost" data-act="tarefa-importar">📥 Importar tarefa do Muse<\/button>'/);
+  assert.match(app, /souAdmin\(\)\)\?'<button class="btn ghost sm" data-act="tarefa-importar">📥 Importar tarefa do Muse<\/button>'/);
   assert.match(app, /btn\.dataset\.act==='tarefa-importar'\)\{ abrirImportarTarefaClaude\(\); \}/);
 });
