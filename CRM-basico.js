@@ -2740,6 +2740,7 @@ try{
 
 function render(){
   if(somenteTarefas() && view!=='tarefas') view='tarefas';   /* v131 */
+  if(view!=='tarefas' && document.body.classList.contains('quadro-tela-cheia')) sairTelaCheiaQuadro(); /* v133 */
   if(view==='funil') view='painel';
   if(!souAdmin() && VIEWS_ADMIN.includes(view)) view='painel';
   document.body.dataset.view=view;
@@ -4154,6 +4155,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='tarefa-mapa'){ mapaTarefa(id); }
   else if(btn.dataset.act==='tarefa-zap'){ zapTarefa(id); }
   else if(btn.dataset.act==='tarefa-imprimir'){ imprimirRoteiroSemana(); }
+  else if(btn.dataset.act==='tarefa-tela-cheia'){ entrarTelaCheiaQuadro(); }
   else if(btn.dataset.act==='tarefa-todas'){ verTodasTarefas(); }
   else if(btn.dataset.act==='tarefa-arquivar'){ arquivarTarefa(id); }
   else if(btn.dataset.act==='tarefa-arquivadas'){ filtroTarefas.arquivo=!filtroTarefas.arquivo; filtroTarefas.busca=''; filtroTarefas.estado='todas'; render(); }
@@ -17606,6 +17608,7 @@ function htmlTarefas(){
     <div class="tk-acoes-topo">
       <button class="btn ghost sm" data-act="tarefa-todas">📋 Todas</button>
       <button class="btn ghost sm" data-act="tarefa-arquivadas">${filtroTarefas.arquivo?'↩️ Voltar ao quadro':'📦 Arquivados ('+arq.length+')'}</button>
+      <button class="btn ghost sm" data-act="tarefa-tela-cheia" aria-label="Quadro em tela cheia">⛶ Tela cheia</button>
       <button class="btn ghost sm" data-act="tarefa-imprimir">🖨️ Imprimir roteiro</button>
       ${(typeof souAdmin==='function'&&souAdmin())?'<button class="btn ghost sm" data-act="tarefa-importar">📥 Importar tarefa do Muse</button>':''}
     </div>
@@ -17630,6 +17633,46 @@ function htmlTarefas(){
   }).join('');
   return stats+topo+toolbar+`<div class="tarefas-quadro" id="quadroTarefas">${colunas}</div>`;
 }
+/* ===== v133: quadro kanban em tela cheia (celular pequeno) =====
+   Fullscreen API no documento inteiro (não só no quadro) para os modais
+   de editar/excluir continuarem visíveis; o CSS esconde topo/menu/controles
+   e o quadro ocupa a tela toda. Sem API (iOS Safari), o modo CSS expandido
+   sozinho já resolve: quadro fixo cobrindo a viewport. */
+function quadroTelaCheiaAtivo(){ return document.body.classList.contains('quadro-tela-cheia'); }
+function garantirBotaoSairTelaCheia(){
+  let b=document.getElementById('btnSairTelaCheiaQuadro');
+  if(!b){
+    b=document.createElement('button');
+    b.id='btnSairTelaCheiaQuadro'; b.type='button';
+    b.className='btn-sair-tela-cheia';
+    b.textContent='✕ Sair da tela cheia';
+    b.setAttribute('aria-label','Sair da tela cheia do quadro');
+    b.onclick=()=>sairTelaCheiaQuadro();
+    document.body.appendChild(b);
+  }
+  return b;
+}
+function entrarTelaCheiaQuadro(){
+  document.body.classList.add('quadro-tela-cheia');
+  garantirBotaoSairTelaCheia();
+  const el=document.documentElement;
+  const pedir=el.requestFullscreen||el.webkitRequestFullscreen;
+  if(pedir){ try{ const r=pedir.call(el); if(r&&r.catch) r.catch(()=>{}); }catch(e){} }
+}
+function sairTelaCheiaQuadro(){
+  document.body.classList.remove('quadro-tela-cheia');
+  const sair=document.exitFullscreen||document.webkitExitFullscreen;
+  if((document.fullscreenElement||document.webkitFullscreenElement)&&sair){ try{ const r=sair.call(document); if(r&&r.catch) r.catch(()=>{}); }catch(e){} }
+}
+document.addEventListener('fullscreenchange',()=>{
+  if(!document.fullscreenElement && quadroTelaCheiaAtivo()) document.body.classList.remove('quadro-tela-cheia');
+});
+document.addEventListener('webkitfullscreenchange',()=>{
+  if(!document.webkitFullscreenElement && quadroTelaCheiaAtivo()) document.body.classList.remove('quadro-tela-cheia');
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && quadroTelaCheiaAtivo() && !document.fullscreenElement) sairTelaCheiaQuadro();
+});
 function ligarTarefas(){
   const b=document.getElementById('buscaTarefa');
   if(b) b.addEventListener('input', ()=>{ filtroTarefas.busca=b.value; const pos=b.selectionStart; render(); const novo=document.getElementById('buscaTarefa'); novo?.focus(); novo?.setSelectionRange(pos,pos); });

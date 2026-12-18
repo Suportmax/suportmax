@@ -2382,3 +2382,22 @@ body.tema-escuro .topbar{background:#101f36!important}
 body.somente-tarefas .mobile-bottom-nav-item:not(#mobileNavTarefas):not(#mobileNavHoje):not(#mobileNavMenu){display:none!important}
 body.somente-tarefas #mobileNavHoje{display:flex!important}
 #mobileNavHoje{display:none}
+
+/* ===== v133: quadro kanban em tela cheia ===== */
+.btn-sair-tela-cheia{display:none}
+body.quadro-tela-cheia{overflow:hidden}
+body.quadro-tela-cheia .topbar,
+body.quadro-tela-cheia .sidebar,
+body.quadro-tela-cheia .mobile-bottom-nav,
+body.quadro-tela-cheia .tk-contadores,
+body.quadro-tela-cheia .tarefa-topo,
+body.quadro-tela-cheia .tk-toolbar{display:none!important}
+body.quadro-tela-cheia .btn-sair-tela-cheia{display:block;position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));z-index:45;min-height:44px;padding:10px 16px;border:0;border-radius:999px;background:var(--prim,#2563eb);color:#fff;font-weight:700;font-size:14px;box-shadow:0 6px 20px rgba(15,23,42,.35);cursor:pointer}
+body.quadro-tela-cheia #quadroTarefas{position:fixed;inset:0;z-index:40;height:100dvh;margin:0;background:var(--bg);align-items:stretch;overflow-x:auto;overflow-y:hidden;
+  padding:calc(62px + env(safe-area-inset-top,0px)) calc(10px + env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) calc(10px + env(safe-area-inset-left,0px))}
+body.quadro-tela-cheia .tarefas-coluna{display:flex;flex-direction:column;min-height:0;max-height:100%}
+body.quadro-tela-cheia .tc-lista{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:2px}
+body.quadro-tela-cheia .tc-adicionar{flex:0 0 auto}
+@media(max-width:850px){
+  body.quadro-tela-cheia #quadroTarefas{grid-template-columns:repeat(3,minmax(248px,86vw));margin-right:0;padding-right:calc(10px + env(safe-area-inset-right,0px));-webkit-mask-image:none;mask-image:none}
+}
