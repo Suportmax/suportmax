@@ -233,4 +233,74 @@ grant execute on function public.is_crm_member() to authenticated;
 -- 4) Recarrega o cache do PostgREST (faz as tabelas aparecerem na hora)
 notify pgrst, 'reload schema';
 
+-- 5) Compartilhamento de TAREFAS com usuário comum (v130)
+-- O comum com owner_id lê/grava SÓ a chave tarefas do dono via RPC;
+-- nunca o estado inteiro. Passo a passo na tela Dados do CRM.
+-- SUPORT MAX CRM v130 — compartilhar SÓ as tarefas com um usuário comum
+-- Rode no SQL Editor do Supabase. Antes: crie o usuário do Muse em
+-- Authentication -> Users (e-mail suportmaxba+Muse@gmail.com).
+-- Troque UUID_DO_DONO pelo seu UUID e UUID_DO_CLAUDE pelo UUID criado.
+-- Backup: o trigger existente guarda cópia diária antes da 1ª alteração;
+-- para desfazer, veja o bloco REVERSÃO no fim.
+alter table public.crm_members add column if not exists owner_id uuid references auth.users(id) on delete set null;
+alter table public.crm_members drop constraint if exists crm_members_owner_diferente;
+alter table public.crm_members add constraint crm_members_owner_diferente check (owner_id is null or owner_id <> user_id);
+
+-- Descomente e troque os UUIDs para autorizar o usuário das tarefas:
+-- insert into public.crm_members (user_id, role, owner_id)
+-- values ('UUID_DO_CLAUDE', 'comum', 'UUID_DO_DONO')
+-- on conflict (user_id) do update set role = 'comum', owner_id = excluded.owner_id;
+
+create or replace function public.crm_tarefas_dono()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select owner_id from public.crm_members where user_id = (select auth.uid()) and role = 'comum';
+$$;
+revoke all on function public.crm_tarefas_dono() from public, anon, authenticated;
+
+create or replace function public.crm_tarefas_compartilhadas_ler()
+returns table (tarefas jsonb, nomes_etapas jsonb, atualizado_em timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+declare v_dono uuid := public.crm_tarefas_dono();
+begin
+  if v_dono is null then raise exception 'Conta sem compartilhamento de tarefas' using errcode = '42501'; end if;
+  return query select coalesce(s.dados->'tarefas','[]'::jsonb),
+                      s.dados->'prefs'->'tarefasNomesEtapas', s.atualizado_em
+               from public.crm_state s where s.user_id = v_dono;
+end; $$;
+revoke all on function public.crm_tarefas_compartilhadas_ler() from public, anon;
+grant execute on function public.crm_tarefas_compartilhadas_ler() to authenticated;
+
+create or replace function public.crm_tarefas_compartilhadas_gravar(p_tarefas jsonb, p_versao timestamptz, p_nomes_etapas jsonb default null)
+returns timestamptz language plpgsql security definer set search_path = '' as $$
+declare v_dono uuid := public.crm_tarefas_dono(); v_nova timestamptz; v_item jsonb;
+begin
+  if v_dono is null then raise exception 'Conta sem compartilhamento de tarefas' using errcode = '42501'; end if;
+  if p_tarefas is null or jsonb_typeof(p_tarefas) <> 'array' or jsonb_array_length(p_tarefas) > 2000 then
+    raise exception 'Lista de tarefas inválida' using errcode = '22023'; end if;
+  if pg_column_size(p_tarefas) > 2000000 then raise exception 'Lista de tarefas grande demais' using errcode = '22023'; end if;
+  for v_item in select value from jsonb_array_elements(p_tarefas) loop
+    if jsonb_typeof(v_item) <> 'object'
+       or coalesce(v_item->>'id','') = '' or length(v_item->>'id') > 80
+       or coalesce(trim(v_item->>'titulo'),'') = '' or length(v_item->>'titulo') > 300 then
+      raise exception 'Tarefa inválida na lista' using errcode = '22023'; end if;
+  end loop;
+  update public.crm_state s
+     set dados = case when p_nomes_etapas is not null and jsonb_typeof(p_nomes_etapas) = 'object'
+                      then jsonb_set(jsonb_set(s.dados, '{tarefas}', p_tarefas, true),
+                                     '{prefs,tarefasNomesEtapas}', p_nomes_etapas, true)
+                      else jsonb_set(s.dados, '{tarefas}', p_tarefas, true) end,
+         atualizado_em = now()
+   where s.user_id = v_dono and s.atualizado_em = p_versao
+  returning s.atualizado_em into v_nova;
+  if v_nova is null then raise exception 'Conflito de versão das tarefas' using errcode = '40001'; end if;
+  return v_nova;
+end; $$;
+revoke all on function public.crm_tarefas_compartilhadas_gravar(jsonb, timestamptz, jsonb) from public, anon;
+grant execute on function public.crm_tarefas_compartilhadas_gravar(jsonb, timestamptz, jsonb) to authenticated;
+notify pgrst, 'reload schema';
+
+-- REVERSÃO (revoga o acesso do Muse sem apagar tarefas):
+-- update public.crm_members set owner_id = null where user_id = 'UUID_DO_CLAUDE';
+-- ou apague o usuário em Authentication -> Users.
+
 -- (fim)

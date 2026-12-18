@@ -10,7 +10,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
 test('cache v120', () => {
-  assert.ok(sw.includes('suportmax-crm-v129'));
+  assert.ok(sw.includes('suportmax-crm-v130'));
 });
 
 test('impressão isolada na raiz: documento na área => só ele sai no papel', () => {

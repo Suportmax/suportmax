@@ -1034,6 +1034,9 @@ let nuvemPuxando = false;
 let nuvemRemotoAguardando = null;
 let nuvemBaseSincronizada = null;
 let nuvemListenersLigados = false;
+/* Tarefas compartilhadas (v130): usuário comum com owner_id em crm_members
+   lê/grava SÓ as tarefas do dono via RPC — nunca o estado inteiro. */
+let tarefasComp = {ativo:false, ownerId:null, versao:null, base:null, timer:null, pullTimer:null, enviando:false, pendente:false};
 
 function setNuvemStatus(s){
   nuvemStatus = s;
@@ -1476,6 +1479,168 @@ function nuvemPararVigilancia(){
   nuvemPuxando = false;
 }
 
+
+/* ---------- Tarefas compartilhadas (usuário comum do dono) ----------
+   Desenho seguro: o estado inteiro (clientes, financeiro) NUNCA é exposto
+   ao comum. Funções RPC security definer no Supabase leem/gravam apenas a
+   chave "tarefas" (e nomes das etapas) do registro do dono, com trava de
+   versão otimista e backup automático pelo trigger existente. */
+const TAREFAS_COMP_LIMITE = 2000;
+function validarTarefasCompartilhadas(lista){
+  if(!Array.isArray(lista)) throw new Error('Lista de tarefas inválida.');
+  if(lista.length > TAREFAS_COMP_LIMITE) throw new Error('Muitas tarefas para sincronizar de uma vez.');
+  const ids = new Set();
+  return lista.map(t=>{
+    if(!t || typeof t!=='object' || Array.isArray(t)) throw new Error('Tarefa inválida na lista.');
+    const id = String(t.id||'').trim();
+    const titulo = String(t.titulo||'').trim();
+    if(!id || id.length>80) throw new Error('Tarefa sem identificação válida.');
+    if(ids.has(id)) throw new Error('Tarefa duplicada na lista.');
+    ids.add(id);
+    if(!titulo || titulo.length>300) throw new Error('Tarefa sem título válido.');
+    const limpo = {};
+    Object.keys(t).forEach(k=>{
+      const v = t[k];
+      if(typeof v==='string') limpo[k] = v.slice(0,2000);
+      else if(typeof v==='number' || typeof v==='boolean' || v===null) limpo[k] = v;
+    });
+    limpo.id = id; limpo.titulo = titulo;
+    return limpo;
+  });
+}
+function mesclarTarefasCompartilhadas(base, local, remoto){
+  const mapa = l => new Map((Array.isArray(l)?l:[]).map(t=>[String(t.id), t]));
+  const b = mapa(base), l = mapa(local), r = mapa(remoto);
+  const saida = [];
+  const ids = new Set([...l.keys(), ...r.keys()]);
+  ids.forEach(id=>{
+    const tb=b.get(id), tl=l.get(id), tr=r.get(id);
+    if(tl && tr){
+      if(nuvemIgual(tl,tr)) saida.push(nuvemClonar(tl));
+      else if(tb && nuvemIgual(tl,tb)) saida.push(nuvemClonar(tr));
+      else if(tb && nuvemIgual(tr,tb)) saida.push(nuvemClonar(tl));
+      else {
+        const dl=nuvemDataItem(tl), dr=nuvemDataItem(tr);
+        saida.push(nuvemClonar(dr>dl?tr:tl));
+      }
+      return;
+    }
+    if(tl){ if(!tb || !nuvemIgual(tl,tb)) saida.push(nuvemClonar(tl)); return; }
+    if(tr){ if(!tb || !nuvemIgual(tr,tb)) saida.push(nuvemClonar(tr)); }
+  });
+  return saida;
+}
+function tarefasCompartilhadasAtivo(){ return !!(tarefasComp && tarefasComp.ativo); }
+function tarefasCompAplicarRemoto(remoto){
+  const tarefas = validarTarefasCompartilhadas((remoto && remoto.tarefas) || []);
+  db.tarefas = tarefas;
+  if(remoto && remoto.nomesEtapas && typeof remoto.nomesEtapas==='object'){
+    db.prefs = db.prefs || {};
+    db.prefs.tarefasNomesEtapas = remoto.nomesEtapas;
+  }
+  tarefasComp.versao = (remoto && remoto.atualizado_em) || null;
+  tarefasComp.base = nuvemClonar(tarefas);
+  try{ localStorage.setItem(localDataKey, JSON.stringify(db)); }catch(e){}
+  render();
+}
+async function tarefasCompCarregar(){
+  const { data, error } = await crmClient.rpc('crm_tarefas_compartilhadas_ler');
+  if(error) throw error;
+  const remoto = Array.isArray(data) ? data[0] : data;
+  if(!remoto) throw new Error('O dono ainda não tem dados sincronizados na nuvem.');
+  tarefasCompAplicarRemoto(remoto);
+  return remoto;
+}
+async function tarefasCompEnviar(){
+  if(!tarefasCompartilhadasAtivo() || !crmClient || tarefasComp.enviando) return false;
+  tarefasComp.enviando = true;
+  try{
+    for(let tentativa=0; tentativa<3; tentativa++){
+      const tarefas = validarTarefasCompartilhadas(db.tarefas||[]);
+      const nomes = (db.prefs && db.prefs.tarefasNomesEtapas) || null;
+      const { data, error } = await crmClient.rpc('crm_tarefas_compartilhadas_gravar', {
+        p_tarefas: tarefas, p_versao: tarefasComp.versao, p_nomes_etapas: nomes
+      });
+      if(!error){
+        tarefasComp.versao = data || tarefasComp.versao;
+        tarefasComp.base = nuvemClonar(tarefas);
+        tarefasComp.pendente = false;
+        setNuvemStatus('ok');
+        return true;
+      }
+      const conflito = error.code==='40001' || /conflito|versao|versão/i.test(String(error.message||''));
+      if(!conflito) throw error;
+      /* Dono mexeu no meio: relê, mescla só as tarefas e tenta de novo. */
+      const { data: dadosRemoto, error: erroLeitura } = await crmClient.rpc('crm_tarefas_compartilhadas_ler');
+      if(erroLeitura) throw erroLeitura;
+      const remoto = Array.isArray(dadosRemoto) ? dadosRemoto[0] : dadosRemoto;
+      db.tarefas = mesclarTarefasCompartilhadas(tarefasComp.base, db.tarefas||[], (remoto&&remoto.tarefas)||[]);
+      tarefasComp.versao = (remoto && remoto.atualizado_em) || null;
+      tarefasComp.base = nuvemClonar((remoto&&remoto.tarefas)||[]);
+      try{ localStorage.setItem(localDataKey, JSON.stringify(db)); }catch(e){}
+      render();
+    }
+    throw new Error('Conflito de sincronização das tarefas. Tente de novo em instantes.');
+  }catch(e){
+    console.warn('Tarefas compartilhadas: falha ao gravar', e);
+    tarefasComp.pendente = true;
+    setNuvemStatus(navigator.onLine ? 'pendente' : 'offline');
+    toast('Tarefa salva neste aparelho; a sincronização com o quadro do dono será tentada de novo. '+String(e&&e.message||''), 'aviso');
+    return false;
+  }finally{
+    tarefasComp.enviando = false;
+  }
+}
+function tarefasCompAgendar(){
+  if(!tarefasCompartilhadasAtivo()) return;
+  tarefasComp.pendente = true;
+  setNuvemStatus(navigator.onLine ? 'pendente' : 'offline');
+  if(tarefasComp.timer) clearTimeout(tarefasComp.timer);
+  tarefasComp.timer = setTimeout(()=>{ tarefasComp.timer=null; tarefasCompEnviar(); }, 900);
+  if(tarefasComp.timer && tarefasComp.timer.unref) tarefasComp.timer.unref();
+}
+async function tarefasCompVerificar(){
+  if(!tarefasCompartilhadasAtivo() || !crmClient || tarefasComp.enviando || !navigator.onLine) return false;
+  if(tarefasComp.pendente) return tarefasCompEnviar();
+  if(typeof nuvemUsuarioOcupado==='function' && nuvemUsuarioOcupado()) return false;
+  try{
+    const { data, error } = await crmClient.rpc('crm_tarefas_compartilhadas_ler');
+    if(error) throw error;
+    const remoto = Array.isArray(data) ? data[0] : data;
+    if(remoto && remoto.atualizado_em !== tarefasComp.versao){
+      tarefasCompAplicarRemoto(remoto);
+      setNuvemStatus('ok');
+    }
+    return true;
+  }catch(e){
+    console.warn('Tarefas compartilhadas: falha ao verificar', e);
+    return false;
+  }
+}
+async function ativarTarefasCompartilhadas(ownerId){
+  tarefasComp.ativo = true;
+  tarefasComp.ownerId = ownerId || null;
+  /* Desliga a sincronização do estado inteiro: comum compartilhado não
+     lê nem grava o registro completo (nem o próprio, para não divergir). */
+  nuvemPararVigilancia();
+  nuvemLigada = false;
+  nuvemPronta = false;
+  setNuvemStatus('carregando');
+  try{
+    await tarefasCompCarregar();
+    setNuvemStatus('ok');
+    toast('✅ Tarefas compartilhadas carregadas: você grava direto no quadro do dono.', 'ok');
+  }catch(e){
+    console.warn('Tarefas compartilhadas: falha ao carregar', e);
+    setNuvemStatus('erro');
+    toast('Não foi possível carregar as tarefas compartilhadas. Confira se o SQL de compartilhamento foi rodado no Supabase. '+String(e&&e.message||''), 'erro');
+  }
+  if(tarefasComp.pullTimer) clearInterval(tarefasComp.pullTimer);
+  tarefasComp.pullTimer = setInterval(()=>{ tarefasCompVerificar(); }, nuvemPullIntervalo);
+  if(tarefasComp.pullTimer && tarefasComp.pullTimer.unref) tarefasComp.pullTimer.unref();
+  render();
+}
+
 function persistirDadosLocal(){
   try{
     localStorage.setItem(localDataKey, JSON.stringify(db));
@@ -1504,6 +1669,12 @@ function persistirDadosLocal(){
 
 function salvar(){
   const persistiu = persistirDadosLocal();
+  if(tarefasCompartilhadasAtivo()){
+    /* Comum compartilhado: só as tarefas sobem (via RPC), nada do estado. */
+    tarefasCompAgendar();
+    if(persistiu) backupDiarioAuto();
+    return persistiu;
+  }
   if(crmClient){
     nuvemSalvarControle(true, nuvemUltimaVersaoLocal());
     if(!navigator.onLine) setNuvemStatus('offline');
@@ -3998,6 +4169,7 @@ document.getElementById('view').addEventListener('click', e=>{
   else if(btn.dataset.act==='backup-restaurar') restaurarBackup(id);
   else if(btn.dataset.act==='backup-nuvem-atualizar') carregarBackupsNuvem();
   else if(btn.dataset.act==='backup-nuvem-agora') criarBackupNuvem();
+  else if(btn.dataset.act==='copiar-sql-tarefas') copiarTexto(SQL_COMPARTILHAR_TAREFAS);
   else if(btn.dataset.act==='backup-nuvem-restaurar') restaurarBackupNuvem(id);
   else if(btn.dataset.act==='backups-limpar'){
     if(!confirm('Excluir TODOS os backups internos armazenados neste navegador? Essa ação não afeta backups JSON baixados no PC.')) return;
@@ -14737,6 +14909,77 @@ function catalogoProdutos(){
 /* =========================================================
    DADOS: EXPORTAR / IMPORTAR
    ========================================================= */
+
+/* SQL de compartilhamento de tarefas (v130) — mesmo texto do fim do
+   crm-schema.sql, para o botão copiar na tela Dados. */
+const SQL_COMPARTILHAR_TAREFAS = [
+"-- SUPORT MAX CRM v130 — compartilhar SÓ as tarefas com um usuário comum",
+"-- Rode no SQL Editor do Supabase. Antes: crie o usuário do Muse em",
+"-- Authentication -> Users (e-mail suportmaxba+Muse@gmail.com).",
+"-- Troque UUID_DO_DONO pelo seu UUID e UUID_DO_CLAUDE pelo UUID criado.",
+"-- Backup: o trigger existente guarda cópia diária antes da 1ª alteração;",
+"-- para desfazer, veja o bloco REVERSÃO no fim.",
+"alter table public.crm_members add column if not exists owner_id uuid references auth.users(id) on delete set null;",
+"alter table public.crm_members drop constraint if exists crm_members_owner_diferente;",
+"alter table public.crm_members add constraint crm_members_owner_diferente check (owner_id is null or owner_id <> user_id);",
+"",
+"insert into public.crm_members (user_id, role, owner_id)",
+"values ('UUID_DO_CLAUDE', 'comum', 'UUID_DO_DONO')",
+"on conflict (user_id) do update set role = 'comum', owner_id = excluded.owner_id;",
+"",
+"create or replace function public.crm_tarefas_dono()",
+"returns uuid language sql stable security definer set search_path = '' as $$",
+"  select owner_id from public.crm_members where user_id = (select auth.uid()) and role = 'comum';",
+"$$;",
+"revoke all on function public.crm_tarefas_dono() from public, anon, authenticated;",
+"",
+"create or replace function public.crm_tarefas_compartilhadas_ler()",
+"returns table (tarefas jsonb, nomes_etapas jsonb, atualizado_em timestamptz)",
+"language plpgsql stable security definer set search_path = '' as $$",
+"declare v_dono uuid := public.crm_tarefas_dono();",
+"begin",
+"  if v_dono is null then raise exception 'Conta sem compartilhamento de tarefas' using errcode = '42501'; end if;",
+"  return query select coalesce(s.dados->'tarefas','[]'::jsonb),",
+"                      s.dados->'prefs'->'tarefasNomesEtapas', s.atualizado_em",
+"               from public.crm_state s where s.user_id = v_dono;",
+"end; $$;",
+"revoke all on function public.crm_tarefas_compartilhadas_ler() from public, anon;",
+"grant execute on function public.crm_tarefas_compartilhadas_ler() to authenticated;",
+"",
+"create or replace function public.crm_tarefas_compartilhadas_gravar(p_tarefas jsonb, p_versao timestamptz, p_nomes_etapas jsonb default null)",
+"returns timestamptz language plpgsql security definer set search_path = '' as $$",
+"declare v_dono uuid := public.crm_tarefas_dono(); v_nova timestamptz; v_item jsonb;",
+"begin",
+"  if v_dono is null then raise exception 'Conta sem compartilhamento de tarefas' using errcode = '42501'; end if;",
+"  if p_tarefas is null or jsonb_typeof(p_tarefas) <> 'array' or jsonb_array_length(p_tarefas) > 2000 then",
+"    raise exception 'Lista de tarefas inválida' using errcode = '22023'; end if;",
+"  if pg_column_size(p_tarefas) > 2000000 then raise exception 'Lista de tarefas grande demais' using errcode = '22023'; end if;",
+"  for v_item in select value from jsonb_array_elements(p_tarefas) loop",
+"    if jsonb_typeof(v_item) <> 'object'",
+"       or coalesce(v_item->>'id','') = '' or length(v_item->>'id') > 80",
+"       or coalesce(trim(v_item->>'titulo'),'') = '' or length(v_item->>'titulo') > 300 then",
+"      raise exception 'Tarefa inválida na lista' using errcode = '22023'; end if;",
+"  end loop;",
+"  update public.crm_state s",
+"     set dados = case when p_nomes_etapas is not null and jsonb_typeof(p_nomes_etapas) = 'object'",
+"                      then jsonb_set(jsonb_set(s.dados, '{tarefas}', p_tarefas, true),",
+"                                     '{prefs,tarefasNomesEtapas}', p_nomes_etapas, true)",
+"                      else jsonb_set(s.dados, '{tarefas}', p_tarefas, true) end,",
+"         atualizado_em = now()",
+"   where s.user_id = v_dono and s.atualizado_em = p_versao",
+"  returning s.atualizado_em into v_nova;",
+"  if v_nova is null then raise exception 'Conflito de versão das tarefas' using errcode = '40001'; end if;",
+"  return v_nova;",
+"end; $$;",
+"revoke all on function public.crm_tarefas_compartilhadas_gravar(jsonb, timestamptz, jsonb) from public, anon;",
+"grant execute on function public.crm_tarefas_compartilhadas_gravar(jsonb, timestamptz, jsonb) to authenticated;",
+"notify pgrst, 'reload schema';",
+"",
+"-- REVERSÃO (revoga o acesso do Muse sem apagar tarefas):",
+"-- update public.crm_members set owner_id = null where user_id = 'UUID_DO_CLAUDE';",
+"-- ou apague o usuário em Authentication -> Users."
+].join('\n');
+
 function htmlDados(){
   const nCli = db.clientes.length;
   const nCon = db.clientes.reduce((s,c)=>s+((c.contatos||[]).length),0);
@@ -14773,13 +15016,16 @@ function htmlDados(){
 
   <div class="op-card" style="margin-bottom:16px">
     <h4>👥 Multiusuário e permissões</h4>
-    <p>Contas autorizadas podem entrar separadamente. O armazenamento atual mantém os dados isolados por conta; usar e-mail diferente não compartilha automaticamente clientes e orçamentos. Quem for definido como <b>comum</b> não vê as áreas administrativas.</p>
+    <p>Contas autorizadas podem entrar separadamente. Os dados ficam isolados por conta; quem for definido como <b>comum</b> não vê as áreas administrativas nem valores. Com o compartilhamento abaixo, um usuário comum grava <b>direto nas suas tarefas</b> (kanban e Meu dia) sem enxergar clientes, financeiro ou o restante do CRM.</p>
     <p style="font-size:12.5px;color:var(--suave);margin-top:6px">Seu acesso atual: <b>${souAdmin()?'Administrador':'Usuário comum'}</b></p>
     <div class="nota-rodape" style="margin-top:10px;background:#f8fafc;border-color:#e2e8f0;color:#475569">
-      <b>Configurar acesso:</b> execute primeiro o arquivo <code>crm-schema.sql</code> no Supabase. Para autorizar um usuário, crie a conta em Authentication → Users e rode no SQL Editor (substitua pelo UUID do usuário):
-      <code style="display:block;overflow-wrap:anywhere;margin-top:6px;font-size:12px">insert into public.crm_members (user_id, role) values ('UUID_DO_USUARIO', 'admin') on conflict (user_id) do update set role = excluded.role;</code>
-      <span style="display:block;margin-top:7px">Para rebaixar para usuário comum:</span>
-      <code style="display:block;overflow-wrap:anywhere;margin-top:4px;font-size:12px">update public.crm_members set role='comum' where user_id='UUID_DO_USUARIO';</code>
+      <b>Liberar as tarefas para o Muse (passo a passo):</b>
+      <span style="display:block;margin-top:7px">1. No Supabase, em <b>Authentication → Users → Add user</b>, crie <code>suportmaxba+Muse@gmail.com</code> com uma senha forte (marque confirmar e-mail, se pedir) e copie o <b>UUID</b> dele. Copie também o <b>seu UUID</b> na mesma lista.</span>
+      <span style="display:block;margin-top:7px">2. Toque em <b>Copiar SQL</b>, cole no <b>SQL Editor</b> do Supabase, troque <code>UUID_DO_DONO</code> pelo seu UUID e <code>UUID_DO_CLAUDE</code> pelo UUID criado, e clique em <b>RUN</b>. Antes da primeira alteração do dia o sistema já guarda backup automático dos seus dados.</span>
+      <span style="display:block;margin-top:7px">3. Passe a senha ao Muse <b>só pela tela segura de credenciais</b> (nunca no chat). Para revogar: rode o bloco de reversão do SQL ou apague o usuário em Authentication → Users.</span>
+      <div style="margin-top:10px"><button class="btn primary sm" type="button" data-act="copiar-sql-tarefas">📋 Copiar SQL do compartilhamento</button></div>
+      <span style="display:block;margin-top:10px">Autorizar outro usuário comum (sem tarefas compartilhadas): crie a conta em Authentication → Users e rode no SQL Editor:</span>
+      <code style="display:block;overflow-wrap:anywhere;margin-top:6px;font-size:12px">insert into public.crm_members (user_id, role) values ('UUID_DO_USUARIO', 'comum') on conflict (user_id) do update set role = excluded.role;</code>
     </div>
   </div>
 
@@ -15565,14 +15811,26 @@ async function carregarPapel(user){
     render();
     return;
   }
+  let ownerId = null;
   try{
-    const { data, error } = await crmClient.from('crm_members').select('role').eq('user_id', user.id).maybeSingle();
-    if(!error && data) db.role = data.role === 'admin' ? 'admin' : 'comum';
+    let resp = await crmClient.from('crm_members').select('role,owner_id').eq('user_id', user.id).maybeSingle();
+    if(resp.error){
+      /* Banco ainda sem a coluna owner_id (SQL v130 não rodado): papel só. */
+      resp = await crmClient.from('crm_members').select('role').eq('user_id', user.id).maybeSingle();
+    }
+    const { data, error } = resp;
+    if(!error && data){
+      db.role = data.role === 'admin' ? 'admin' : 'comum';
+      ownerId = data.owner_id || null;
+    }
     else if(error) console.warn('Não foi possível confirmar o papel do usuário; acesso comum aplicado.', error);
   }catch(e){ console.warn('Não foi possível confirmar o papel do usuário; acesso comum aplicado.', e); }
   papelConfirmado = true;
   aplicarPermissoes();
   render();
+  if(db.role !== 'admin' && ownerId){
+    await ativarTarefasCompartilhadas(ownerId);
+  }
 }
 function souAdmin(){ return papelConfirmado && db.role === 'admin'; }
 function aplicarPermissoes(){
@@ -15732,9 +15990,9 @@ function iniciarBuscaGlobal(){
     const clis = db.clientes.filter(c=>bate([c.nome,c.empresa,c.email,c.telefone,c.cpf,c.cnpj,c.municipio])).slice(0,5);
     if(clis.length) gr.push({grupo:'Clientes', itens:clis.map(c=>({ico:'👤', titulo:c.nome, sub:c.empresa||c.telefone||'', tipo:'cli', id:c.id}))});
     const orcs = listaOrcamentos().filter(o=>bate([o.numero,nomeClienteOrc(o),o.obs])).slice(0,5);
-    if(orcs.length) gr.push({grupo:'Orçamentos', itens:orcs.map(o=>({ico:'🧾', titulo:o.numero, sub:`${nomeClienteOrc(o)} · ${brl(totalOrc(o))}`, tipo:'orc', id:o.id}))});
+    if(orcs.length) gr.push({grupo:'Orçamentos', itens:orcs.map(o=>({ico:'🧾', titulo:o.numero, sub: souAdmin() ? `${nomeClienteOrc(o)} · ${brl(totalOrc(o))}` : nomeClienteOrc(o), tipo:'orc', id:o.id}))});
     const ordens = listaOrdens().filter(o=>bate([o.numero,nomeClienteOrdem(o),o.descricao])).slice(0,5);
-    if(ordens.length) gr.push({grupo:'Ordens de serviço', itens:ordens.map(o=>({ico:'🛠️', titulo:o.numero, sub:`${nomeClienteOrdem(o)} · ${brl(o.valor)}`, tipo:'os', id:o.id}))});
+    if(ordens.length) gr.push({grupo:'Ordens de serviço', itens:ordens.map(o=>({ico:'🛠️', titulo:o.numero, sub: souAdmin() ? `${nomeClienteOrdem(o)} · ${brl(o.valor)}` : nomeClienteOrdem(o), tipo:'os', id:o.id}))});
     if(souAdmin()){
       const prods = listaProdutos().filter(p=>bate([p.nome,p.desc,p.codigo,p.ncm])).slice(0,5);
       if(prods.length) gr.push({grupo:'Catálogo', itens:prods.map(p=>({ico:'📦', titulo:p.nome, sub:brl(p.preco), tipo:'prod', id:p.id}))});
