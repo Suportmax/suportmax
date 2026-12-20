@@ -137,6 +137,7 @@ teste('catálogo tem 65 produtos em 7 categorias, todos com foto e preço', () =
   for (const p of L.CATALOGO_EXEMPLOS) {
     cats[p.categoria] = (cats[p.categoria] || 0) + 1;
     assert.ok(p.foto && p.foto.startsWith('exemplo:'), p.nome);
+    assert.ok(!/\(exemplo\)/i.test(p.nome), 'nome sem sufixo: ' + p.nome);
     assert.ok(p.precoUnidade > 0, p.nome);
     assert.ok(p.estoque > 0, p.nome);
     if (p.precoCaixa) assert.ok(p.precoCaixa < p.precoUnidade * p.unidadesPorCaixa, p.nome);
@@ -235,6 +236,25 @@ teste('merge: nuvem vazia ou corrompida não apaga dados locais', () => {
   assert.equal(L.mesclarEstados(local, null), local);
   assert.equal(L.mesclarEstados(local, { produtos: [], vendas: [], mesas: {} }), local);
   assert.equal(L.mesclarEstados({}, local), local);
+});
+
+teste('migração tira o sufixo (exemplo) sem tocar em nome editado nem produto próprio', () => {
+  const antigos = [
+    { id: 'a', chaveExemplo: 'brahma-lata', nome: 'Brahma lata 350ml (exemplo)', exemplo: true, precoUnidade: 777, estoque: 5 },
+    { id: 'b', chaveExemplo: 'gelo-5kg', nome: 'Gelo do seu Zé (exemplo)', exemplo: true, precoUnidade: 1500 },
+    { id: 'c', nome: 'Cerveja lata 350ml (exemplo)', exemplo: true, precoUnidade: 600 },
+    { id: 'd', nome: 'Minha cerveja (exemplo)', exemplo: false, precoUnidade: 900 },
+    { id: 'e', chaveExemplo: 'carvao-3kg', nome: 'Carvão 3kg', exemplo: true, precoUnidade: 2000 },
+  ];
+  const { produtos, alterados } = L.removerSufixoExemplo(antigos);
+  assert.equal(alterados, 2);
+  assert.equal(produtos[0].nome, 'Brahma lata 350ml');
+  assert.equal(produtos[0].precoUnidade, 777); // edição preservada
+  assert.equal(produtos[1].nome, 'Gelo do seu Zé (exemplo)'); // nome editado: não mexe
+  assert.equal(produtos[2].nome, 'Cerveja lata 350ml');
+  assert.equal(produtos[3].nome, 'Minha cerveja (exemplo)'); // produto próprio: não mexe
+  assert.equal(produtos[4].nome, 'Carvão 3kg');
+  assert.equal(produtos.length, 5); // nada recriado, apagado não volta
 });
 
 console.log(`\n${passaram} testes passaram.`);

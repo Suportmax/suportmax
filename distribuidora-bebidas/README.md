@@ -13,12 +13,12 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos
   parciais/mistos até zerar o saldo.
-- **📦 Produtos:** catálogo inicial com 65 produtos de exemplo do que uma
+- **📦 Produtos:** catálogo inicial com 65 produtos do que uma
   distribuidora em Lauro de Freitas vende — cervejas (lata, long neck,
   garrafa 600ml, litrão, latão), refrigerantes, água e sucos, energéticos,
   destilados e vinhos, gelo e churrasco (carvão, acendedor, sal grosso,
   descartáveis, limão) e petiscos — todos com foto real, preço de unidade
-  e de caixa/fardo de exemplo para ajustar. Foto por câmera/galeria do
+  e de caixa/fardo iniciais para ajustar. Foto por câmera/galeria do
   celular (reduzida para no máximo 512px) ou URL de imagem; a foto aparece
   grande na grade do Balcão e das Mesas e em miniatura na lista de Produtos.
 - **🧾 Caixa:** resumo do dia, total por forma de pagamento, histórico,
