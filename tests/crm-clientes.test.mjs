@@ -193,5 +193,5 @@ test('UI: resumo, filtros, cards, ficha, conferência, duplicados, ações rápi
     assert.ok(app.includes(trechoUI), trechoUI);
   assert.ok(css.includes('.cli-cards'));
   assert.ok(css.includes('.tabela-clientes{display:none}'));
-  assert.ok(sw.includes('suportmax-crm-v133'));
+  assert.ok(sw.includes('suportmax-crm-v134'));
 });

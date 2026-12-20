@@ -202,5 +202,5 @@ test('interface: central, checklist, formulário completo e renovação com conf
   assert.ok(app.includes("admin?stat('Já cobrado (boletos)'"), 'financeiro do mês só admin');
   assert.ok(app.includes('contratosUrgentes().length'), 'pill do menu usa urgentes');
   assert.ok(css.includes('.cont-check'));
-  assert.ok(sw.includes('suportmax-crm-v133'));
+  assert.ok(sw.includes('suportmax-crm-v134'));
 });

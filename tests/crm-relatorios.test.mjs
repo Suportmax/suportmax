@@ -56,5 +56,5 @@ test('relatórios: valores financeiros só para admin', () => {
 });
 
 test('cache v110', () => {
-  assert.ok(sw.includes('suportmax-crm-v133'));
+  assert.ok(sw.includes('suportmax-crm-v134'));
 });

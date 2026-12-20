@@ -16381,7 +16381,7 @@ function pwaMostrarAvisoAtualizacao(){
     const b = document.createElement('button');
     b.id = 'pwaNovaVersao'; b.type = 'button';
     b.textContent = '✨ Nova versão disponível — toque para atualizar';
-    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:9999;max-width:92vw;padding:13px 18px;border:0;border-radius:999px;background:#1d6fe0;color:#fff;font:600 15px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer';
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(68px + env(safe-area-inset-bottom));z-index:9999;max-width:92vw;padding:13px 18px;border:0;border-radius:999px;background:#1d6fe0;color:#fff;font:600 15px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer';
     b.onclick = ()=>{ if(!pwaRecarregou){ pwaRecarregou = true; location.reload(); } };
     document.body.appendChild(b);
   }catch(e){}

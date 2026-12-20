@@ -9,7 +9,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 const tela = app.slice(app.indexOf('function htmlTarefas()'), app.indexOf('function ligarTarefas()'));
 
-test('cache v133', () => assert.ok(sw.includes('suportmax-crm-v133')));
+test('cache v133', () => assert.ok(sw.includes('suportmax-crm-v134')));
 test('botão Tela cheia na barra do quadro, para admin e compartilhado', () => {
   assert.ok(tela.includes('data-act="tarefa-tela-cheia"'));
   assert.ok(tela.includes('⛶ Tela cheia'));

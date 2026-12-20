@@ -10,7 +10,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 const tela = app.slice(app.indexOf('function htmlTarefas()'), app.indexOf('function ligarTarefas()'));
 
-test('cache v132', () => assert.ok(sw.includes('suportmax-crm-v133')));
+test('cache v132', () => assert.ok(sw.includes('suportmax-crm-v134')));
 test('sem duplicar Nova tarefa nem chip solto de locais', () => {
   assert.ok(!tela.includes('＋ Nova tarefa'));
   assert.ok(!tela.includes('tarefa-locais'));
