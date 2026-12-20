@@ -215,3 +215,12 @@ input::placeholder { color: #8f887a; }
   #statusSync { font-size: 11.5px; max-width: 34%; }
   #abas { top: 70px; }
 }
+
+/* Faixa de acesso ao Supabase (modo local) */
+.faixaAcesso { display: flex; flex-direction: column; gap: 10px; }
+.faixaBotoes { display: flex; gap: 10px; }
+.faixaBotoes .btn { min-height: 54px; font-size: 17px; }
+@media (min-width: 700px) {
+  .faixaAcesso { flex-direction: row; align-items: center; justify-content: space-between; }
+  .faixaBotoes { flex: 0 0 340px; }
+}
