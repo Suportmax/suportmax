@@ -2401,3 +2401,17 @@ body.quadro-tela-cheia .tc-adicionar{flex:0 0 auto}
 @media(max-width:850px){
   body.quadro-tela-cheia #quadroTarefas{grid-template-columns:repeat(3,minmax(248px,86vw));margin-right:0;padding-right:calc(10px + env(safe-area-inset-right,0px));-webkit-mask-image:none;mask-image:none}
 }
+
+/* ===== v135: topo que se esconde ao rolar (celular) =====
+   Rolando para baixo o header desliza para fora e sobra tela útil;
+   rolando para cima (ou voltando ao topo) ele reaparece. Só mobile:
+   no desktop o topo fica como sempre. Transform não mexe no layout,
+   então a página não treme nem pula. */
+@media(max-width:980px){
+  .topbar{transition:transform .28s ease;will-change:transform}
+  .topbar.topo-oculto{transform:translateY(-110%)}
+  body.quadro-tela-cheia .topbar{transition:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .topbar{transition:none}
+}

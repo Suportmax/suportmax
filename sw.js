@@ -5,7 +5,7 @@
    - Demais requisições do mesmo site: cache primeiro, atualizando em segundo plano.
    - Requisições para outros domínios são ignoradas, exceto os SDKs necessários ao app. */
 
-const CACHE = 'suportmax-crm-v134';
+const CACHE = 'suportmax-crm-v135';
 const SDK_SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
 const SDK_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
 const ESSENCIAIS = [

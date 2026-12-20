@@ -20652,3 +20652,39 @@ function relatorioContadorPDF(){
     <table class="tab-doc"><thead><tr><th>Tipo</th><th>Nome</th><th>Descrição</th><th>Valor</th><th>Data</th><th>Situação</th><th>Pagamento</th><th>Referência</th></tr></thead>
     <tbody>${rows||'<tr><td colspan="8">Sem movimentações no mês.</td></tr>'}</tbody></table>`);
 }
+
+/* ===== v135: topo que se esconde ao rolar (celular) =====
+   Ouve só a rolagem da página (window). A rolagem interna das colunas
+   do kanban não dispara este ouvinte, então mexer nos cartões não
+   esconde/mostra o topo. Não esconde com modal, menu ou busca aberta,
+   nem com foco dentro do topo. */
+(function topoQueSeEscondeAoRolar(){
+  const topo=document.querySelector('.topbar');
+  if(!topo) return;
+  const mq=window.matchMedia('(max-width:980px)');
+  let ultimoY=window.scrollY||0, agendado=false;
+  function mostrar(){ topo.classList.remove('topo-oculto'); }
+  function travado(){
+    return document.body.classList.contains('menu-aberto')
+      || document.body.classList.contains('quadro-tela-cheia')
+      || !!document.querySelector('.overlay.open')
+      || topo.contains(document.activeElement);
+  }
+  function aoRolar(){
+    agendado=false;
+    const y=Math.max(0,window.scrollY||0);
+    const delta=y-ultimoY;
+    if(!mq.matches || y<90 || travado()){ mostrar(); ultimoY=y; return; }
+    if(delta>10 && y>160) topo.classList.add('topo-oculto');       /* descendo: esconde */
+    else if(delta<-10) mostrar();                                   /* subindo: volta */
+    if(Math.abs(delta)>10) ultimoY=y;
+  }
+  window.addEventListener('scroll',()=>{
+    if(!agendado){ agendado=true; requestAnimationFrame(aoRolar); }
+  },{passive:true});
+  topo.addEventListener('focusin',mostrar);
+  document.addEventListener('click',e=>{
+    if(e.target.closest && e.target.closest('.nav-item,.mobile-bottom-nav-item')) mostrar();
+  },true);
+  try{ mq.addEventListener('change',()=>{ if(!mq.matches) mostrar(); }); }catch(e){}
+})();
