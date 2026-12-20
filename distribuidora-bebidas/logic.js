@@ -119,8 +119,17 @@
     return faltas;
   }
 
+  /* Data local (fuso do aparelho) de um instante ISO: venda às 22h em Lauro
+     pertence ao dia local, não ao dia UTC. */
+  function dataLocalISO(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
   function resumoDia(vendas, dataISO) {
-    const doDia = (vendas || []).filter(v => !v.cancelada && (!dataISO || (v.fechadaEm || '').slice(0, 10) === dataISO));
+    const doDia = (vendas || []).filter(v => !v.cancelada && (!dataISO || dataLocalISO(v.fechadaEm) === dataISO));
     const porMetodo = {};
     for (const m of METODOS) porMetodo[m.id] = 0;
     let total = 0;
@@ -132,6 +141,115 @@
       }
     }
     return { quantidade: doDia.length, total, porMetodo, vendas: doDia };
+  }
+
+
+  /* ---- Relatório de vendas por dia ---- */
+  function diaAnteriorISO(dataISO) {
+    const [ano, mes, dia] = String(dataISO || '').split('-').map(Number);
+    if (!ano || !mes || !dia) return '';
+    const d = new Date(ano, mes - 1, dia - 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  /* Relatório completo de um dia: totais, ticket médio, formas de pagamento,
+     balcão x mesas, produtos mais vendidos, vendas por hora e comparação
+     com o dia anterior. Venda cancelada fica fora de todos os totais
+     (só é contada à parte, para conferência). */
+  function relatorioDia(vendas, dataISO) {
+    const todas = (vendas || []).filter(v => dataLocalISO(v.fechadaEm) === dataISO);
+    const doDia = todas.filter(v => !v.cancelada)
+      .slice().sort((a, b) => String(b.fechadaEm || '').localeCompare(String(a.fechadaEm || '')));
+    const canceladas = todas.filter(v => v.cancelada);
+    const porMetodo = {};
+    for (const m of METODOS) porMetodo[m.id] = 0;
+    const porOrigem = { balcao: { quantidade: 0, total: 0 }, mesa: { quantidade: 0, total: 0 } };
+    const produtosMap = new Map();
+    const horasMap = new Map();
+    let total = 0;
+    for (const venda of doDia) {
+      total += venda.total || 0;
+      const origem = venda.origem === 'mesa' ? 'mesa' : 'balcao';
+      porOrigem[origem].quantidade += 1;
+      porOrigem[origem].total += venda.total || 0;
+      for (const pg of venda.pagamentos || []) {
+        if (!(pg.metodo in porMetodo)) porMetodo[pg.metodo] = 0;
+        porMetodo[pg.metodo] += pg.valor || 0;
+      }
+      for (const item of venda.itens || []) {
+        const chave = item.produtoId || item.nome;
+        const atual = produtosMap.get(chave) || { nome: item.nome, quantidade: 0, unidades: 0, valor: 0 };
+        atual.quantidade += item.quantidade || 0;
+        atual.unidades += unidadesDoItem(item);
+        atual.valor += totalItem(item);
+        produtosMap.set(chave, atual);
+      }
+      const hora = new Date(venda.fechadaEm).getHours();
+      if (Number.isFinite(hora)) {
+        const atual = horasMap.get(hora) || { hora, quantidade: 0, total: 0 };
+        atual.quantidade += 1;
+        atual.total += venda.total || 0;
+        horasMap.set(hora, atual);
+      }
+    }
+    const maisVendidos = [...produtosMap.values()]
+      .sort((a, b) => b.unidades - a.unidades || b.valor - a.valor || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const porHora = [...horasMap.values()].sort((a, b) => a.hora - b.hora);
+    const anterior = resumoDia(vendas, diaAnteriorISO(dataISO));
+    const diferenca = total - anterior.total;
+    return {
+      data: dataISO,
+      quantidade: doDia.length,
+      total,
+      ticketMedio: doDia.length ? Math.round(total / doDia.length) : 0,
+      porMetodo,
+      porOrigem,
+      maisVendidos,
+      porHora,
+      vendas: doDia,
+      canceladas: { quantidade: canceladas.length, total: canceladas.reduce((s, v) => s + (v.total || 0), 0) },
+      diaAnterior: {
+        data: diaAnteriorISO(dataISO), quantidade: anterior.quantidade, total: anterior.total,
+        diferenca,
+        percentual: anterior.total ? Math.round(diferenca / anterior.total * 1000) / 10 : null,
+      },
+    };
+  }
+
+  function csvCelula(valor) {
+    const texto = String(valor ?? '');
+    return /[";\n]/.test(texto) ? '"' + texto.replace(/"/g, '""') + '"' : texto;
+  }
+  function csvValor(centavos) { return ((Number(centavos) || 0) / 100).toFixed(2).replace('.', ','); }
+
+  /* CSV do relatório do dia (separador ; e decimal com vírgula, abre certo no Excel pt-BR). */
+  function csvRelatorioDia(rel) {
+    const linhas = [];
+    linhas.push(['Relatório de vendas', rel.data].map(csvCelula).join(';'));
+    linhas.push(['Total vendido (R$)', csvValor(rel.total)].join(';'));
+    linhas.push(['Número de vendas', rel.quantidade].join(';'));
+    linhas.push(['Ticket médio (R$)', csvValor(rel.ticketMedio)].join(';'));
+    linhas.push(['Balcão (R$)', csvValor(rel.porOrigem.balcao.total), rel.porOrigem.balcao.quantidade + ' venda(s)'].join(';'));
+    linhas.push(['Mesas (R$)', csvValor(rel.porOrigem.mesa.total), rel.porOrigem.mesa.quantidade + ' venda(s)'].join(';'));
+    linhas.push('');
+    linhas.push(['Forma de pagamento', 'Valor (R$)'].join(';'));
+    for (const m of METODOS) linhas.push([m.nome, csvValor(rel.porMetodo[m.id] || 0)].join(';'));
+    linhas.push('');
+    linhas.push(['Produto mais vendido', 'Quantidade', 'Unidades', 'Valor (R$)'].join(';'));
+    for (const p of rel.maisVendidos) linhas.push([csvCelula(p.nome), p.quantidade, p.unidades, csvValor(p.valor)].join(';'));
+    linhas.push('');
+    linhas.push(['Hora', 'Cliente/Mesa', 'Origem', 'Itens', 'Pagamentos', 'Total (R$)'].join(';'));
+    for (const v of rel.vendas.slice().reverse()) {
+      const hora = new Date(v.fechadaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const itens = (v.itens || []).map(i => i.quantidade + 'x ' + i.nome + (i.tipo === 'caixa' ? ' (caixa)' : '')).join(', ');
+      const pags = (v.pagamentos || []).map(pg => {
+        const m = METODOS.find(x => x.id === pg.metodo);
+        return (m ? m.nome : pg.metodo) + ' ' + csvValor(pg.valor);
+      }).join(' + ');
+      linhas.push([hora, csvCelula(v.cliente || ''), v.origem === 'mesa' ? 'Mesa ' + (v.mesa || '') : 'Balcão',
+        csvCelula(itens), csvCelula(pags), csvValor(v.total)].join(';'));
+    }
+    return linhas.join('\n');
   }
 
   /* ---- Pix copia-e-cola (EMV/BR Code) com CRC16-CCITT ---- */
@@ -485,6 +603,7 @@
     FOTOS_EXEMPLOS, fotoDoExemplo, fotoValida, aplicarFotosExemplos,
     subtotalItens, unidadesDoItem, calcularConta, dividirIgual, totalPagamentos,
     saldoRestante, troco, movimentarEstoque, estoqueInsuficiente, resumoDia,
+    dataLocalISO, diaAnteriorISO, relatorioDia, csvRelatorioDia,
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, estadoVazio, mesclarEstados,
   };

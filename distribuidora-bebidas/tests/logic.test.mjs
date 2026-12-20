@@ -257,4 +257,72 @@ teste('migração tira o sufixo (exemplo) sem tocar em nome editado nem produto 
   assert.equal(produtos.length, 5); // nada recriado, apagado não volta
 });
 
+teste('relatório do dia: totais, ticket, métodos, balcão x mesas, mais vendidos e hora', () => {
+  const vendas = [
+    { id: 'v1', origem: 'balcao', total: 6600, fechadaEm: '2026-12-20T10:15:00', cancelada: false,
+      itens: [{ produtoId: 'p1', nome: 'Brahma lata 350ml', tipo: 'caixa', quantidade: 1, precoUnitario: 6600, unidadesPorCaixa: 12 }],
+      pagamentos: [{ metodo: 'pix', valor: 6600 }] },
+    { id: 'v2', origem: 'mesa', mesa: 2, total: 3000, fechadaEm: '2026-12-20T19:40:00', cancelada: false,
+      itens: [{ produtoId: 'p2', nome: 'Gelo 5kg', tipo: 'unidade', quantidade: 2, precoUnitario: 1500, unidadesPorCaixa: 1 }],
+      pagamentos: [{ metodo: 'dinheiro', valor: 1000 }, { metodo: 'credito', valor: 2000 }] },
+    { id: 'v3', origem: 'balcao', total: 9999, fechadaEm: '2026-12-20T20:05:00', cancelada: true,
+      itens: [{ produtoId: 'p1', nome: 'Brahma lata 350ml', tipo: 'unidade', quantidade: 9, precoUnitario: 1111, unidadesPorCaixa: 12 }],
+      pagamentos: [{ metodo: 'pix', valor: 9999 }] },
+    { id: 'v0', origem: 'balcao', total: 4800, fechadaEm: '2026-12-19T18:00:00', cancelada: false,
+      itens: [], pagamentos: [{ metodo: 'debito', valor: 4800 }] },
+  ];
+  const rel = L.relatorioDia(vendas, '2026-12-20');
+  assert.equal(rel.quantidade, 2);               // cancelada fora
+  assert.equal(rel.total, 9600);
+  assert.equal(rel.ticketMedio, 4800);
+  assert.equal(rel.porMetodo.pix, 6600);
+  assert.equal(rel.porMetodo.dinheiro, 1000);
+  assert.equal(rel.porMetodo.credito, 2000);
+  assert.equal(rel.porMetodo.debito, 0);
+  assert.deepEqual(rel.porOrigem.balcao, { quantidade: 1, total: 6600 });
+  assert.deepEqual(rel.porOrigem.mesa, { quantidade: 1, total: 3000 });
+  assert.equal(rel.maisVendidos[0].nome, 'Brahma lata 350ml');
+  assert.equal(rel.maisVendidos[0].unidades, 12); // caixa conta as unidades
+  assert.equal(rel.maisVendidos[0].valor, 6600);
+  assert.equal(rel.maisVendidos[1].unidades, 2);
+  assert.deepEqual(rel.porHora.map(h => h.hora), [10, 19]);
+  assert.equal(rel.canceladas.quantidade, 1);
+  assert.equal(rel.canceladas.total, 9999);
+  assert.equal(rel.vendas[0].id, 'v2'); // mais recente primeiro
+});
+
+teste('relatório do dia: comparação com o dia anterior', () => {
+  const vendas = [
+    { id: 'a', origem: 'balcao', total: 10000, fechadaEm: '2026-12-19T12:00:00', cancelada: false, itens: [], pagamentos: [{ metodo: 'pix', valor: 10000 }] },
+    { id: 'b', origem: 'balcao', total: 15000, fechadaEm: '2026-12-20T12:00:00', cancelada: false, itens: [], pagamentos: [{ metodo: 'pix', valor: 15000 }] },
+  ];
+  const rel = L.relatorioDia(vendas, '2026-12-20');
+  assert.equal(rel.diaAnterior.data, '2026-12-19');
+  assert.equal(rel.diaAnterior.total, 10000);
+  assert.equal(rel.diaAnterior.diferenca, 5000);
+  assert.equal(rel.diaAnterior.percentual, 50);
+  assert.equal(L.diaAnteriorISO('2027-01-01'), '2026-12-31');
+  const semAnterior = L.relatorioDia(vendas, '2026-12-19');
+  assert.equal(semAnterior.diaAnterior.percentual, null);
+});
+
+teste('relatório do dia vazio e CSV do relatório', () => {
+  const vazio = L.relatorioDia([], '2026-12-20');
+  assert.equal(vazio.total, 0);
+  assert.equal(vazio.ticketMedio, 0);
+  assert.deepEqual(vazio.maisVendidos, []);
+  const rel = L.relatorioDia([
+    { id: 'v1', origem: 'mesa', mesa: 1, cliente: 'João; Silva', total: 2500, fechadaEm: '2026-12-20T21:30:00', cancelada: false,
+      itens: [{ produtoId: 'p9', nome: 'Carvão 3kg', tipo: 'unidade', quantidade: 1, precoUnitario: 2500, unidadesPorCaixa: 1 }],
+      pagamentos: [{ metodo: 'pix', valor: 2500 }] },
+  ], '2026-12-20');
+  const csv = L.csvRelatorioDia(rel);
+  assert.ok(csv.includes('Total vendido (R$);25,00'));
+  assert.ok(csv.includes('Pix;25,00'));
+  assert.ok(csv.includes('Carvão 3kg;1;1;25,00'));
+  assert.ok(csv.includes('"João; Silva"')); // separador dentro do nome vai entre aspas
+  assert.ok(csv.includes('Mesa 1'));
+});
+
+
 console.log(`\n${passaram} testes passaram.`);

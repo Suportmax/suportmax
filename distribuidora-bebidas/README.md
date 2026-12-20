@@ -8,7 +8,13 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
 
 - **🛎️ Balcão (recepção):** venda rápida para levar ou consumir no balcão,
   por unidade ou caixa, com busca, filtro por categoria, quantidade,
-  desconto e pagamento Pix / débito / crédito / dinheiro (com troco) ou misto.
+  desconto e pagamento Pix / débito / crédito / dinheiro (com troco) ou misto
+  (QR Pix no fechamento quando há chave configurada). Item lançado fica
+  **marcado em amarelo no card** (✓ com a quantidade e botões −/+ no próprio
+  card, também no lançamento da mesa) e a barra de finalizar fica fixa no
+  celular. Ao concluir, só uma confirmação curta — **sem cupom automático**;
+  imprimir cupom de **80mm** é opcional pelo botão na confirmação ou no
+  detalhe da venda.
 - **🍻 Mesas:** 4 mesas (configurável), abrir com nome opcional, lançar
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos
@@ -21,10 +27,12 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   e de caixa/fardo iniciais para ajustar. Foto por câmera/galeria do
   celular (reduzida para no máximo 512px) ou URL de imagem; a foto aparece
   grande na grade do Balcão e das Mesas e em miniatura na lista de Produtos.
-- **🧾 Caixa:** resumo do dia, total por forma de pagamento, histórico,
-  recibo claro para imprimir (80mm/A4, logo, QR Pix quando há chave
-  configurada, copiar resumo para WhatsApp) e cancelamento com
-  restauração de estoque.
+- **📊 Relatório de vendas por dia:** escolher o dia (hoje/ontem/calendário),
+  total vendido, número de vendas, ticket médio, comparação com o dia
+  anterior, total por forma de pagamento, balcão × mesas, produtos mais
+  vendidos, vendas por hora e lista das vendas do dia com detalhe ao tocar
+  (cancelar devolve o estoque e sai dos totais). Exporta CSV e imprime o
+  relatório do dia. É a peça principal no lugar do cupom.
 - **⚙️ Configurações:** nome da empresa (padrão “Império das Bebidas”),
   logo (padrão: emblema recriado a partir da foto da fachada; trocável por
   upload), telefone/WhatsApp, endereço, chave Pix, quantidade de mesas,

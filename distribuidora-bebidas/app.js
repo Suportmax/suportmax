@@ -484,19 +484,57 @@ function htmlFotoProduto(p, classe) {
   return `<span class="fotoWrap ${classe || ''}" aria-hidden="true"><span class="fotoInicial">${inicial}</span>${foto}</span>`;
 }
 
-function htmlGradeProdutos(busca, acao, categoria) {
+function estoqueBaixo(p) {
+  return estado.config.controlarEstoque && (p.estoque || 0) > 0 && (p.estoque || 0) <= 12;
+}
+/* Grade de produtos: item já lançado fica MARCADO (fundo/borda amarela,
+   selo ✓ com a quantidade e controles −/+ no próprio card). */
+function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
   const lista = ordenarProdutos(filtrarProdutos(produtosAtivos(), busca, categoria));
   if (!lista.length) return '<p class="muted">Nenhum produto encontrado. Cadastre em 📦 Produtos.</p>';
+  const lancadosDe = id => (itensLancados || []).filter(i => i.produtoId === id);
   return '<div class="gradeProdutos">' + lista.map(p => {
     const semEstoque = estado.config.controlarEstoque && (p.estoque || 0) <= 0;
-    return `<button class="produtoBtn ${semEstoque ? 'semEstoque' : ''}" data-acao="${acao}" data-id="${p.id}">
-      ${htmlFotoProduto(p, 'fotoGrade')}
-      <span class="nome">${esc(p.nome)}</span>
-      <span class="cat">${esc(p.categoria || '')}</span>
-      <span class="precos">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
-      ${estado.config.controlarEstoque ? `<span class="estoque">Estoque: ${p.estoque || 0} un</span>` : ''}
-    </button>`;
+    const lancados = lancadosDe(p.id);
+    const qtdUn = lancados.filter(i => i.tipo !== 'caixa').reduce((soma, i) => soma + i.quantidade, 0);
+    const qtdCx = lancados.filter(i => i.tipo === 'caixa').reduce((soma, i) => soma + i.quantidade, 0);
+    const totalLancado = qtdUn + qtdCx;
+    const detalhe = [qtdUn ? qtdUn + ' un' : '', qtdCx ? qtdCx + ' cx' : ''].filter(Boolean).join(' + ');
+    return `<div class="produtoBtn ${semEstoque ? 'semEstoque' : ''} ${totalLancado ? 'lancado' : ''}">
+      <button class="produtoPrincipal" data-acao="${acao}" data-id="${p.id}" aria-label="Adicionar ${esc(p.nome)}">
+        ${htmlFotoProduto(p, 'fotoGrade')}
+        ${totalLancado ? `<span class="seloQtd">✓ ${totalLancado}</span>` : ''}
+        <span class="nome">${esc(p.nome)}</span>
+        <span class="cat">${esc(p.categoria || '')}</span>
+        <span class="precos">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
+        ${estado.config.controlarEstoque ? `<span class="estoque ${semEstoque ? 'vermelho' : estoqueBaixo(p) ? 'laranja' : ''}">${semEstoque ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo: ' + (p.estoque || 0) + ' un' : 'Estoque: ' + (p.estoque || 0) + ' un'}</span>` : ''}
+      </button>
+      ${totalLancado ? `<div class="marcadoBarra">
+        <button data-grade-menos="${acao}" data-id="${p.id}" aria-label="Tirar 1 de ${esc(p.nome)}">−</button>
+        <span>✓ ${detalhe} na conta</span>
+        <button data-grade-mais="${acao}" data-id="${p.id}" aria-label="Adicionar mais 1 de ${esc(p.nome)}">+</button>
+      </div>` : ''}
+    </div>`;
   }).join('') + '</div>';
+}
+/* − no card marcado: tira primeiro da unidade; se só houver caixa, tira da caixa. */
+function diminuirItemLancado(itens, produtoId) {
+  let idx = itens.findIndex(i => i.produtoId === produtoId && i.tipo !== 'caixa');
+  if (idx === -1) idx = itens.findIndex(i => i.produtoId === produtoId);
+  if (idx === -1) return;
+  itens[idx].quantidade -= 1;
+  if (itens[idx].quantidade <= 0) itens.splice(idx, 1);
+}
+function ligarControlesGrade(gradeId, acao, obterItens, aoMudar) {
+  document.querySelectorAll(`#${gradeId} [data-acao="${acao}"]`).forEach(btn => btn.onclick = () => {
+    adicionarItem(obterItens(), btn.dataset.id); aoMudar();
+  });
+  document.querySelectorAll(`#${gradeId} [data-grade-mais="${acao}"]`).forEach(btn => btn.onclick = () => {
+    adicionarItem(obterItens(), btn.dataset.id); aoMudar();
+  });
+  document.querySelectorAll(`#${gradeId} [data-grade-menos="${acao}"]`).forEach(btn => btn.onclick = () => {
+    diminuirItemLancado(obterItens(), btn.dataset.id); aoMudar();
+  });
 }
 
 function htmlItens(itens, contexto) {
@@ -552,13 +590,13 @@ function renderBalcao() {
     <div class="duasColunas">
       <div class="cartao">
         <h2>🛎️ Recepção / Balcão</h2>
-        <p class="muted">Venda rápida para levar ou consumir no balcão. Toque no produto, ajuste Unidade/Caixa e a quantidade.</p>
+        <p class="muted">Toque no produto para lançar. Na conta você muda <strong>Unidade/Caixa</strong> e a quantidade.</p>
         <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código de barras…" value="${esc(buscaBalcao)}">
         <div id="chipsBalcao">${htmlChipsCategorias(categoriaBalcao, 'balcao')}</div>
-        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao)}</div>
+        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao)}</div>
       </div>
-      <div class="cartao contaBox">
-        <h3>Conta do balcão</h3>
+      <div class="cartao contaBox" id="contaBalcaoBox">
+        <h3>🧺 Conta do balcão${carrinhoBalcao.length ? ` · ${carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)` : ''}</h3>
         <div class="campo"><label>Nome do cliente (opcional)</label>
           <input id="clienteBalcao" value="${esc(clienteBalcao)}" placeholder="Ex.: João"></div>
         <div id="itensBalcao">${htmlItens(carrinhoBalcao, 'balcao')}</div>
@@ -566,10 +604,14 @@ function renderBalcao() {
         <button class="btn verdeBtn bloco" id="finalizarBalcao" ${carrinhoBalcao.length ? '' : 'disabled'}>💰 Finalizar venda</button>
         ${carrinhoBalcao.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar conta</button>' : ''}
       </div>
-    </div>`;
+    </div>
+    ${carrinhoBalcao.length ? `<div class="barraFinalizar">
+      <div class="barraTotal"><small>${carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)</small><strong>${reais(conta.total)}</strong></div>
+      <button class="btn verdeBtn" id="finalizarBalcaoBarra">💰 Finalizar venda</button>
+    </div>` : ''}`;
   const busca = document.getElementById('buscaBalcao');
   const atualizarGradeBalcao = () => {
-    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao);
+    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao);
     document.getElementById('chipsBalcao').innerHTML = htmlChipsCategorias(categoriaBalcao, 'balcao');
     ligarGradeBalcao(); ligarChipsBalcao();
   };
@@ -580,12 +622,15 @@ function renderBalcao() {
   document.getElementById('clienteBalcao').oninput = e => { clienteBalcao = e.target.value; };
   ligarGradeBalcao();
   ligarItens(document.getElementById('itensBalcao'), () => carrinhoBalcao, renderBalcao);
-  const fin = document.getElementById('finalizarBalcao');
-  if (fin) fin.onclick = () => abrirFechamento({
+  const abrirFinalizarBalcao = () => abrirFechamento({
     titulo: 'Finalizar venda do balcão', origem: 'balcao', cliente: clienteBalcao.trim(),
     itens: carrinhoBalcao, taxaServicoPercentual: 0,
     aoConcluir: () => { carrinhoBalcao = []; clienteBalcao = ''; },
   });
+  const fin = document.getElementById('finalizarBalcao');
+  if (fin) fin.onclick = abrirFinalizarBalcao;
+  const finBarra = document.getElementById('finalizarBalcaoBarra');
+  if (finBarra) finBarra.onclick = abrirFinalizarBalcao;
   const limpar = document.getElementById('limparBalcao');
   if (limpar) limpar.onclick = async () => {
     if (await confirmar('Limpar conta', 'Apagar os itens lançados no balcão?', 'Limpar')) {
@@ -594,9 +639,7 @@ function renderBalcao() {
   };
 }
 function ligarGradeBalcao() {
-  document.querySelectorAll('#gradeBalcao [data-acao="balcao"]').forEach(btn => btn.onclick = () => {
-    adicionarItem(carrinhoBalcao, btn.dataset.id); renderBalcao();
-  });
+  ligarControlesGrade('gradeBalcao', 'balcao', () => carrinhoBalcao, renderBalcao);
 }
 
 /* ---------------- Mesas ---------------- */
@@ -608,8 +651,16 @@ function numerosMesas() {
 function renderMesas() {
   const el = document.getElementById('tela-mesas');
   if (mesaAbertaDetalhe !== null) { renderMesaDetalhe(el, mesaAbertaDetalhe); return; }
+  const ocupadas = numerosMesas().filter(n => estado.mesas[n]);
+  const totalAberto = ocupadas.reduce((soma, n) =>
+    soma + L.calcularConta(estado.mesas[n].itens, { taxaServicoPercentual: estado.config.taxaServicoPercentual }).total, 0);
   el.innerHTML = `
     <div class="cartao"><h2>🍻 Mesas</h2>
+      <div class="faixaResumo">
+        <span class="resumoPill verde">● ${numerosMesas().length - ocupadas.length} livre(s)</span>
+        <span class="resumoPill laranja">● ${ocupadas.length} ocupada(s)</span>
+        ${ocupadas.length ? `<span class="resumoPill">Em aberto: <strong>${reais(totalAberto)}</strong></span>` : ''}
+      </div>
       <p class="muted">Toque numa mesa livre para abrir, ou numa ocupada para lançar bebidas e fechar a conta.</p>
       <div class="gradeMesas">
       ${numerosMesas().map(n => {
@@ -662,7 +713,7 @@ function renderMesaDetalhe(el, n) {
         <p class="muted">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
         <input class="busca" id="buscaMesa" type="search" placeholder="🔎 Buscar produto…" value="${esc(buscaMesa)}">
         <div id="chipsMesa">${htmlChipsCategorias(categoriaMesa, 'mesa')}</div>
-        <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa)}</div>
+        <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa, mesa.itens)}</div>
       </div>
       <div class="cartao contaBox">
         <h3>Conta da Mesa ${n}</h3>
@@ -672,7 +723,7 @@ function renderMesaDetalhe(el, n) {
         <div class="totalLinha"><span>Subtotal</span><span>${reais(conta.subtotal)}</span></div>
         ${conta.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço (${estado.config.taxaServicoPercentual}%)</span><span>${reais(conta.taxaServico)}</span></div>` : ''}
         <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
-        <button class="btn verdeBtn bloco" id="fecharMesa" ${mesa.itens.length ? '' : 'disabled'}>🧾 Fechar conta</button>
+        <button class="btn verdeBtn bloco" id="fecharMesa" ${mesa.itens.length ? '' : 'disabled'}>💰 Fechar conta</button>
         <div class="linha-flex" style="margin-top:8px">
           <button class="btn claro cresce" id="transferirMesa">↔️ Transferir</button>
           <button class="btn perigo cresce" id="cancelarMesa">Cancelar mesa</button>
@@ -682,7 +733,7 @@ function renderMesaDetalhe(el, n) {
   document.getElementById('voltarMesas').onclick = () => { mesaAbertaDetalhe = null; renderMesas(); };
   const busca = document.getElementById('buscaMesa');
   const atualizarGradeMesa = () => {
-    document.getElementById('gradeMesa').innerHTML = htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa);
+    document.getElementById('gradeMesa').innerHTML = htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa, mesa.itens);
     document.getElementById('chipsMesa').innerHTML = htmlChipsCategorias(categoriaMesa, 'mesa');
     ligarGradeMesa(n); ligarChipsMesa();
   };
@@ -719,10 +770,8 @@ function renderMesaDetalhe(el, n) {
   };
 }
 function ligarGradeMesa(n) {
-  document.querySelectorAll('#gradeMesa [data-acao="mesa"]').forEach(btn => btn.onclick = () => {
-    adicionarItem(estado.mesas[n].itens, btn.dataset.id);
-    salvar(); renderMesas();
-  });
+  ligarControlesGrade('gradeMesa', 'mesa', () => estado.mesas[n].itens,
+    () => { salvar(); renderMesas(); });
 }
 
 /* ---------------- Fechamento / pagamentos ---------------- */
@@ -772,6 +821,13 @@ function abrirFechamento(opcoes) {
           <input id="recebidoPag" inputmode="decimal" placeholder="Ex.: 100,00"></div>
       </div>
       <div id="trocoInfo" class="muted"></div>
+      ${metodoSel === 'pix' && estado.config.chavePix && saldo > 0 ? `
+      <div class="pixBox">
+        <strong>💠 Pix para o cliente pagar: <span id="pixValorInfo">${reais(valorSugerido)}</span></strong>
+        <canvas id="qrPixFech" width="190" height="190"></canvas>
+        <div class="muted">Chave: ${esc(estado.config.chavePix)}</div>
+        <button class="btn claro bloco" id="copiarPixFech" style="margin-top:8px">📋 Copiar Pix copia-e-cola</button>
+      </div>` : ''}
       <button class="btn bloco" id="adicionarPag" ${saldo > 0 ? '' : 'disabled'}>➕ Adicionar pagamento</button>
 
       ${pagamentos.length ? '<h3 style="margin:16px 0 4px;color:#ffc400">Pagamentos lançados</h3>' +
@@ -779,7 +835,7 @@ function abrirFechamento(opcoes) {
           <span><strong>${reais(p.valor)}</strong> <button class="btn perigo" data-remover-pag="${i}" style="min-height:38px;padding:6px 12px">Remover</button></span></div>`).join('') : ''}
       <div class="totalLinha final"><span>${saldo > 0 ? 'Falta pagar' : saldo < 0 ? 'Passou do total' : 'Conta quitada ✓'}</span>
         <span class="${saldo === 0 ? 'verde' : 'vermelho'}">${reais(Math.abs(saldo))}</span></div>
-      <button class="btn verdeBtn bloco" id="confirmarFechamento" ${saldo === 0 && c.total > 0 ? '' : 'disabled'} style="margin-top:10px">✅ Confirmar e gerar recibo</button>
+      <button class="btn verdeBtn bloco" id="confirmarFechamento" ${saldo === 0 && c.total > 0 ? '' : 'disabled'} style="margin-top:10px">✅ Confirmar venda</button>
     `);
 
     document.getElementById('descontoFech').onchange = e => { desconto = L.paraCentavos(e.target.value); desenhar(); };
@@ -801,6 +857,25 @@ function abrirFechamento(opcoes) {
       info.innerHTML = 'Troco: <strong class="verde">' + reais(troco) + '</strong>';
     }
     if (recebido) { recebido.oninput = atualizarTroco; valorPag.oninput = atualizarTroco; }
+    const payloadPixAtual = () => L.payloadPix({
+      chave: estado.config.chavePix, nome: estado.config.nomeEmpresa, cidade: estado.config.cidadePix,
+      valorCentavos: L.paraCentavos(valorPag.value) || valorSugerido,
+      txid: 'IMPERIO' + Date.now().toString(36).toUpperCase().slice(-10),
+    });
+    const desenharQrPix = () => {
+      const canvas = document.getElementById('qrPixFech');
+      if (!canvas || !window.QRCode) return;
+      const info = document.getElementById('pixValorInfo');
+      if (info) info.textContent = reais(L.paraCentavos(valorPag.value) || valorSugerido);
+      window.QRCode.toCanvas(canvas, payloadPixAtual(), { width: 190, margin: 1 }, () => {});
+    };
+    desenharQrPix();
+    valorPag.addEventListener('input', desenharQrPix);
+    const copiarPix = document.getElementById('copiarPixFech');
+    if (copiarPix) copiarPix.onclick = async () => {
+      try { await navigator.clipboard.writeText(payloadPixAtual()); toast('📋 Pix copia-e-cola copiado.'); }
+      catch (e) { toast('Não consegui copiar automaticamente.'); }
+    };
     document.getElementById('adicionarPag').onclick = () => {
       const valor = L.paraCentavos(valorPag.value);
       if (valor <= 0) { toast('Informe o valor do pagamento.'); return; }
@@ -844,116 +919,160 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
   if (opcoes.aoConcluir) opcoes.aoConcluir();
   salvar();
   renderizarTudo();
-  mostrarRecibo(venda);
+  mostrarConfirmacaoVenda(venda);
   toast('✅ Venda registrada: ' + reais(venda.total));
 }
 
-/* ---------------- Recibo ---------------- */
-function htmlRecibo(venda) {
+/* ---------------- Confirmação da venda + cupom 80mm (opcional) ---------------- */
+function nomeMetodo(id) {
+  const m = L.METODOS.find(x => x.id === id);
+  return m ? m.nome : id;
+}
+function resumoPagamentos(venda) {
+  return venda.pagamentos.map(pg => nomeMetodo(pg.metodo) + ' ' + reais(pg.valor)).join(' + ');
+}
+
+/* Confirmação curta após a venda: nada de cupom automático.
+   Imprimir cupom (80mm) é opcional, pelo botão. */
+function mostrarConfirmacaoVenda(venda) {
+  abrirModal('✅ Venda registrada', `
+    <div class="confirmacaoVenda">
+      <div class="confirmacaoTotal">${reais(venda.total)}</div>
+      <p class="muted">${venda.origem === 'mesa' ? 'Mesa ' + venda.mesa : 'Balcão'}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
+        · ${venda.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)<br>${esc(resumoPagamentos(venda))}</p>
+    </div>
+    <button class="btn verdeBtn bloco" id="confirmacaoNova">🛎️ Nova venda</button>
+    <button class="btn claro bloco" id="confirmacaoCupom" style="margin-top:8px">🖨️ Imprimir cupom (80mm)</button>`);
+  document.getElementById('confirmacaoNova').onclick = fecharModal;
+  document.getElementById('confirmacaoCupom').onclick = () => imprimirCupom(venda);
+}
+
+/* Cupom para impressora térmica de 80mm: estreito, monoespaçado,
+   colunas alinhadas, sem fundo escuro. Só imprime quando pedem. */
+function htmlCupom(venda) {
   const c = estado.config;
-  const temPix = venda.pagamentos.some(p => p.metodo === 'pix') && c.chavePix;
-  const valorPix = venda.pagamentos.filter(p => p.metodo === 'pix').reduce((s, p) => s + p.valor, 0);
-  const payload = temPix ? L.payloadPix({
-    chave: c.chavePix, nome: c.nomeEmpresa, cidade: c.cidadePix,
-    valorCentavos: valorPix, txid: 'VENDA' + venda.id.slice(-8).toUpperCase(),
-  }) : '';
-  return `<div class="recibo">
+  const linha = (esq, dir) => `<tr><td>${esq}</td><td class="dir">${dir}</td></tr>`;
+  return `<div class="cupom80">
     <div class="centro">
       ${c.logo ? `<img src="${c.logo}" alt="">` : ''}
-      <div><strong>${esc(c.nomeEmpresa)}</strong></div>
+      <div class="cupomNome">${esc(c.nomeEmpresa)}</div>
+      <div>Distribuidora e Depósito de Bebidas</div>
       ${c.endereco ? `<div>${esc(c.endereco)}</div>` : ''}
       ${c.telefone ? `<div>${esc(c.telefone)}</div>` : ''}
       <div>${new Date(venda.fechadaEm).toLocaleString('pt-BR')}</div>
-      <div>${venda.origem === 'mesa' ? 'MESA ' + venda.mesa : 'BALCÃO'}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
+      <div><strong>${venda.origem === 'mesa' ? 'MESA ' + venda.mesa : 'BALCÃO'}</strong>${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
     </div>
     <hr>
-    <table>${venda.itens.map(i => `<tr><td>${i.quantidade}x ${esc(i.nome)} (${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'un.'})</td><td class="dir">${reais(L.totalItem(i))}</td></tr>`).join('')}</table>
-    <hr>
     <table>
-      <tr><td>Subtotal</td><td class="dir">${reais(venda.subtotal)}</td></tr>
-      ${venda.taxaServico ? `<tr><td>Taxa de serviço</td><td class="dir">${reais(venda.taxaServico)}</td></tr>` : ''}
-      ${venda.desconto ? `<tr><td>Desconto</td><td class="dir">-${reais(venda.desconto)}</td></tr>` : ''}
-      <tr><td><strong>TOTAL</strong></td><td class="dir"><strong>${reais(venda.total)}</strong></td></tr>
-      ${venda.divisaoPessoas ? `<tr><td>Dividido por ${venda.divisaoPessoas} pessoas</td><td class="dir">${L.dividirIgual(venda.total, venda.divisaoPessoas).map(reais).join(' / ')}</td></tr>` : ''}
+      <tr><th class="esq">Item</th><th class="dir">Valor</th></tr>
+      ${venda.itens.map(i => linha(
+        `${i.quantidade}x ${esc(i.nome)}<br><span class="cupomDetalhe">${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'unidade'} · ${reais(i.precoUnitario)}</span>`,
+        reais(L.totalItem(i)))).join('')}
     </table>
     <hr>
-    <table>${venda.pagamentos.map(p => `<tr><td>${esc(L.METODOS.find(m => m.id === p.metodo).nome)}${p.troco ? ` (recebido ${reais(p.recebido)}, troco ${reais(p.troco)})` : ''}</td><td class="dir">${reais(p.valor)}</td></tr>`).join('')}</table>
-    ${temPix ? `<hr><div class="centro"><strong>Pix: ${reais(valorPix)}</strong><br>Chave: ${esc(c.chavePix)}</div>
-      <canvas id="qrPix" width="180" height="180"></canvas>
-      <div class="pixCodigo">${esc(payload)}</div>` : ''}
+    <table>
+      ${linha('Subtotal', reais(venda.subtotal))}
+      ${venda.taxaServico ? linha('Taxa de serviço', reais(venda.taxaServico)) : ''}
+      ${venda.desconto ? linha('Desconto', '-' + reais(venda.desconto)) : ''}
+      <tr class="cupomTotal"><td>TOTAL</td><td class="dir">${reais(venda.total)}</td></tr>
+      ${venda.divisaoPessoas ? linha('Dividido por ' + venda.divisaoPessoas + ' pessoas',
+        L.dividirIgual(venda.total, venda.divisaoPessoas).map(reais).join(' / ')) : ''}
+    </table>
+    <hr>
+    <table>
+      ${venda.pagamentos.map(pg => linha(esc(nomeMetodo(pg.metodo)), reais(pg.valor)) +
+        (pg.troco ? linha('<span class="cupomDetalhe">recebido ' + reais(pg.recebido) + '</span>',
+          '<span class="cupomDetalhe">troco ' + reais(pg.troco) + '</span>') : '')).join('')}
+    </table>
+    ${c.chavePix && venda.pagamentos.some(pg => pg.metodo === 'pix')
+      ? `<hr><div class="centro">Chave Pix<br><strong>${esc(c.chavePix)}</strong></div>` : ''}
     ${venda.observacao ? `<hr><div>Obs.: ${esc(venda.observacao)}</div>` : ''}
-    <hr><div class="centro">Obrigado pela preferência!</div>
+    ${venda.cancelada ? '<hr><div class="centro"><strong>*** VENDA CANCELADA ***</strong></div>' : ''}
+    <hr>
+    <div class="centro">Obrigado pela preferência!</div>
   </div>`;
 }
 
-function textoWhatsApp(venda) {
-  const c = estado.config;
-  const linhas = [
-    '*' + c.nomeEmpresa + '*',
-    (venda.origem === 'mesa' ? 'Mesa ' + venda.mesa : 'Balcão') + (venda.cliente ? ' · ' + venda.cliente : ''),
-    ...venda.itens.map(i => `${i.quantidade}x ${i.nome} (${i.tipo === 'caixa' ? 'caixa' : 'un.'}) — ${reais(L.totalItem(i))}`),
-    venda.taxaServico ? 'Taxa de serviço: ' + reais(venda.taxaServico) : '',
-    venda.desconto ? 'Desconto: -' + reais(venda.desconto) : '',
-    '*Total: ' + reais(venda.total) + '*',
-    ...venda.pagamentos.map(p => L.METODOS.find(m => m.id === p.metodo).nome + ': ' + reais(p.valor)),
-    c.chavePix && venda.pagamentos.some(p => p.metodo === 'pix') ? 'Chave Pix: ' + c.chavePix : '',
-  ].filter(Boolean);
-  return linhas.join('\n');
+function imprimirCupom(venda) {
+  const area = document.getElementById('impressaoArea');
+  area.innerHTML = htmlCupom(venda);
+  area.hidden = false;
+  document.body.classList.add('imprimindo-cupom');
+  const limpar = () => { document.body.classList.remove('imprimindo-cupom'); area.hidden = true; };
+  window.addEventListener('afterprint', limpar, { once: true });
+  setTimeout(() => { window.print(); setTimeout(limpar, 600); }, 60);
 }
 
-function mostrarRecibo(venda) {
-  abrirModal('🧾 Recibo', `
-    <div id="reciboTela">${htmlRecibo(venda)}</div>
-    <div class="linha-flex" style="margin-top:14px">
-      <button class="btn primario cresce" id="imprimirRecibo">🖨️ Imprimir</button>
-      <button class="btn claro cresce" id="copiarWhats">📋 Copiar p/ WhatsApp</button>
-      <button class="btn verdeBtn cresce" id="fecharRecibo">Concluir</button>
-    </div>`);
-  const canvas = document.getElementById('qrPix');
-  if (canvas && window.QRCode) {
-    const c = estado.config;
-    const valorPix = venda.pagamentos.filter(p => p.metodo === 'pix').reduce((s, p) => s + p.valor, 0);
-    const payload = L.payloadPix({ chave: c.chavePix, nome: c.nomeEmpresa, cidade: c.cidadePix, valorCentavos: valorPix, txid: 'VENDA' + venda.id.slice(-8).toUpperCase() });
-    window.QRCode.toCanvas(canvas, payload, { width: 180, margin: 1 }, () => {});
-  }
-  document.getElementById('imprimirRecibo').onclick = () => {
-    const area = document.getElementById('reciboImpressao');
-    area.innerHTML = htmlRecibo(venda);
-    area.hidden = false;
-    const canvasPrint = area.querySelector('#qrPix');
-    if (canvasPrint && window.QRCode) {
-      const c = estado.config;
-      const valorPix = venda.pagamentos.filter(p => p.metodo === 'pix').reduce((s, p) => s + p.valor, 0);
-      const payload = L.payloadPix({ chave: c.chavePix, nome: c.nomeEmpresa, cidade: c.cidadePix, valorCentavos: valorPix, txid: 'VENDA' + venda.id.slice(-8).toUpperCase() });
-      window.QRCode.toCanvas(canvasPrint, payload, { width: 180, margin: 1 }, () => setTimeout(() => window.print(), 150));
-    } else window.print();
+/* Detalhe de uma venda (a partir do relatório): ver itens/pagamentos,
+   imprimir cupom 80mm se quiser, ou cancelar devolvendo o estoque. */
+function mostrarDetalheVenda(venda) {
+  if (!venda) return;
+  abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão') + ' · ' + reais(venda.total), `
+    <p class="muted">${new Date(venda.fechadaEm).toLocaleString('pt-BR')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
+      ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}</p>
+    ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'un.'})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
+    <div class="totalLinha"><span>Subtotal</span><span>${reais(venda.subtotal)}</span></div>
+    ${venda.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço</span><span>${reais(venda.taxaServico)}</span></div>` : ''}
+    ${venda.desconto ? `<div class="totalLinha"><span>Desconto</span><span>-${reais(venda.desconto)}</span></div>` : ''}
+    <div class="totalLinha final"><span>Total</span><span>${reais(venda.total)}</span></div>
+    ${venda.pagamentos.map(pg => `<div class="totalLinha"><span>${esc(nomeMetodo(pg.metodo))}${pg.troco ? ` (recebido ${reais(pg.recebido)}, troco ${reais(pg.troco)})` : ''}</span><span>${reais(pg.valor)}</span></div>`).join('')}
+    ${venda.observacao ? `<p class="muted">Obs.: ${esc(venda.observacao)}</p>` : ''}
+    <button class="btn claro bloco" id="detalheCupom" style="margin-top:12px">🖨️ Imprimir cupom (80mm)</button>
+    ${venda.cancelada ? '' : '<button class="btn perigo bloco" id="detalheCancelar" style="margin-top:8px">Cancelar venda (estoque volta)</button>'}
+    <button class="btn verdeBtn bloco" id="detalheFechar" style="margin-top:8px">Fechar</button>`);
+  document.getElementById('detalheCupom').onclick = () => imprimirCupom(venda);
+  document.getElementById('detalheFechar').onclick = fecharModal;
+  const cancelar = document.getElementById('detalheCancelar');
+  if (cancelar) cancelar.onclick = async () => {
+    if (await confirmar('Cancelar venda', `Cancelar a venda de ${reais(venda.total)}? O estoque volta e ela sai dos totais do relatório.`, 'Cancelar venda')) {
+      venda.cancelada = true;
+      venda.canceladaEm = new Date().toISOString();
+      if (estado.config.controlarEstoque) estado.produtos = L.movimentarEstoque(estado.produtos, venda.itens, +1);
+      salvar(); fecharModal(); renderizarTudo(); toast('Venda cancelada e estoque restaurado.');
+    }
   };
-  document.getElementById('copiarWhats').onclick = async () => {
-    try { await navigator.clipboard.writeText(textoWhatsApp(venda)); toast('📋 Resumo copiado. Cole no WhatsApp.'); }
-    catch (e) { toast('Não consegui copiar automaticamente.'); }
-  };
-  document.getElementById('fecharRecibo').onclick = fecharModal;
 }
 
 /* ---------------- Produtos ---------------- */
 function renderProdutos() {
   const el = document.getElementById('tela-produtos');
   const lista = ordenarProdutos(filtrarProdutos(estado.produtos, buscaProdutos, categoriaProdutos));
+  const baixos = estado.config.controlarEstoque
+    ? estado.produtos.filter(p => p.ativo !== false && (p.estoque || 0) <= 12) : [];
+  const grupos = [];
+  for (const p of lista) {
+    const cat = p.categoria || 'Sem categoria';
+    let grupo = grupos.find(g => g.categoria === cat);
+    if (!grupo) { grupo = { categoria: cat, itens: [] }; grupos.push(grupo); }
+    grupo.itens.push(p);
+  }
   el.innerHTML = `
     <div class="cartao">
       <div class="linha-flex"><h2 class="cresce">📦 Produtos</h2>
         <button class="btn primario" id="novoProduto">➕ Novo produto</button></div>
+      <div class="faixaResumo">
+        <span class="resumoPill">${estado.produtos.filter(p => p.ativo !== false).length} produto(s) ativo(s)</span>
+        ${baixos.length ? `<span class="resumoPill laranja">⚠️ ${baixos.length} com estoque baixo ou zerado</span>` : ''}
+      </div>
       <p class="muted">Preços e estoque iniciais: ajuste do seu jeito, edite ou apague o que não vende.</p>
       <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
       <div id="chipsProdutos">${htmlChipsCategorias(categoriaProdutos, 'produtos')}</div>
       <div id="listaProdutos">
-      ${lista.length ? lista.map(p => `
+      ${grupos.length ? grupos.map(g => `
+        <h3 class="grupoCategoria">${esc(g.categoria)} <span class="muted">(${g.itens.length})</span></h3>
+        ${g.itens.map(p => `
         <div class="vendaLinha">
           ${htmlFotoProduto(p, 'fotoMini')}
           <div class="cresce"><strong>${esc(p.nome)}</strong> ${p.ativo === false ? '<span class="selo cancelada">inativo</span>' : ''}
-            <br><span class="muted">${esc(p.categoria || 'Sem categoria')} · Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Caixa ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}${estado.config.controlarEstoque ? ` · Estoque ${p.estoque || 0} un` : ''}</span></div>
+            <br><span class="muted">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Caixa ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
+            ${estado.config.controlarEstoque ? `<br><span class="${(p.estoque || 0) <= 0 ? 'vermelho' : estoqueBaixo(p) ? 'laranja' : 'muted'}">${(p.estoque || 0) <= 0 ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo' : 'Estoque'}: ${p.estoque || 0} un</span>` : ''}</div>
+          ${estado.config.controlarEstoque ? `<div class="qtd qtdEstoque" title="Ajustar estoque">
+            <button data-estoque-delta="-1" data-id="${p.id}" aria-label="Tirar 1 do estoque">−</button>
+            <button data-estoque-delta="1" data-id="${p.id}" aria-label="Pôr 1 no estoque">+</button>
+          </div>` : ''}
           <button class="btn claro" data-editar="${p.id}">Editar</button>
-        </div>`).join('') : '<p class="muted">Nenhum produto encontrado.</p>'}
+        </div>`).join('')}`).join('')
+      : '<p class="muted">Nenhum produto encontrado. Toque em ➕ Novo produto para cadastrar.</p>'}
       </div>
     </div>`;
   const busca = document.getElementById('buscaProdutos');
@@ -963,6 +1082,12 @@ function renderProdutos() {
     btn.onclick = () => { categoriaProdutos = btn.dataset.categoria; renderProdutos(); });
   el.querySelectorAll('[data-editar]').forEach(btn => btn.onclick = () => {
     formularioProduto(estado.produtos.find(p => p.id === btn.dataset.editar));
+  });
+  el.querySelectorAll('[data-estoque-delta]').forEach(btn => btn.onclick = () => {
+    const produto = estado.produtos.find(p => p.id === btn.dataset.id);
+    if (!produto) return;
+    produto.estoque = (produto.estoque || 0) + Number(btn.dataset.estoqueDelta);
+    salvar(); renderProdutos();
   });
 }
 
@@ -1070,41 +1195,165 @@ function formularioProduto(produto) {
   };
 }
 
-/* ---------------- Caixa / Histórico ---------------- */
+/* ---------------- Relatório de vendas por dia ---------------- */
+let relatorioData = null; // 'AAAA-MM-DD' escolhido; null = hoje
+function dataRelatorio() { return relatorioData || hojeISO(); }
+function deslocarDia(dataISO, dias) {
+  const [ano, mes, dia] = dataISO.split('-').map(Number);
+  const d = new Date(ano, mes - 1, dia + dias);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function rotuloDia(dataISO) {
+  if (dataISO === hojeISO()) return 'Hoje';
+  if (dataISO === deslocarDia(hojeISO(), -1)) return 'Ontem';
+  const [ano, mes, dia] = dataISO.split('-').map(Number);
+  return new Date(ano, mes - 1, dia).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+function barraPercentual(valor, maior) {
+  const pct = maior > 0 ? Math.max(2, Math.round(valor / maior * 100)) : 0;
+  return `<div class="barraFundo"><div class="barraPreenchida" style="width:${pct}%"></div></div>`;
+}
+
+function htmlRelatorioImpressao(rel) {
+  const c = estado.config;
+  const linha = (esq, dir) => `<tr><td>${esq}</td><td class="dir">${dir}</td></tr>`;
+  return `<div class="relatorioPrint">
+    <div class="centro">
+      ${c.logo ? `<img src="${c.logo}" alt="">` : ''}
+      <div class="relPrintNome">${esc(c.nomeEmpresa)}</div>
+      <div>Relatório de vendas — ${esc(rotuloDia(rel.data))} (${rel.data.split('-').reverse().join('/')})</div>
+    </div>
+    <hr>
+    <table>
+      ${linha('<strong>Total vendido</strong>', '<strong>' + reais(rel.total) + '</strong>')}
+      ${linha('Número de vendas', rel.quantidade)}
+      ${linha('Ticket médio', reais(rel.ticketMedio))}
+      ${linha('Balcão', reais(rel.porOrigem.balcao.total) + ' (' + rel.porOrigem.balcao.quantidade + ')')}
+      ${linha('Mesas', reais(rel.porOrigem.mesa.total) + ' (' + rel.porOrigem.mesa.quantidade + ')')}
+      ${rel.canceladas.quantidade ? linha('Canceladas (fora do total)', rel.canceladas.quantidade + ' · ' + reais(rel.canceladas.total)) : ''}
+    </table>
+    <hr><strong>Formas de pagamento</strong>
+    <table>${L.METODOS.map(m => linha(m.nome, reais(rel.porMetodo[m.id] || 0))).join('')}</table>
+    ${rel.maisVendidos.length ? `<hr><strong>Mais vendidos</strong>
+    <table>${rel.maisVendidos.slice(0, 15).map(p => linha(esc(p.nome) + ' · ' + p.unidades + ' un', reais(p.valor))).join('')}</table>` : ''}
+    ${rel.vendas.length ? `<hr><strong>Vendas do dia</strong>
+    <table>${rel.vendas.slice().reverse().map(v => linha(
+      horaDe(v.fechadaEm) + ' · ' + (v.origem === 'mesa' ? 'Mesa ' + v.mesa : 'Balcão') + (v.cliente ? ' · ' + esc(v.cliente) : ''),
+      reais(v.total))).join('')}</table>` : ''}
+  </div>`;
+}
+
 function renderCaixa() {
   const el = document.getElementById('tela-caixa');
-  const resumo = L.resumoDia(estado.vendas, hojeISO());
-  const recentes = estado.vendas.slice(0, 60);
+  const data = dataRelatorio();
+  const rel = L.relatorioDia(estado.vendas, data);
+  const maiorMetodo = Math.max(0, ...L.METODOS.map(m => rel.porMetodo[m.id] || 0));
+  const maiorProduto = Math.max(0, ...rel.maisVendidos.map(p => p.valor));
+  const maiorHora = Math.max(0, ...rel.porHora.map(h => h.total));
+  const comp = rel.diaAnterior;
+  const compTexto = comp.total === 0 && rel.total === 0 ? 'Sem vendas hoje nem ontem.'
+    : comp.percentual === null ? 'Ontem não teve venda para comparar.'
+    : `${comp.diferenca >= 0 ? '▲' : '▼'} ${reais(Math.abs(comp.diferenca))} (${comp.percentual >= 0 ? '+' : ''}${String(comp.percentual).replace('.', ',')}%) contra o dia anterior (${reais(comp.total)})`;
   el.innerHTML = `
-    <div class="cartao"><h2>🧾 Caixa de hoje</h2>
-      <div class="totalLinha final"><span>${resumo.quantidade} venda(s)</span><span>${reais(resumo.total)}</span></div>
+    <div class="cartao">
+      <h2>📊 Relatório de vendas por dia</h2>
+      <div class="relatorioNavegacao">
+        <button class="btn claro" id="relDiaAnterior" aria-label="Dia anterior">‹</button>
+        <button class="btn ${data === hojeISO() ? 'primario' : 'claro'} cresce" id="relHoje">Hoje</button>
+        <button class="btn ${data === deslocarDia(hojeISO(), -1) ? 'primario' : 'claro'} cresce" id="relOntem">Ontem</button>
+        <input type="date" id="relData" value="${data}" max="${hojeISO()}" aria-label="Escolher o dia">
+        <button class="btn claro" id="relDiaSeguinte" aria-label="Dia seguinte" ${data >= hojeISO() ? 'disabled' : ''}>›</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0">${esc(rotuloDia(data))} · ${data.split('-').reverse().join('/')}</p>
+      <div class="kpis">
+        <div class="kpi destaque"><small>Total vendido</small><strong>${reais(rel.total)}</strong></div>
+        <div class="kpi"><small>Vendas</small><strong>${rel.quantidade}</strong></div>
+        <div class="kpi"><small>Ticket médio</small><strong>${reais(rel.ticketMedio)}</strong></div>
+      </div>
+      <p class="${comp.diferenca >= 0 ? 'verde' : 'vermelho'}" style="font-weight:700;margin:4px 0 0">${esc(compTexto)}</p>
+      ${rel.canceladas.quantidade ? `<p class="muted" style="margin:4px 0 0">${rel.canceladas.quantidade} venda(s) cancelada(s) fora dos totais (${reais(rel.canceladas.total)}).</p>` : ''}
+      <div class="linha-flex" style="margin-top:12px">
+        <button class="btn claro cresce" id="relExportarCsv">⬇️ Exportar CSV</button>
+        <button class="btn claro cresce" id="relImprimir">🖨️ Imprimir relatório</button>
+      </div>
     </div>
-    <div class="resumoMetodos">
-      ${L.METODOS.map(m => `<div class="cartao"><div class="muted">${m.nome}</div><div class="grande">${reais(resumo.porMetodo[m.id] || 0)}</div></div>`).join('')}
+
+    <div class="duasColunas relatorioColunas">
+      <div class="cartao">
+        <h3>💳 Formas de pagamento</h3>
+        ${L.METODOS.map(m => `
+          <div class="relLinha">
+            <div class="linha-flex"><span class="cresce">${m.id === 'pix' ? '💠' : m.id === 'dinheiro' ? '💵' : '💳'} ${m.nome}</span>
+            <strong>${reais(rel.porMetodo[m.id] || 0)}</strong></div>
+            ${barraPercentual(rel.porMetodo[m.id] || 0, maiorMetodo)}
+          </div>`).join('')}
+        <h3 style="margin-top:16px">🛎️ Balcão × 🍻 Mesas</h3>
+        <div class="totalLinha"><span>Balcão · ${rel.porOrigem.balcao.quantidade} venda(s)</span><strong>${reais(rel.porOrigem.balcao.total)}</strong></div>
+        ${barraPercentual(rel.porOrigem.balcao.total, Math.max(rel.porOrigem.balcao.total, rel.porOrigem.mesa.total))}
+        <div class="totalLinha" style="margin-top:8px"><span>Mesas · ${rel.porOrigem.mesa.quantidade} venda(s)</span><strong>${reais(rel.porOrigem.mesa.total)}</strong></div>
+        ${barraPercentual(rel.porOrigem.mesa.total, Math.max(rel.porOrigem.balcao.total, rel.porOrigem.mesa.total))}
+        ${rel.porHora.length ? `<h3 style="margin-top:16px">🕐 Vendas por hora</h3>
+        ${rel.porHora.map(h => `
+          <div class="relLinha">
+            <div class="linha-flex"><span class="cresce">${String(h.hora).padStart(2, '0')}h · ${h.quantidade} venda(s)</span>
+            <strong>${reais(h.total)}</strong></div>
+            ${barraPercentual(h.total, maiorHora)}
+          </div>`).join('')}` : ''}
+      </div>
+
+      <div class="cartao">
+        <h3>🏆 Mais vendidos do dia</h3>
+        ${rel.maisVendidos.length ? rel.maisVendidos.slice(0, 10).map((p, i) => `
+          <div class="relLinha">
+            <div class="linha-flex"><span class="cresce"><strong>${i + 1}.</strong> ${esc(p.nome)}<br>
+              <span class="muted">${p.unidades} unidade(s)${p.quantidade !== p.unidades ? ' · ' + p.quantidade + ' lançamento(s)' : ''}</span></span>
+            <strong>${reais(p.valor)}</strong></div>
+            ${barraPercentual(p.valor, maiorProduto)}
+          </div>`).join('')
+        : '<p class="muted">Nenhuma venda neste dia ainda.</p>'}
+      </div>
     </div>
-    <div class="cartao" style="margin-top:12px"><h3>Histórico de vendas</h3>
-      ${recentes.length ? recentes.map(v => `
-        <div class="vendaLinha">
-          <div class="cresce">
-            <strong>${v.origem === 'mesa' ? 'Mesa ' + v.mesa : 'Balcão'}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
-            ${v.cancelada ? '<span class="selo cancelada">cancelada</span>' : ''}
-            <br><span class="muted">${new Date(v.fechadaEm).toLocaleDateString('pt-BR')} ${horaDe(v.fechadaEm)} · ${v.itens.reduce((s, i) => s + i.quantidade, 0)} item(ns) · ${v.pagamentos.map(p => L.METODOS.find(m => m.id === p.metodo).nome).join(' + ')}</span>
-          </div>
+
+    <div class="cartao">
+      <h3>🧾 Vendas de ${esc(rotuloDia(data).toLowerCase())}</h3>
+      ${rel.vendas.length ? rel.vendas.map(v => `
+        <button class="vendaBotao" data-detalhe-venda="${v.id}">
+          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão'}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
+            <br><span class="muted">${horaDe(v.fechadaEm)} · ${v.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns) · ${esc(resumoPagamentos(v))}</span></span>
           <strong>${reais(v.total)}</strong>
-          <button class="btn claro" data-recibo="${v.id}">Recibo</button>
-          ${v.cancelada ? '' : `<button class="btn perigo" data-cancelar="${v.id}">Cancelar</button>`}
-        </div>`).join('') : '<p class="muted">Nenhuma venda ainda. Faça a primeira no Balcão ou numa Mesa.</p>'}
+          <span class="muted">›</span>
+        </button>`).join('')
+      : '<p class="muted">Nenhuma venda neste dia. Faça a primeira no Balcão ou numa Mesa.</p>'}
+      ${rel.canceladas.quantidade ? `<p class="muted" style="margin-top:10px">Canceladas neste dia: ${rel.canceladas.quantidade} (${reais(rel.canceladas.total)}), fora dos totais acima.</p>` : ''}
     </div>`;
-  el.querySelectorAll('[data-recibo]').forEach(btn => btn.onclick = () => {
-    mostrarRecibo(estado.vendas.find(v => v.id === btn.dataset.recibo));
-  });
-  el.querySelectorAll('[data-cancelar]').forEach(btn => btn.onclick = async () => {
-    const venda = estado.vendas.find(v => v.id === btn.dataset.cancelar);
-    if (await confirmar('Cancelar venda', `Cancelar a venda de ${reais(venda.total)}? O estoque volta.`, 'Cancelar venda')) {
-      venda.cancelada = true;
-      if (estado.config.controlarEstoque) estado.produtos = L.movimentarEstoque(estado.produtos, venda.itens, +1);
-      salvar(); renderizarTudo(); toast('Venda cancelada e estoque restaurado.');
-    }
+
+  document.getElementById('relHoje').onclick = () => { relatorioData = hojeISO(); renderCaixa(); };
+  document.getElementById('relOntem').onclick = () => { relatorioData = deslocarDia(hojeISO(), -1); renderCaixa(); };
+  document.getElementById('relDiaAnterior').onclick = () => { relatorioData = deslocarDia(data, -1); renderCaixa(); };
+  const seguinte = document.getElementById('relDiaSeguinte');
+  if (seguinte) seguinte.onclick = () => { relatorioData = deslocarDia(data, 1); renderCaixa(); };
+  document.getElementById('relData').onchange = e => {
+    if (e.target.value) { relatorioData = e.target.value; renderCaixa(); }
+  };
+  document.getElementById('relExportarCsv').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + L.csvRelatorioDia(rel)], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'relatorio-vendas-' + data + '.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('⬇️ Relatório do dia exportado em CSV.');
+  };
+  document.getElementById('relImprimir').onclick = () => {
+    const area = document.getElementById('impressaoArea');
+    area.innerHTML = htmlRelatorioImpressao(rel);
+    area.hidden = false;
+    document.body.classList.add('imprimindo-relatorio');
+    const limpar = () => { document.body.classList.remove('imprimindo-relatorio'); area.hidden = true; };
+    window.addEventListener('afterprint', limpar, { once: true });
+    setTimeout(() => { window.print(); setTimeout(limpar, 600); }, 60);
+  };
+  el.querySelectorAll('[data-detalhe-venda]').forEach(btn => btn.onclick = () => {
+    mostrarDetalheVenda(estado.vendas.find(v => v.id === btn.dataset.detalheVenda));
   });
 }
 
@@ -1113,18 +1362,22 @@ function renderConfig() {
   const el = document.getElementById('tela-config');
   const c = estado.config;
   el.innerHTML = `
-    <div class="cartao"><h2>⚙️ Configurações da empresa</h2>
+    <div class="cartao"><h2>⚙️ Empresa</h2>
       <div class="campo"><label>Nome da empresa</label><input id="cfgNome" value="${esc(c.nomeEmpresa)}"></div>
       <div class="campo"><label>Logo da empresa</label>
         ${c.logo ? `<img src="${c.logo}" alt="Logo atual" style="max-height:90px;max-width:240px;object-fit:contain;background:#111;border:1px solid #4a4a4a;border-radius:10px;padding:6px">` : '<span class="muted">Sem logo ainda.</span>'}
         <input type="file" id="cfgLogo" accept="image/*" style="margin-top:8px">
         ${c.logo ? '<button class="btn perigo" id="removerLogo" style="margin-top:8px">Remover logo</button>' : ''}
       </div>
+      <h3 style="margin-top:16px">📞 Contato e Pix</h3>
       <div class="grade2">
         <div class="campo"><label>Telefone / WhatsApp</label><input id="cfgTelefone" value="${esc(c.telefone)}" placeholder="(71) 99999-9999"></div>
         <div class="campo"><label>Endereço (opcional)</label><input id="cfgEndereco" value="${esc(c.endereco)}"></div>
-        <div class="campo"><label>Chave Pix (para o QR do recibo)</label><input id="cfgPix" value="${esc(c.chavePix)}" placeholder="CPF, CNPJ, telefone ou e-mail"></div>
+        <div class="campo"><label>Chave Pix (QR no fechamento e no cupom)</label><input id="cfgPix" value="${esc(c.chavePix)}" placeholder="CPF, CNPJ, telefone ou e-mail"></div>
         <div class="campo"><label>Cidade (Pix)</label><input id="cfgCidade" value="${esc(c.cidadePix)}"></div>
+      </div>
+      <h3 style="margin-top:6px">🍻 Operação</h3>
+      <div class="grade2">
         <div class="campo"><label>Quantidade de mesas</label><input id="cfgMesas" type="number" min="1" max="30" value="${c.quantidadeMesas}"></div>
         <div class="campo"><label>Taxa de serviço nas mesas (%)</label><input id="cfgTaxa" type="number" min="0" step="0.5" value="${c.taxaServicoPercentual}"></div>
       </div>
@@ -1163,14 +1416,15 @@ function renderConfig() {
       </div>
     </div>
 
-    <div class="cartao"><h3>🗄️ Banco de dados (referência)</h3>
+    <div class="cartao"><details>
+      <summary style="font-weight:800;color:#ffc400;cursor:pointer;min-height:44px">🗄️ Banco de dados (referência)</summary>
       <p class="muted">O projeto Supabase da distribuidora já está criado, separado do CRM, com a tabela pronta. O SQL abaixo fica só como referência/backup — não precisa rodar nada.</p>
       <textarea class="sql" id="sqlTexto" readonly>${esc(SQL_SUPABASE)}</textarea>
       <div class="linha-flex" style="margin-top:10px">
         <button class="btn claro cresce" id="copiarSql">📋 Copiar SQL</button>
         <button class="btn claro cresce" id="baixarSql">⬇️ Baixar supabase.sql</button>
       </div>
-    </div>`;
+    </details></div>`;
 
   document.getElementById('salvarConfig').onclick = () => {
     c.nomeEmpresa = document.getElementById('cfgNome').value.trim() || 'Distribuidora de Bebidas';
