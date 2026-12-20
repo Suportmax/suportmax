@@ -53,7 +53,7 @@ function montarContexto({ clientes = [], tarefas = [], admin = true } = {}) {
   return { api: ctx.__api, db: ctx.db, eventos };
 }
 
-test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v135')));
+test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v136')));
 
 test('importar tarefa: código válido decodifica, prévia e cria cartão a fazer no dia', () => {
   const { api, db, eventos } = montarContexto();

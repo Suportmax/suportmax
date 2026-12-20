@@ -2415,3 +2415,15 @@ body.quadro-tela-cheia .tc-adicionar{flex:0 0 auto}
 @media(prefers-reduced-motion:reduce){
   .topbar{transition:none}
 }
+
+/* ===== v136: selos/badges longos quebram linha, nunca vazam =====
+   Foto do usuário (OS parcelada): o selo amarelo com nowrap estourava
+   o cartão e cortava o saldo fora da tela. Varredura: todo selo, badge,
+   pílula e chip informativo quebra em linhas dentro do contêiner. */
+.selo,.badge,.prio,.tk-prioridade,.pick-badge,.tabela-wrap td .pill,
+.funil-resumo-enxuto .fr-item,.tk-contadores span{
+  white-space:normal;overflow-wrap:anywhere;word-break:break-word;
+  max-width:100%;box-sizing:border-box;line-height:1.35;text-align:left}
+.selo,.badge{display:inline-block}
+.rel-bar-lbl{white-space:normal;overflow-wrap:anywhere}
+.chip,.cal-chip{max-width:100%;box-sizing:border-box}

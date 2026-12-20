@@ -86,5 +86,5 @@ test('vínculo visível: documento mostra a OS, formulário avisa a origem e sal
 });
 
 test('cache v111', () => {
-  assert.ok(sw.includes('suportmax-crm-v135'));
+  assert.ok(sw.includes('suportmax-crm-v136'));
 });

@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'; import {join,dirname} from 'node:path'; im
 const root=join(dirname(fileURLToPath(import.meta.url)),'..');
 const css=readFileSync(join(root,'CRM-basico.css'),'utf8');
 const sw=readFileSync(join(root,'sw.js'),'utf8');
-test('cache v125',()=>assert.ok(sw.includes('suportmax-crm-v135')));
+test('cache v125',()=>assert.ok(sw.includes('suportmax-crm-v136')));
 test('auditoria mobile: containers nao estouram a largura',()=>{
   assert.ok(css.includes('.app,.main,.view{min-width:0;max-width:100%}'));
   assert.ok(css.includes('.view img,.modal img{max-width:100%}'));
