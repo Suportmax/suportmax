@@ -78,6 +78,8 @@ function migrarEstado(dados) {
     dados.config.nomeEmpresa = NOME_PADRAO; alterou = true;
   }
   if (!dados.config.logo) { dados.config.logo = LOGO_PADRAO; alterou = true; }
+  const semSufixo = L.removerSufixoExemplo(dados.produtos);
+  if (semSufixo.alterados) { dados.produtos = semSufixo.produtos; alterou = true; }
   const catalogo = L.aplicarCatalogoExemplos(dados.produtos, dados.catalogoVersao, uid);
   if (catalogo.alterados) { dados.produtos = catalogo.produtos; alterou = true; }
   if (dados.catalogoVersao !== catalogo.versao) { dados.catalogoVersao = catalogo.versao; alterou = true; }
@@ -295,9 +297,17 @@ function atualizarTopo() {
   const aviso = document.getElementById('avisoLocal');
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (!usuario) {
-    status.textContent = '📱 Entre para sincronizar';
+    status.innerHTML = '📱 Modo local<br><span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>';
+    status.style.cursor = 'pointer';
+    status.onclick = () => abrirAcesso('entrar');
     aviso.hidden = false;
-    aviso.innerHTML = '📱 <strong>Modo local:</strong> os dados ficam salvos neste aparelho. Crie sua conta ou entre em <strong>⚙️ Config</strong> para sincronizar celular e computador sem perder nada.';
+    aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie sua conta ou entre para sincronizar no seu Supabase (celular + computador, sem perder nada).</div>' +
+      '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaCriarConta">✉️ Criar conta</button>' +
+      '<button class="btn claro cresce" id="faixaEntrar">Entrar</button></div></div>';
+    const bc = document.getElementById('faixaCriarConta');
+    const be = document.getElementById('faixaEntrar');
+    if (bc) bc.onclick = () => abrirAcesso('criar');
+    if (be) be.onclick = () => abrirAcesso('entrar');
   } else if (!navigator.onLine || syncStatus === 'offline') {
     status.textContent = '📴 Sem internet — salvo no aparelho';
     aviso.hidden = false;
@@ -309,7 +319,8 @@ function atualizarTopo() {
   } else if (pendenteSync) {
     status.textContent = '☁️ Salvando…'; aviso.hidden = true;
   } else {
-    status.textContent = '✅ Sincronizado' + horaSync; aviso.hidden = true;
+    status.innerHTML = '✅ Sincronizado' + horaSync + (usuario && usuario.email ? '<br><span style="opacity:.8;font-size:11.5px">' + esc(usuario.email) + '</span>' : '');
+    status.style.cursor = ''; status.onclick = null; aviso.hidden = true;
   }
 }
 
@@ -321,6 +332,90 @@ function abrirModal(titulo, html) {
 function fecharModal() { document.getElementById('modalFundo').hidden = true; }
 document.getElementById('modalFechar').addEventListener('click', fecharModal);
 document.getElementById('modalFundo').addEventListener('click', e => { if (e.target.id === 'modalFundo') fecharModal(); });
+
+// Formulário de conta (usado na faixa do topo e em Config)
+function ligarBotoesConta(ids, aoConectar) {
+  const avisoConta = texto => { const el = document.getElementById(ids.aviso); if (el) el.textContent = texto; };
+  const lerLogin = () => ({
+    email: document.getElementById(ids.email).value.trim(),
+    senha: document.getElementById(ids.senha).value,
+  });
+  const entrar = document.getElementById(ids.entrar);
+  if (entrar) entrar.onclick = async () => {
+    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    const { email, senha } = lerLogin();
+    if (!email || !senha) { avisoConta('Informe e-mail e senha.'); toast('Informe e-mail e senha.'); return; }
+    entrar.disabled = true; entrar.textContent = 'Entrando…';
+    const { error } = await supabaseClient.auth.signInWithPassword({ email, password: senha });
+    if (error) {
+      const msg = /email not confirmed/i.test(error.message)
+        ? 'Falta confirmar o e-mail. Abra o e-mail que chegou, toque no link de confirmação e entre de novo. Se não chegou, use “Reenviar e-mail de confirmação”.'
+        : /invalid login credentials/i.test(error.message)
+        ? 'E-mail ou senha não conferem. Se é a primeira vez, toque em “Criar conta”.'
+        : 'Não consegui entrar: ' + error.message;
+      avisoConta(msg); toast(msg);
+      entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar';
+    } else if (aoConectar) aoConectar();
+  };
+  const criar = document.getElementById(ids.criar);
+  if (criar) criar.onclick = async () => {
+    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    const { email, senha } = lerLogin();
+    if (!email || !senha) { avisoConta('Informe e-mail e uma senha para criar a conta.'); toast('Informe e-mail e uma senha para criar a conta.'); return; }
+    if (senha.length < 6) { avisoConta('A senha precisa ter pelo menos 6 caracteres.'); toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
+    criar.disabled = true; criar.textContent = 'Criando conta…';
+    const { data, error } = await supabaseClient.auth.signUp({
+      email, password: senha,
+      options: { emailRedirectTo: window.location.href.split('#')[0] },
+    });
+    criar.disabled = false; criar.textContent = '✉️ Criar conta';
+    if (error) {
+      const msg = /already registered|already exists/i.test(error.message)
+        ? 'Esse e-mail já tem conta. Toque em “Entrar e sincronizar”.'
+        : /password/i.test(error.message)
+        ? 'Senha não aceita: use pelo menos 6 caracteres.'
+        : 'Não consegui criar a conta: ' + error.message;
+      avisoConta(msg); toast(msg); return;
+    }
+    if (data && data.session) { toast('✅ Conta criada e conectada. Sincronizando…'); if (aoConectar) aoConectar(); return; }
+    const msg = '✅ Conta criada! Agora abra seu e-mail (' + email + '), toque no link de confirmação e depois volte aqui e toque em “Entrar e sincronizar”.';
+    avisoConta(msg); toast(msg);
+  };
+  const reenviar = document.getElementById(ids.reenviar);
+  if (reenviar) reenviar.onclick = async () => {
+    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    const { email } = lerLogin();
+    if (!email) { avisoConta('Informe o e-mail da conta.'); toast('Informe o e-mail da conta.'); return; }
+    reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
+    const { error } = await supabaseClient.auth.resend({
+      type: 'signup', email,
+      options: { emailRedirectTo: window.location.href.split('#')[0] },
+    });
+    reenviar.disabled = false; reenviar.textContent = 'Reenviar e-mail de confirmação';
+    const msg = error ? 'Não consegui reenviar: ' + error.message
+      : '✉️ E-mail de confirmação reenviado para ' + email + '. Confira também a caixa de spam.';
+    avisoConta(msg); toast(msg);
+  };
+}
+
+function abrirAcesso(modo) {
+  abrirModal(modo === 'criar' ? '✉️ Criar conta' : 'Entrar e sincronizar', `
+    <p class="muted">O sistema já está ligado no <strong>seu Supabase</strong> (projeto da distribuidora, separado do CRM). Falta só a sua conta: entrando com o <strong>mesmo e-mail e senha</strong> no celular e no computador, tudo sincroniza e nada se perde.</p>
+    <p class="muted">${modo === 'criar'
+      ? 'É a primeira vez? Crie a conta, confirme o e-mail que chegar e depois entre.'
+      : 'Já tem conta? Entre. Se é a primeira vez, toque em “Criar conta”.'}</p>
+    <div class="campo"><label>E-mail</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+    <div class="campo"><label>Senha</label><input id="acessoSenha" type="password" autocomplete="${modo === 'criar' ? 'new-password' : 'current-password'}"></div>
+    <button class="btn primario bloco" id="acessoEntrar">Entrar e sincronizar</button>
+    <button class="btn verdeBtn bloco" id="acessoCriar" style="margin-top:8px">✉️ Criar conta</button>
+    <button class="btn claro bloco" id="acessoReenviar" style="margin-top:8px">Reenviar e-mail de confirmação</button>
+    <p class="muted" id="acessoAviso" style="margin-top:8px"></p>`);
+  ligarBotoesConta(
+    { email: 'acessoEmail', senha: 'acessoSenha', entrar: 'acessoEntrar', criar: 'acessoCriar', reenviar: 'acessoReenviar', aviso: 'acessoAviso' },
+    () => fecharModal());
+  const campo = document.getElementById('acessoEmail');
+  if (campo) setTimeout(() => campo.focus(), 50);
+}
 
 function confirmar(titulo, texto, textoBotao) {
   return new Promise(resolve => {
@@ -848,7 +943,7 @@ function renderProdutos() {
     <div class="cartao">
       <div class="linha-flex"><h2 class="cresce">📦 Produtos</h2>
         <button class="btn primario" id="novoProduto">➕ Novo produto</button></div>
-      <p class="muted">Catálogo inicial com preços de exemplo: ajuste preço e estoque do seu jeito, edite ou apague o que não vende.</p>
+      <p class="muted">Preços e estoque iniciais: ajuste do seu jeito, edite ou apague o que não vende.</p>
       <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
       <div id="chipsProdutos">${htmlChipsCategorias(categoriaProdutos, 'produtos')}</div>
       <div id="listaProdutos">
@@ -1110,63 +1205,9 @@ function renderConfig() {
   const removerLogo = document.getElementById('removerLogo');
   if (removerLogo) removerLogo.onclick = () => { c.logo = ''; salvar(); renderizarTudo(); };
 
-  const avisoConta = texto => { const el = document.getElementById('avisoConta'); if (el) el.textContent = texto; };
-  const lerLogin = () => ({
-    email: document.getElementById('loginEmail').value.trim(),
-    senha: document.getElementById('loginSenha').value,
-  });
-  const entrar = document.getElementById('entrarConta');
-  if (entrar) entrar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
-    const { email, senha } = lerLogin();
-    if (!email || !senha) { toast('Informe e-mail e senha.'); return; }
-    entrar.disabled = true; entrar.textContent = 'Entrando…';
-    const { error } = await supabaseClient.auth.signInWithPassword({ email, password: senha });
-    if (error) {
-      const msg = /email not confirmed/i.test(error.message)
-        ? 'Falta confirmar o e-mail. Abra o e-mail que chegou, toque no link de confirmação e entre de novo. Se não chegou, use “Reenviar e-mail de confirmação”.'
-        : 'Não consegui entrar: ' + error.message;
-      avisoConta(msg); toast(msg);
-      entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar';
-    }
-  };
-  const criar = document.getElementById('criarConta');
-  if (criar) criar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
-    const { email, senha } = lerLogin();
-    if (!email || !senha) { toast('Informe e-mail e uma senha para criar a conta.'); return; }
-    if (senha.length < 6) { toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
-    criar.disabled = true; criar.textContent = 'Criando conta…';
-    const { data, error } = await supabaseClient.auth.signUp({
-      email, password: senha,
-      options: { emailRedirectTo: window.location.href.split('#')[0] },
-    });
-    criar.disabled = false; criar.textContent = '✉️ Criar conta';
-    if (error) {
-      const msg = /already registered|already exists/i.test(error.message)
-        ? 'Esse e-mail já tem conta. Toque em “Entrar e sincronizar”.'
-        : 'Não consegui criar a conta: ' + error.message;
-      avisoConta(msg); toast(msg); return;
-    }
-    if (data && data.session) { toast('✅ Conta criada e conectada. Sincronizando…'); return; }
-    const msg = '✅ Conta criada! Agora abra seu e-mail (' + email + '), toque no link de confirmação e depois volte aqui e toque em “Entrar e sincronizar”.';
-    avisoConta(msg); toast(msg);
-  };
-  const reenviar = document.getElementById('reenviarConfirmacao');
-  if (reenviar) reenviar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
-    const { email } = lerLogin();
-    if (!email) { toast('Informe o e-mail da conta.'); return; }
-    reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
-    const { error } = await supabaseClient.auth.resend({
-      type: 'signup', email,
-      options: { emailRedirectTo: window.location.href.split('#')[0] },
-    });
-    reenviar.disabled = false; reenviar.textContent = 'Reenviar e-mail de confirmação';
-    const msg = error ? 'Não consegui reenviar: ' + error.message
-      : '✉️ E-mail de confirmação reenviado para ' + email + '. Confira também a caixa de spam.';
-    avisoConta(msg); toast(msg);
-  };
+  ligarBotoesConta(
+    { email: 'loginEmail', senha: 'loginSenha', entrar: 'entrarConta', criar: 'criarConta', reenviar: 'reenviarConfirmacao', aviso: 'avisoConta' },
+    null);
   const sair = document.getElementById('sairConta');
   if (sair) sair.onclick = async () => { await supabaseClient.auth.signOut(); toast('Você saiu. Modo local ativo, dados salvos no aparelho.'); };
   const sincronizarBtn = document.getElementById('sincronizarAgora');
