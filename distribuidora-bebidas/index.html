@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d5c">
+<title>Distribuidora de Bebidas</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍺</text></svg>">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="topo">
+  <div id="marca">
+    <img id="logoTopo" alt="" hidden>
+    <div id="marcaTexto">
+      <strong id="nomeEmpresa">Distribuidora de Bebidas</strong>
+      <small id="subEmpresa">Balcão • Mesas • Caixa</small>
+    </div>
+  </div>
+  <div id="statusSync" title="Situação da sincronização"></div>
+</header>
+
+<div id="avisoLocal" hidden></div>
+
+<nav id="abas" aria-label="Telas do sistema">
+  <button data-aba="balcao" class="ativa">Balcão</button>
+  <button data-aba="mesas">Mesas</button>
+  <button data-aba="produtos">Produtos</button>
+  <button data-aba="caixa">Caixa</button>
+  <button data-aba="config">Config</button>
+</nav>
+
+<main>
+  <section id="tela-balcao" class="tela ativa"></section>
+  <section id="tela-mesas" class="tela"></section>
+  <section id="tela-produtos" class="tela"></section>
+  <section id="tela-caixa" class="tela"></section>
+  <section id="tela-config" class="tela"></section>
+</main>
+
+<div id="modalFundo" hidden>
+  <div id="modalCaixa" role="dialog" aria-modal="true">
+    <div id="modalTopo">
+      <strong id="modalTitulo"></strong>
+      <button id="modalFechar" aria-label="Fechar">✕</button>
+    </div>
+    <div id="modalCorpo"></div>
+  </div>
+</div>
+
+<div id="reciboImpressao" hidden></div>
+<div id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
