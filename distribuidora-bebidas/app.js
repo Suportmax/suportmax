@@ -1,12 +1,17 @@
-/* Distribuidora de Bebidas — balcão, mesas, produtos, caixa e configurações.
-   Funciona em modo local (localStorage) e sincroniza no Supabase após rodar supabase.sql. */
+/* Império das Bebidas — balcão, mesas, produtos, caixa e configurações.
+   Funciona em modo local (localStorage) e sincroniza no projeto Supabase
+   próprio da distribuidora (separado do CRM), sem perder dados entre aparelhos. */
 'use strict';
 const L = window.BebidasLogic;
-const SUPABASE_URL = 'https://rjjduwtjrncjyqexdbqz.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_ZQa1E-hZ0sYGgrnkth67fQ_xPPVe7Dt';
+const SUPABASE_URL = 'https://usreblmclgsofdwymyzn.supabase.co'; // projeto distribuidora-bebidas (separado do CRM)
+const SUPABASE_ANON_KEY = 'sb_publishable_2T50l5xtMDSARsCp4-xWWA_6Ie2s3DY'; // chave pública publishable
 const CHAVE_LOCAL = 'distribuidora-bebidas-v1';
+const CHAVE_BACKUP = 'distribuidora-bebidas-backup-v1';
+const CHAVE_SYNC = 'distribuidora-bebidas-sync-v1';
+const NOME_PADRAO = 'Império das Bebidas';
+const LOGO_PADRAO = 'img/logo.svg';
 
-const SQL_SUPABASE = `-- Distribuidora de Bebidas: tabela de sincronização (rodar 1 vez no SQL Editor do Supabase)
+const SQL_SUPABASE = `-- Império das Bebidas: tabela de sincronização (referência; já criada no projeto próprio)
 create table if not exists public.bebidas_state (
   owner_id uuid primary key references auth.users(id) on delete cascade,
   data jsonb not null default '{}'::jsonb,
@@ -36,35 +41,56 @@ function tempoAberta(iso) {
 }
 
 function estadoPadrao() {
-  const exemplos = [
-    ['Cerveja lata 350ml (exemplo)', 'Cerveja', 600, 6600, 12, 240, 'exemplo:cerveja-lata'],
-    ['Cerveja long neck (exemplo)', 'Cerveja', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck'],
-    ['Refrigerante lata 350ml (exemplo)', 'Refrigerante', 500, 5400, 12, 120, 'exemplo:refrigerante-lata'],
-    ['Refrigerante 2L (exemplo)', 'Refrigerante', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l'],
-    ['Água mineral 500ml (exemplo)', 'Água', 300, 3000, 12, 120, 'exemplo:agua-mineral'],
-    ['Energético lata (exemplo)', 'Energético', 1000, 10800, 12, 60, 'exemplo:energetico'],
-    ['Gelo 5kg (exemplo)', 'Gelo', 1500, 0, 1, 30, 'exemplo:gelo'],
-  ];
   return {
     config: {
-      nomeEmpresa: 'Distribuidora de Bebidas', logo: '', telefone: '', endereco: '',
+      nomeEmpresa: NOME_PADRAO, logo: LOGO_PADRAO, telefone: '', endereco: '',
       chavePix: '', cidadePix: 'Lauro de Freitas', quantidadeMesas: 4,
       taxaServicoPercentual: 0, controlarEstoque: true,
     },
-    produtos: exemplos.map(([nome, categoria, pu, pc, upc, estoque, foto]) => ({
-      id: uid(), nome, categoria, precoUnidade: pu, precoCaixa: pc,
-      unidadesPorCaixa: upc, estoque, codigoBarras: '', ativo: true, exemplo: true, foto,
+    configAtualizadoEm: new Date().toISOString(),
+    catalogoVersao: L.VERSAO_CATALOGO,
+    apagados: { produtos: {}, mesas: {} },
+    produtos: L.CATALOGO_EXEMPLOS.map(item => ({
+      id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
+      precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
+      unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque,
+      codigoBarras: '', ativo: true, exemplo: true, foto: item.foto,
     })),
-    mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao }
+    mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
     atualizadoEm: new Date().toISOString(),
   };
+}
+
+/* Migrações seguras ao abrir: catálogo novo, fotos, nome/logo padrão.
+   Não sobrescreve nome/logo/preço/estoque/foto que o dono já tenha trocado. */
+function migrarEstado(dados) {
+  const padrao = estadoPadrao();
+  dados.config = { ...padrao.config, ...(dados.config || {}) };
+  dados.produtos = dados.produtos || [];
+  dados.mesas = dados.mesas || {};
+  dados.vendas = dados.vendas || [];
+  dados.apagados = dados.apagados || { produtos: {}, mesas: {} };
+  dados.apagados.produtos = dados.apagados.produtos || {};
+  dados.apagados.mesas = dados.apagados.mesas || {};
+  let alterou = false;
+  if (!dados.config.nomeEmpresa || dados.config.nomeEmpresa === 'Distribuidora de Bebidas') {
+    dados.config.nomeEmpresa = NOME_PADRAO; alterou = true;
+  }
+  if (!dados.config.logo) { dados.config.logo = LOGO_PADRAO; alterou = true; }
+  const catalogo = L.aplicarCatalogoExemplos(dados.produtos, dados.catalogoVersao, uid);
+  if (catalogo.alterados) { dados.produtos = catalogo.produtos; alterou = true; }
+  if (dados.catalogoVersao !== catalogo.versao) { dados.catalogoVersao = catalogo.versao; alterou = true; }
+  const fotos = L.aplicarFotosExemplos(dados.produtos);
+  if (fotos.alterados) { dados.produtos = fotos.produtos; alterou = true; }
+  return alterou;
 }
 
 let estado = carregarLocal();
 let carrinhoBalcao = [];
 let clienteBalcao = '';
 let buscaBalcao = '', buscaProdutos = '';
+let categoriaBalcao = 'Todas', categoriaMesa = 'Todas', categoriaProdutos = 'Todas';
 let mesaAbertaDetalhe = null; // número da mesa em atendimento
 let usuario = null;           // usuário Supabase
 let syncStatus = 'local';     // local | sincronizando | sincronizado | sem-tabela | erro
@@ -76,14 +102,7 @@ function carregarLocal() {
     const bruto = localStorage.getItem(CHAVE_LOCAL);
     if (bruto) {
       const dados = JSON.parse(bruto);
-      const padrao = estadoPadrao();
-      dados.config = { ...padrao.config, ...(dados.config || {}) };
-      dados.produtos = dados.produtos || [];
-      dados.mesas = dados.mesas || {};
-      dados.vendas = dados.vendas || [];
-      const migracao = L.aplicarFotosExemplos(dados.produtos);
-      if (migracao.alterados) {
-        dados.produtos = migracao.produtos;
+      if (migrarEstado(dados)) {
         try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(dados)); } catch (e) {}
       }
       return dados;
@@ -92,78 +111,169 @@ function carregarLocal() {
   return estadoPadrao();
 }
 
+/* ---- Sincronização celular + computador, sem perder dados ----
+   Tudo salva primeiro no aparelho. Alterações entram na fila de pendências
+   e sobem quando há internet e login. Ao sincronizar, o estado local e o
+   da nuvem são unidos por entidade (merge), nunca "o último inteiro vence". */
+let pendenteSync = false;
+let ultimaSyncEm = '';
+try {
+  const salvo = JSON.parse(localStorage.getItem(CHAVE_SYNC) || '{}');
+  pendenteSync = !!salvo.pendente;
+  ultimaSyncEm = salvo.ultimaSyncEm || '';
+} catch (e) {}
+let sincronizandoAgora = false;
+let syncDeNovo = false;
+let canalRealtime = null;
+let snapshotSalvo = null;
+
+function gravarSyncLocal() {
+  try { localStorage.setItem(CHAVE_SYNC, JSON.stringify({ pendente: pendenteSync, ultimaSyncEm })); } catch (e) {}
+}
+function cloneEstado(e) { return JSON.parse(JSON.stringify(e)); }
+snapshotSalvo = cloneEstado(estado);
+function semCarimbo(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copia = { ...item };
+  delete copia.updatedAt; delete copia.atualizadoEm;
+  return copia;
+}
+/* Carimba o que mudou desde o último salvamento e registra exclusões,
+   para o merge saber qual edição é mais nova e o que foi apagado. */
+function carimbarAlteracoes() {
+  const agora = new Date().toISOString();
+  estado.apagados = estado.apagados || { produtos: {}, mesas: {} };
+  estado.apagados.produtos = estado.apagados.produtos || {};
+  estado.apagados.mesas = estado.apagados.mesas || {};
+  if (!snapshotSalvo) { snapshotSalvo = cloneEstado(estado); return; }
+  const antesProd = new Map((snapshotSalvo.produtos || []).map(p => [p.id, p]));
+  for (const p of estado.produtos || []) {
+    const antes = antesProd.get(p.id);
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(p))) p.updatedAt = agora;
+    antesProd.delete(p.id);
+  }
+  for (const id of antesProd.keys()) estado.apagados.produtos[id] = agora;
+  const antesVendas = new Map((snapshotSalvo.vendas || []).map(v => [v.id, v]));
+  for (const v of estado.vendas || []) {
+    const antes = antesVendas.get(v.id);
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(v))) {
+      v.updatedAt = agora;
+      if (v.cancelada && !(antes && antes.cancelada)) v.canceladaEm = agora;
+    }
+  }
+  const antesMesas = snapshotSalvo.mesas || {};
+  for (const [n, mesa] of Object.entries(estado.mesas || {})) {
+    const antes = antesMesas[n];
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(mesa))) mesa.atualizadoEm = agora;
+  }
+  for (const n of Object.keys(antesMesas)) {
+    if (!estado.mesas[n]) estado.apagados.mesas[n] = agora;
+  }
+  if (JSON.stringify(snapshotSalvo.config || {}) !== JSON.stringify(estado.config || {})) {
+    estado.configAtualizadoEm = agora;
+  }
+}
+
 function salvar(agendarSync = true) {
+  carimbarAlteracoes();
   estado.atualizadoEm = new Date().toISOString();
   try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) { toast('⚠️ Não consegui salvar no aparelho (memória cheia?).'); }
+  snapshotSalvo = cloneEstado(estado);
+  pendenteSync = true; gravarSyncLocal();
   if (agendarSync && usuario) {
     clearTimeout(timerSync);
-    timerSync = setTimeout(enviarParaNuvem, 1200);
+    timerSync = setTimeout(() => sincronizar('alteracao'), 900);
   }
   atualizarTopo();
 }
 
-/* ---------------- Supabase ---------------- */
+/* ---------------- Supabase (projeto próprio da distribuidora) ---------------- */
 function iniciarSupabase() {
   if (!window.supabase) { syncStatus = 'erro'; atualizarTopo(); return; }
   supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   supabaseClient.auth.getSession().then(({ data }) => {
     usuario = data.session ? data.session.user : null;
-    if (usuario) baixarDaNuvem(); else atualizarTopo();
+    if (usuario) { assinarRealtime(); sincronizar('abertura'); } else atualizarTopo();
   });
   supabaseClient.auth.onAuthStateChange((_evento, sessao) => {
     const novo = sessao ? sessao.user : null;
     if ((novo && novo.id) !== (usuario && usuario.id)) {
       usuario = novo;
-      if (usuario) baixarDaNuvem(); else { syncStatus = 'local'; atualizarTopo(); renderizarTudo(); }
+      if (usuario) { assinarRealtime(); sincronizar('login'); }
+      else { syncStatus = 'local'; atualizarTopo(); renderizarTudo(); }
     }
   });
+  // Volta para o app, recupera internet ou passa o tempo: sincroniza de novo.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar('volta'); });
+  window.addEventListener('focus', () => sincronizar('foco'));
+  window.addEventListener('online', () => { atualizarTopo(); sincronizar('online'); });
+  window.addEventListener('offline', atualizarTopo);
+  setInterval(() => { if (!document.hidden) sincronizar('periodico'); }, 25000);
 }
 
-async function baixarDaNuvem() {
-  if (!supabaseClient || !usuario) return;
+function assinarRealtime() {
+  if (!supabaseClient || !usuario || canalRealtime) return;
+  try {
+    canalRealtime = supabaseClient.channel('bebidas-' + usuario.id)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'bebidas_state', filter: 'owner_id=eq.' + usuario.id },
+        () => sincronizar('realtime'))
+      .subscribe();
+  } catch (e) { canalRealtime = null; /* polling de 25s cobre */ }
+}
+
+async function sincronizar(motivo) {
+  if (!supabaseClient || !usuario) { atualizarTopo(); return; }
+  if (sincronizandoAgora) { syncDeNovo = true; return; }
+  if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return; }
+  sincronizandoAgora = true;
   syncStatus = 'sincronizando'; atualizarTopo();
-  const { data, error } = await supabaseClient
-    .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle();
-  if (error) {
-    syncStatus = /bebidas_state|relation|schema cache/i.test(error.message || '') ? 'sem-tabela' : 'erro';
-    atualizarTopo(); renderizarTudo();
-    return;
-  }
-  if (data && data.data && Object.keys(data.data).length) {
-    const remotoEm = data.data.atualizadoEm || data.updated_at;
-    if (!estado.atualizadoEm || remotoEm > estado.atualizadoEm) {
-      const padrao = estadoPadrao();
-      estado = data.data;
-      estado.config = { ...padrao.config, ...(estado.config || {}) };
-      estado.produtos = estado.produtos || [];
-      estado.mesas = estado.mesas || {};
-      estado.vendas = estado.vendas || [];
-      const migracao = L.aplicarFotosExemplos(estado.produtos);
-      if (migracao.alterados) estado.produtos = migracao.produtos;
-      try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) {}
-      if (migracao.alterados) await enviarParaNuvem();
-      toast('☁️ Dados carregados da nuvem.');
-    } else if (remotoEm < estado.atualizadoEm) {
-      await enviarParaNuvem();
+  try {
+    const { data, error } = await supabaseClient
+      .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle();
+    if (error) throw error;
+    const remoto = data && data.data && Object.keys(data.data).length ? data.data : null;
+    let mudouLocal = false;
+    if (remoto && !L.estadoVazio(remoto)) {
+      const mesclado = L.mesclarEstados(estado, remoto);
+      migrarEstado(mesclado);
+      if (JSON.stringify(mesclado) !== JSON.stringify(estado)) {
+        // Backup da versão anterior antes de aplicar o que veio da nuvem.
+        try {
+          localStorage.setItem(CHAVE_BACKUP, JSON.stringify({ quando: new Date().toISOString(), estado }));
+        } catch (e) {}
+        estado = mesclado;
+        mudouLocal = true;
+      }
+      if (JSON.stringify(mesclado) !== JSON.stringify(remoto)) pendenteSync = true;
+    } else {
+      pendenteSync = true; // nuvem vazia: sobe o que está no aparelho, nunca apaga o local
     }
-  } else {
-    await enviarParaNuvem(); // primeira vez: sobe o que está no aparelho
+    if (pendenteSync) {
+      const { error: erroEnvio } = await supabaseClient.from('bebidas_state').upsert({
+        owner_id: usuario.id, data: estado, updated_at: new Date().toISOString(),
+      });
+      if (erroEnvio) throw erroEnvio;
+      pendenteSync = false;
+    }
+    ultimaSyncEm = new Date().toISOString();
+    gravarSyncLocal();
+    try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) {}
+    snapshotSalvo = cloneEstado(estado);
+    syncStatus = 'sincronizado';
+    if (mudouLocal) renderizarTudo();
+  } catch (e) {
+    syncStatus = !navigator.onLine ? 'offline' : 'erro';
+    pendenteSync = true; gravarSyncLocal();
+  } finally {
+    sincronizandoAgora = false;
+    atualizarTopo();
+    if (syncDeNovo) { syncDeNovo = false; setTimeout(() => sincronizar('fila'), 400); }
   }
-  syncStatus = 'sincronizado'; atualizarTopo(); renderizarTudo();
 }
 
-async function enviarParaNuvem() {
-  if (!supabaseClient || !usuario) return;
-  const { error } = await supabaseClient.from('bebidas_state').upsert({
-    owner_id: usuario.id, data: estado, updated_at: new Date().toISOString(),
-  });
-  if (error) {
-    syncStatus = /bebidas_state|relation|schema cache/i.test(error.message || '') ? 'sem-tabela' : 'erro';
-  } else if (syncStatus !== 'sincronizado') {
-    syncStatus = 'sincronizado';
-  }
-  atualizarTopo();
-}
+async function baixarDaNuvem() { return sincronizar('manual'); }
+async function enviarParaNuvem() { pendenteSync = true; gravarSyncLocal(); return sincronizar('envio'); }
 
 /* ---------------- UI geral ---------------- */
 function toast(msg) {
@@ -175,26 +285,31 @@ function toast(msg) {
 
 function atualizarTopo() {
   const c = estado.config;
-  document.getElementById('nomeEmpresa').textContent = c.nomeEmpresa || 'Distribuidora de Bebidas';
-  document.title = c.nomeEmpresa || 'Distribuidora de Bebidas';
+  document.getElementById('nomeEmpresa').textContent = c.nomeEmpresa || NOME_PADRAO;
+  document.title = c.nomeEmpresa || NOME_PADRAO;
+  const sub = document.getElementById('subEmpresa');
+  if (sub) sub.textContent = 'Distribuidora e Depósito de Bebidas';
   const logo = document.getElementById('logoTopo');
   if (c.logo) { logo.src = c.logo; logo.hidden = false; } else logo.hidden = true;
   const status = document.getElementById('statusSync');
   const aviso = document.getElementById('avisoLocal');
+  const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (!usuario) {
-    status.textContent = '📱 Modo local';
+    status.textContent = '📱 Entre para sincronizar';
     aviso.hidden = false;
-    aviso.innerHTML = '📱 <strong>Modo local de teste:</strong> os dados ficam só neste aparelho. Entre com seu e-mail em <strong>⚙️ Config</strong> para sincronizar no Supabase.';
-  } else if (syncStatus === 'sem-tabela') {
-    status.textContent = '⚠️ Falta rodar o SQL';
+    aviso.innerHTML = '📱 <strong>Modo local:</strong> os dados ficam salvos neste aparelho. Crie sua conta ou entre em <strong>⚙️ Config</strong> para sincronizar celular e computador sem perder nada.';
+  } else if (!navigator.onLine || syncStatus === 'offline') {
+    status.textContent = '📴 Sem internet — salvo no aparelho';
     aviso.hidden = false;
-    aviso.innerHTML = '⚠️ Você entrou, mas a tabela da distribuidora ainda não existe no Supabase. Em <strong>⚙️ Config</strong> tem o SQL pronto para copiar e colar no SQL Editor (1 vez só). Enquanto isso, funciona em modo local.';
+    aviso.innerHTML = '📴 <strong>Sem internet:</strong> pode continuar vendendo, está tudo salvo neste aparelho e sincroniza sozinho quando a internet voltar.';
   } else if (syncStatus === 'sincronizando') {
-    status.textContent = '☁️ Sincronizando…'; aviso.hidden = true;
+    status.textContent = '☁️ Salvando…'; aviso.hidden = true;
   } else if (syncStatus === 'erro') {
-    status.textContent = '⚠️ Sem sincronizar'; aviso.hidden = true;
+    status.textContent = '⚠️ Não sincronizou — salvo no aparelho'; aviso.hidden = true;
+  } else if (pendenteSync) {
+    status.textContent = '☁️ Salvando…'; aviso.hidden = true;
   } else {
-    status.textContent = '☁️ Sincronizado'; aviso.hidden = true;
+    status.textContent = '✅ Sincronizado' + horaSync; aviso.hidden = true;
   }
 }
 
@@ -233,10 +348,30 @@ function renderizarTudo() {
 }
 
 function produtosAtivos() { return estado.produtos.filter(p => p.ativo !== false); }
-function filtrarProdutos(lista, busca) {
-  const termo = (busca || '').trim().toLowerCase();
-  if (!termo) return lista;
-  return lista.filter(p => (p.nome + ' ' + (p.categoria || '') + ' ' + (p.codigoBarras || '')).toLowerCase().includes(termo));
+function ordenarProdutos(lista) {
+  const ordem = c => { const i = L.CATEGORIAS_ORDEM.indexOf(c); return i === -1 ? 99 : i; };
+  return lista.slice().sort((a, b) =>
+    ordem(a.categoria) - ordem(b.categoria) ||
+    String(a.categoria || '').localeCompare(String(b.categoria || ''), 'pt-BR') ||
+    String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+}
+function filtrarProdutos(lista, busca, categoria) {
+  let saida = lista;
+  if (categoria && categoria !== 'Todas') saida = saida.filter(p => (p.categoria || '') === categoria);
+  const termo = L.normalizarNome(busca || '');
+  if (!termo) return saida;
+  return saida.filter(p => L.normalizarNome(p.nome + ' ' + (p.categoria || '') + ' ' + (p.codigoBarras || '')).includes(termo));
+}
+function categoriasDisponiveis() {
+  const presentes = [...new Set(produtosAtivos().map(p => p.categoria).filter(Boolean))];
+  const ordenadas = L.CATEGORIAS_ORDEM.filter(c => presentes.includes(c));
+  return ['Todas', ...ordenadas, ...presentes.filter(c => !ordenadas.includes(c)).sort()];
+}
+function htmlChipsCategorias(selecionada, contexto) {
+  return '<div class="chipsCategorias" role="group" aria-label="Filtrar por categoria">' +
+    categoriasDisponiveis().map(c =>
+      `<button class="chip ${c === selecionada ? 'sel' : ''}" data-chip="${contexto}" data-categoria="${esc(c)}">${esc(c)}</button>`).join('') +
+    '</div>';
 }
 
 function resolverFoto(foto) {
@@ -254,8 +389,8 @@ function htmlFotoProduto(p, classe) {
   return `<span class="fotoWrap ${classe || ''}" aria-hidden="true"><span class="fotoInicial">${inicial}</span>${foto}</span>`;
 }
 
-function htmlGradeProdutos(busca, acao) {
-  const lista = filtrarProdutos(produtosAtivos(), busca);
+function htmlGradeProdutos(busca, acao, categoria) {
+  const lista = ordenarProdutos(filtrarProdutos(produtosAtivos(), busca, categoria));
   if (!lista.length) return '<p class="muted">Nenhum produto encontrado. Cadastre em 📦 Produtos.</p>';
   return '<div class="gradeProdutos">' + lista.map(p => {
     const semEstoque = estado.config.controlarEstoque && (p.estoque || 0) <= 0;
@@ -324,7 +459,8 @@ function renderBalcao() {
         <h2>🛎️ Recepção / Balcão</h2>
         <p class="muted">Venda rápida para levar ou consumir no balcão. Toque no produto, ajuste Unidade/Caixa e a quantidade.</p>
         <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código de barras…" value="${esc(buscaBalcao)}">
-        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao')}</div>
+        <div id="chipsBalcao">${htmlChipsCategorias(categoriaBalcao, 'balcao')}</div>
+        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao)}</div>
       </div>
       <div class="cartao contaBox">
         <h3>Conta do balcão</h3>
@@ -337,11 +473,15 @@ function renderBalcao() {
       </div>
     </div>`;
   const busca = document.getElementById('buscaBalcao');
-  busca.oninput = () => {
-    buscaBalcao = busca.value;
-    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao');
-    ligarGradeBalcao();
+  const atualizarGradeBalcao = () => {
+    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao);
+    document.getElementById('chipsBalcao').innerHTML = htmlChipsCategorias(categoriaBalcao, 'balcao');
+    ligarGradeBalcao(); ligarChipsBalcao();
   };
+  const ligarChipsBalcao = () => document.querySelectorAll('#chipsBalcao [data-chip]').forEach(btn =>
+    btn.onclick = () => { categoriaBalcao = btn.dataset.categoria; atualizarGradeBalcao(); });
+  busca.oninput = () => { buscaBalcao = busca.value; if (buscaBalcao.trim()) categoriaBalcao = 'Todas'; atualizarGradeBalcao(); };
+  ligarChipsBalcao();
   document.getElementById('clienteBalcao').oninput = e => { clienteBalcao = e.target.value; };
   ligarGradeBalcao();
   ligarItens(document.getElementById('itensBalcao'), () => carrinhoBalcao, renderBalcao);
@@ -426,7 +566,8 @@ function renderMesaDetalhe(el, n) {
         <h2>🍻 Mesa ${n}${mesa.nome ? ' · ' + esc(mesa.nome) : ''}</h2>
         <p class="muted">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
         <input class="busca" id="buscaMesa" type="search" placeholder="🔎 Buscar produto…" value="${esc(buscaMesa)}">
-        <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa')}</div>
+        <div id="chipsMesa">${htmlChipsCategorias(categoriaMesa, 'mesa')}</div>
+        <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa)}</div>
       </div>
       <div class="cartao contaBox">
         <h3>Conta da Mesa ${n}</h3>
@@ -445,11 +586,15 @@ function renderMesaDetalhe(el, n) {
     </div>`;
   document.getElementById('voltarMesas').onclick = () => { mesaAbertaDetalhe = null; renderMesas(); };
   const busca = document.getElementById('buscaMesa');
-  busca.oninput = () => {
-    buscaMesa = busca.value;
-    document.getElementById('gradeMesa').innerHTML = htmlGradeProdutos(buscaMesa, 'mesa');
-    ligarGradeMesa(n);
+  const atualizarGradeMesa = () => {
+    document.getElementById('gradeMesa').innerHTML = htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa);
+    document.getElementById('chipsMesa').innerHTML = htmlChipsCategorias(categoriaMesa, 'mesa');
+    ligarGradeMesa(n); ligarChipsMesa();
   };
+  const ligarChipsMesa = () => document.querySelectorAll('#chipsMesa [data-chip]').forEach(btn =>
+    btn.onclick = () => { categoriaMesa = btn.dataset.categoria; atualizarGradeMesa(); });
+  busca.oninput = () => { buscaMesa = busca.value; if (buscaMesa.trim()) categoriaMesa = 'Todas'; atualizarGradeMesa(); };
+  ligarChipsMesa();
   ligarGradeMesa(n);
   ligarItens(document.getElementById('itensMesa'), () => estado.mesas[n].itens, () => { salvar(); renderMesas(); });
   document.getElementById('obsMesa').onchange = e => { mesa.observacao = e.target.value; salvar(); };
@@ -508,7 +653,7 @@ function abrirFechamento(opcoes) {
         <input id="descontoFech" inputmode="decimal" value="${desconto ? (desconto / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></div>
       <div class="totalLinha final"><span>Total a pagar</span><span>${reais(c.total)}</span></div>
 
-      <h3 style="margin:16px 0 4px;color:#0b3d5c">Dividir a conta</h3>
+      <h3 style="margin:16px 0 4px;color:#ffc400">Dividir a conta</h3>
       <div class="linha-flex">
         <div class="qtd">
           <button id="pessoasMenos" aria-label="Menos pessoas">−</button>
@@ -521,7 +666,7 @@ function abrirFechamento(opcoes) {
       </div>
       ${pessoas > 1 && saldo > 0 ? `<button class="btn claro bloco" id="lancarParte" style="margin-top:8px">Lançar 1 parte (${reais(partes[Math.min(pagamentos.length, partes.length - 1)])}) no método escolhido abaixo</button>` : ''}
 
-      <h3 style="margin:16px 0 4px;color:#0b3d5c">Pagamento</h3>
+      <h3 style="margin:16px 0 4px;color:#ffc400">Pagamento</h3>
       <div class="metodos">
         ${L.METODOS.map(m => `<button data-metodo="${m.id}" class="${metodoSel === m.id ? 'sel' : ''}">${m.id === 'pix' ? '💠' : m.id === 'dinheiro' ? '💵' : '💳'} ${m.nome}</button>`).join('')}
       </div>
@@ -534,7 +679,7 @@ function abrirFechamento(opcoes) {
       <div id="trocoInfo" class="muted"></div>
       <button class="btn bloco" id="adicionarPag" ${saldo > 0 ? '' : 'disabled'}>➕ Adicionar pagamento</button>
 
-      ${pagamentos.length ? '<h3 style="margin:16px 0 4px;color:#0b3d5c">Pagamentos lançados</h3>' +
+      ${pagamentos.length ? '<h3 style="margin:16px 0 4px;color:#ffc400">Pagamentos lançados</h3>' +
         pagamentos.map((p, i) => `<div class="pagLinha"><span>${esc(L.METODOS.find(m => m.id === p.metodo).nome)}</span>
           <span><strong>${reais(p.valor)}</strong> <button class="btn perigo" data-remover-pag="${i}" style="min-height:38px;padding:6px 12px">Remover</button></span></div>`).join('') : ''}
       <div class="totalLinha final"><span>${saldo > 0 ? 'Falta pagar' : saldo < 0 ? 'Passou do total' : 'Conta quitada ✓'}</span>
@@ -698,13 +843,14 @@ function mostrarRecibo(venda) {
 /* ---------------- Produtos ---------------- */
 function renderProdutos() {
   const el = document.getElementById('tela-produtos');
-  const lista = filtrarProdutos(estado.produtos, buscaProdutos);
+  const lista = ordenarProdutos(filtrarProdutos(estado.produtos, buscaProdutos, categoriaProdutos));
   el.innerHTML = `
     <div class="cartao">
       <div class="linha-flex"><h2 class="cresce">📦 Produtos</h2>
         <button class="btn primario" id="novoProduto">➕ Novo produto</button></div>
-      <p class="muted">Preço da unidade e preço da caixa, com foto para achar rápido no balcão. Os itens marcados “(exemplo)” são só para testar: edite ou apague.</p>
+      <p class="muted">Catálogo inicial com preços de exemplo: ajuste preço e estoque do seu jeito, edite ou apague o que não vende.</p>
       <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
+      <div id="chipsProdutos">${htmlChipsCategorias(categoriaProdutos, 'produtos')}</div>
       <div id="listaProdutos">
       ${lista.length ? lista.map(p => `
         <div class="vendaLinha">
@@ -718,6 +864,8 @@ function renderProdutos() {
   const busca = document.getElementById('buscaProdutos');
   busca.oninput = () => { buscaProdutos = busca.value; renderProdutos(); const b = document.getElementById('buscaProdutos'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
   document.getElementById('novoProduto').onclick = () => formularioProduto(null);
+  el.querySelectorAll('#chipsProdutos [data-chip]').forEach(btn =>
+    btn.onclick = () => { categoriaProdutos = btn.dataset.categoria; renderProdutos(); });
   el.querySelectorAll('[data-editar]').forEach(btn => btn.onclick = () => {
     formularioProduto(estado.produtos.find(p => p.id === btn.dataset.editar));
   });
@@ -873,7 +1021,7 @@ function renderConfig() {
     <div class="cartao"><h2>⚙️ Configurações da empresa</h2>
       <div class="campo"><label>Nome da empresa</label><input id="cfgNome" value="${esc(c.nomeEmpresa)}"></div>
       <div class="campo"><label>Logo da empresa</label>
-        ${c.logo ? `<img src="${c.logo}" alt="Logo atual" style="max-height:90px;max-width:240px;object-fit:contain;background:#fff;border:1px solid #dbe5ec;border-radius:10px;padding:6px">` : '<span class="muted">Sem logo ainda.</span>'}
+        ${c.logo ? `<img src="${c.logo}" alt="Logo atual" style="max-height:90px;max-width:240px;object-fit:contain;background:#111;border:1px solid #4a4a4a;border-radius:10px;padding:6px">` : '<span class="muted">Sem logo ainda.</span>'}
         <input type="file" id="cfgLogo" accept="image/*" style="margin-top:8px">
         ${c.logo ? '<button class="btn perigo" id="removerLogo" style="margin-top:8px">Remover logo</button>' : ''}
       </div>
@@ -889,25 +1037,39 @@ function renderConfig() {
       <button class="btn verdeBtn bloco" id="salvarConfig">💾 Salvar configurações</button>
     </div>
 
-    <div class="cartao"><h3>☁️ Conta e sincronização (Supabase)</h3>
+    <div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
+      <p class="muted">Entrando com a <strong>mesma conta</strong> no celular e no computador, tudo sincroniza sozinho: vendas, mesas, produtos e configurações. Sem internet, continua salvando no aparelho e envia quando a internet voltar — nada se perde.</p>
       ${usuario ? `
         <p>Conectado como <strong>${esc(usuario.email || '')}</strong>.</p>
-        <p class="muted">${syncStatus === 'sincronizado' ? '✅ Dados sincronizando na nuvem.' :
-          syncStatus === 'sem-tabela' ? '⚠️ Falta rodar o SQL abaixo uma vez no Supabase para ligar a sincronização.' :
-          'Situação: ' + esc(syncStatus)}</p>
+        <p class="muted">${syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.' :
+          !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.' :
+          '☁️ Salvando…'}</p>
         <div class="linha-flex">
           <button class="btn claro cresce" id="sincronizarAgora">🔄 Sincronizar agora</button>
           <button class="btn perigo cresce" id="sairConta">Sair da conta</button>
         </div>`
       : `
-        <p class="muted">Entre com o mesmo e-mail e senha que você usa no Supabase/CRM. Sem entrar, o sistema funciona em modo local neste aparelho.</p>
+        <p class="muted">É a primeira vez? Toque em <strong>Criar conta</strong>, confirme o e-mail que chegar e depois entre. A conta é só deste sistema, separada do CRM.</p>
         <div class="campo"><label>E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
         <div class="campo"><label>Senha</label><input id="loginSenha" type="password" autocomplete="current-password"></div>
-        <button class="btn primario bloco" id="entrarConta">Entrar e sincronizar</button>`}
+        <button class="btn primario bloco" id="entrarConta">Entrar e sincronizar</button>
+        <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Criar conta</button>
+        <button class="btn claro bloco" id="reenviarConfirmacao" style="margin-top:8px">Reenviar e-mail de confirmação</button>
+        <p class="muted" id="avisoConta" style="margin-top:8px"></p>`}
     </div>
 
-    <div class="cartao"><h3>🗄️ SQL do Supabase (rodar 1 vez)</h3>
-      <p class="muted">No Supabase, abra <strong>SQL Editor → New query</strong>, cole o texto abaixo e clique em <strong>Run</strong>. Isso cria a tabela da distribuidora com segurança por dono. Depois volte aqui e toque em “Sincronizar agora”.</p>
+    <div class="cartao"><h3>💾 Backup de segurança</h3>
+      <p class="muted">Baixe uma cópia de tudo (produtos, mesas, vendas e configurações) ou restaure de um arquivo de backup. Antes de aplicar dados vindos da nuvem, o sistema guarda sozinho a versão anterior neste aparelho.</p>
+      <div class="linha-flex">
+        <button class="btn claro cresce" id="baixarBackup">⬇️ Baixar backup</button>
+        <label class="btn claro cresce" style="text-align:center">⬆️ Restaurar backup
+          <input type="file" id="restaurarBackup" accept="application/json,.json" hidden>
+        </label>
+      </div>
+    </div>
+
+    <div class="cartao"><h3>🗄️ Banco de dados (referência)</h3>
+      <p class="muted">O projeto Supabase da distribuidora já está criado, separado do CRM, com a tabela pronta. O SQL abaixo fica só como referência/backup — não precisa rodar nada.</p>
       <textarea class="sql" id="sqlTexto" readonly>${esc(SQL_SUPABASE)}</textarea>
       <div class="linha-flex" style="margin-top:10px">
         <button class="btn claro cresce" id="copiarSql">📋 Copiar SQL</button>
@@ -948,23 +1110,107 @@ function renderConfig() {
   const removerLogo = document.getElementById('removerLogo');
   if (removerLogo) removerLogo.onclick = () => { c.logo = ''; salvar(); renderizarTudo(); };
 
+  const avisoConta = texto => { const el = document.getElementById('avisoConta'); if (el) el.textContent = texto; };
+  const lerLogin = () => ({
+    email: document.getElementById('loginEmail').value.trim(),
+    senha: document.getElementById('loginSenha').value,
+  });
   const entrar = document.getElementById('entrarConta');
   if (entrar) entrar.onclick = async () => {
     if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
-    const email = document.getElementById('loginEmail').value.trim();
-    const senha = document.getElementById('loginSenha').value;
+    const { email, senha } = lerLogin();
     if (!email || !senha) { toast('Informe e-mail e senha.'); return; }
     entrar.disabled = true; entrar.textContent = 'Entrando…';
     const { error } = await supabaseClient.auth.signInWithPassword({ email, password: senha });
-    if (error) { toast('Não consegui entrar: ' + error.message); entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar'; }
+    if (error) {
+      const msg = /email not confirmed/i.test(error.message)
+        ? 'Falta confirmar o e-mail. Abra o e-mail que chegou, toque no link de confirmação e entre de novo. Se não chegou, use “Reenviar e-mail de confirmação”.'
+        : 'Não consegui entrar: ' + error.message;
+      avisoConta(msg); toast(msg);
+      entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar';
+    }
+  };
+  const criar = document.getElementById('criarConta');
+  if (criar) criar.onclick = async () => {
+    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
+    const { email, senha } = lerLogin();
+    if (!email || !senha) { toast('Informe e-mail e uma senha para criar a conta.'); return; }
+    if (senha.length < 6) { toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
+    criar.disabled = true; criar.textContent = 'Criando conta…';
+    const { data, error } = await supabaseClient.auth.signUp({
+      email, password: senha,
+      options: { emailRedirectTo: window.location.href.split('#')[0] },
+    });
+    criar.disabled = false; criar.textContent = '✉️ Criar conta';
+    if (error) {
+      const msg = /already registered|already exists/i.test(error.message)
+        ? 'Esse e-mail já tem conta. Toque em “Entrar e sincronizar”.'
+        : 'Não consegui criar a conta: ' + error.message;
+      avisoConta(msg); toast(msg); return;
+    }
+    if (data && data.session) { toast('✅ Conta criada e conectada. Sincronizando…'); return; }
+    const msg = '✅ Conta criada! Agora abra seu e-mail (' + email + '), toque no link de confirmação e depois volte aqui e toque em “Entrar e sincronizar”.';
+    avisoConta(msg); toast(msg);
+  };
+  const reenviar = document.getElementById('reenviarConfirmacao');
+  if (reenviar) reenviar.onclick = async () => {
+    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet.'); return; }
+    const { email } = lerLogin();
+    if (!email) { toast('Informe o e-mail da conta.'); return; }
+    reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
+    const { error } = await supabaseClient.auth.resend({
+      type: 'signup', email,
+      options: { emailRedirectTo: window.location.href.split('#')[0] },
+    });
+    reenviar.disabled = false; reenviar.textContent = 'Reenviar e-mail de confirmação';
+    const msg = error ? 'Não consegui reenviar: ' + error.message
+      : '✉️ E-mail de confirmação reenviado para ' + email + '. Confira também a caixa de spam.';
+    avisoConta(msg); toast(msg);
   };
   const sair = document.getElementById('sairConta');
-  if (sair) sair.onclick = async () => { await supabaseClient.auth.signOut(); toast('Você saiu. Modo local ativo.'); };
-  const sincronizar = document.getElementById('sincronizarAgora');
-  if (sincronizar) sincronizar.onclick = async () => { await baixarDaNuvem(); toast(syncStatus === 'sincronizado' ? '☁️ Sincronizado.' : 'Ainda não sincronizou. Confira o SQL.'); };
+  if (sair) sair.onclick = async () => { await supabaseClient.auth.signOut(); toast('Você saiu. Modo local ativo, dados salvos no aparelho.'); };
+  const sincronizarBtn = document.getElementById('sincronizarAgora');
+  if (sincronizarBtn) sincronizarBtn.onclick = async () => {
+    await sincronizar('manual');
+    toast(syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado.' :
+      !navigator.onLine ? '📴 Sem internet: salvo no aparelho.' : 'Ainda não sincronizou. Tente de novo.');
+    renderConfig();
+  };
+
+  const baixarBackup = document.getElementById('baixarBackup');
+  if (baixarBackup) baixarBackup.onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(estado, null, 2)], { type: 'application/json' }));
+    a.download = 'backup-imperio-das-bebidas-' + hojeISO() + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('💾 Backup baixado.');
+  };
+  const restaurar = document.getElementById('restaurarBackup');
+  if (restaurar) restaurar.onchange = async () => {
+    const arquivo = restaurar.files && restaurar.files[0];
+    if (!arquivo) return;
+    try {
+      const dados = JSON.parse(await arquivo.text());
+      if (!dados || !Array.isArray(dados.produtos)) throw new Error('formato');
+      if (!(await confirmar('Restaurar backup',
+        'Restaurar este backup? Ele será unido com os dados atuais e da nuvem, sem apagar vendas. A versão atual fica guardada neste aparelho.',
+        'Restaurar'))) return;
+      try { localStorage.setItem(CHAVE_BACKUP, JSON.stringify({ quando: new Date().toISOString(), estado })); } catch (e) {}
+      migrarEstado(dados);
+      estado = L.mesclarEstados(dados, estado);
+      migrarEstado(estado);
+      snapshotSalvo = null;
+      salvar();
+      renderizarTudo();
+      toast('💾 Backup restaurado e unido aos dados atuais.');
+    } catch (e) {
+      toast('Esse arquivo não parece um backup válido do sistema.');
+    }
+  };
 
   document.getElementById('copiarSql').onclick = async () => {
-    try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado. Cole no SQL Editor do Supabase.'); }
+    try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado (referência).'); }
     catch (e) { document.getElementById('sqlTexto').select(); toast('Selecione o texto e copie.'); }
   };
   document.getElementById('baixarSql').onclick = () => {
