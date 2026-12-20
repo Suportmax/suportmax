@@ -343,3 +343,105 @@ input::placeholder { color: #8f887a; }
 .duasColunas > *, .cartao, .gradeProdutos, .gradeMesas { min-width: 0; max-width: 100%; }
 .gradeProdutos, .gradeMesas { width: 100%; }
 .produtoBtn, .produtoPrincipal { min-width: 0; }
+
+/* ---- Grade compacta + barra fixa de fechamento (celular rápido) ---- */
+/* Topo e abas mais enxutos no celular: sobra tela para os produtos */
+@media (max-width: 560px) {
+  #topo { padding: 7px 12px; }
+  #logoTopo { height: 40px; width: 40px; max-width: 40px; }
+  #abas { top: 57px; padding: 7px 8px; }
+  #abas button { min-height: 44px; padding: 8px 4px; }
+  .introTela { display: none; }
+  main { padding: 10px; }
+  .cartao { padding: 12px; }
+}
+/* Busca + categorias fixos ao rolar a grade */
+.ferramentasProdutos {
+  position: sticky; top: 141px; z-index: 15; background: #1c1c1c;
+  padding: 8px 0 2px; margin: 0 -2px;
+}
+@media (max-width: 560px) { .ferramentasProdutos { top: 116px; } }
+.linhaBusca { display: flex; gap: 8px; align-items: stretch; }
+.linhaBusca .busca { flex: 1 1 auto; min-width: 0; margin-bottom: 8px; padding: 11px 12px; }
+.alternarVisao { flex: 0 0 auto; min-height: 46px; padding: 10px 12px; font-size: 14px; margin-bottom: 8px; }
+.ferramentasProdutos .busca { margin-bottom: 8px; }
+.ferramentasProdutos .chipsCategorias { padding-bottom: 8px; }
+.chip { min-height: 42px; padding: 9px 14px; font-size: 14px; }
+
+/* Cards compactos: foto pequena, nome e preço na frente */
+.gradeCompacta { grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; }
+@media (max-width: 560px) { .gradeCompacta { grid-template-columns: repeat(3, 1fr); } }
+.gradeCompacta .produtoBtn { min-height: 0; border-radius: 12px; }
+.gradeCompacta .produtoPrincipal { padding: 7px; gap: 2px; }
+.gradeCompacta .fotoGrade { height: 52px; border-radius: 9px; margin-bottom: 2px; }
+.gradeCompacta .fotoInicial { font-size: 22px; }
+.gradeCompacta .nome {
+  font-size: 13.5px; line-height: 1.15; min-height: 31px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.gradeCompacta .cat { display: none; }
+.gradeCompacta .precos { display: flex; flex-direction: column; gap: 0; }
+.gradeCompacta .precoUn { font-size: 15.5px; }
+.gradeCompacta .precoCx { font-size: 11.5px; color: #d8b93a; font-weight: 700; }
+.gradeCompacta .estoqueNormal { display: none; }
+.gradeCompacta .alertaEstoque { font-size: 11px; font-weight: 800; }
+.gradeCompacta .seloQtd { min-width: 38px; height: 28px; font-size: 14px; top: 5px; right: 5px; padding: 0 6px; }
+.gradeCompacta .marcadoBarra { padding: 4px; font-size: 12px; }
+.gradeCompacta .marcadoBarra button { width: 40px; height: 40px; font-size: 22px; border-radius: 9px; }
+/* Visualização com foto maior continua disponível no botão 🖼 Foto */
+.gradeFoto .precos { display: flex; flex-direction: column; }
+.gradeFoto .precoCx { font-size: 12.5px; color: #d8b93a; }
+
+/* Barra fixa: total clicável (abre a conta) + botão de fechar, sempre à vista */
+.barraFinalizar .barraTotal {
+  background: none; border: 0; color: inherit; text-align: left;
+  padding: 4px 2px; min-height: 52px; flex: 0 1 auto;
+}
+.barraFinalizar .barraTotal small { display: block; }
+@media (max-width: 860px) {
+  /* No celular a conta mora na barra fixa + modal; a caixa lateral sai da frente */
+  .contaBox { display: none; }
+  #tela-balcao.ativa, #tela-mesas.ativa { padding-bottom: 110px; }
+  #toast { bottom: 108px; }
+}
+@media (min-width: 861px) { .barraFinalizar { display: none; } }
+
+/* Produtos: linhas compactas com miniatura pequena */
+#listaProdutos .vendaLinha { padding: 8px 0; gap: 9px; }
+#listaProdutos .fotoMini { width: 44px; height: 44px; border-radius: 9px; }
+#listaProdutos .fotoMini .fotoInicial { font-size: 18px; }
+#listaProdutos .btn { min-height: 44px; padding: 10px 13px; }
+.grupoCategoria { margin: 14px 0 0; }
+
+/* Ajustes finos: sticky funcionando e cards ainda mais baixos */
+html, body { overflow-x: clip; }
+.gradeCompacta .fotoGrade { height: 44px; }
+.gradeCompacta .produtoPrincipal { padding: 6px; }
+.gradeCompacta .precos { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 5px; }
+.gradeCompacta .precoCx { font-size: 11px; }
+@media (max-width: 560px) {
+  #listaProdutos .vendaLinha {
+    display: grid; grid-template-columns: 44px minmax(0, 1fr) auto;
+    column-gap: 9px; row-gap: 4px; align-items: center;
+  }
+  #listaProdutos .fotoMini { grid-row: 1 / span 2; }
+  #listaProdutos .vendaLinha .cresce { grid-column: 2; font-size: 14.5px; line-height: 1.3; }
+  #listaProdutos .qtdEstoque { grid-column: 2; }
+  #listaProdutos .qtdEstoque button { width: 40px; height: 40px; }
+  #listaProdutos .vendaLinha .btn { grid-column: 3; grid-row: 1 / span 2; }
+}
+@media (max-width: 560px) {
+  #subEmpresa { display: none; }
+  #avisoLocal { padding: 8px 12px; font-size: 13.5px; }
+  .faixaBotoes .btn { min-height: 48px; font-size: 16px; }
+  #listaProdutos .vendaLinha .cresce { font-size: 14px; }
+  #listaProdutos .qtdEstoque { grid-column: 3; grid-row: 2; justify-content: flex-end; }
+  #listaProdutos .vendaLinha .btn { grid-row: 1; }
+}
+@media (max-width: 560px) {
+  /* Ajuste rápido de estoque fica no computador; no celular edita pelo botão Editar */
+  #listaProdutos .qtdEstoque { display: none; }
+  #listaProdutos .vendaLinha { grid-template-rows: auto; }
+  #listaProdutos .fotoMini { grid-row: 1; }
+  #listaProdutos .vendaLinha .btn { grid-row: 1; }
+}

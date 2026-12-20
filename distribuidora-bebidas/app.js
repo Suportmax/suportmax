@@ -94,6 +94,22 @@ let clienteBalcao = '';
 let buscaBalcao = '', buscaProdutos = '';
 let categoriaBalcao = 'Todas', categoriaMesa = 'Todas', categoriaProdutos = 'Todas';
 let mesaAbertaDetalhe = null; // número da mesa em atendimento
+let visaoGrade = 'compacta'; // padrão: cards compactos, foto pequena
+try { if (localStorage.getItem('bebidasVisaoGrade') === 'foto') visaoGrade = 'foto'; } catch (e) {}
+function htmlBotaoVisao() {
+  return `<button class="btn claro alternarVisao" data-alternar-visao aria-label="Alternar tamanho dos cards">${visaoGrade === 'compacta' ? '🖼 Foto' : '▦ Compacto'}</button>`;
+}
+function ligarAlternarVisao(raiz, atualizarGrade) {
+  const btn = raiz.querySelector('[data-alternar-visao]');
+  if (!btn) return;
+  btn.onclick = () => {
+    visaoGrade = visaoGrade === 'compacta' ? 'foto' : 'compacta';
+    try { localStorage.setItem('bebidasVisaoGrade', visaoGrade); } catch (e) {}
+    btn.outerHTML = htmlBotaoVisao();
+    ligarAlternarVisao(raiz, atualizarGrade);
+    atualizarGrade();
+  };
+}
 let usuario = null;           // usuário Supabase
 let syncStatus = 'local';     // local | sincronizando | sincronizado | sem-tabela | erro
 let supabaseClient = null;
@@ -493,7 +509,7 @@ function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
   const lista = ordenarProdutos(filtrarProdutos(produtosAtivos(), busca, categoria));
   if (!lista.length) return '<p class="muted">Nenhum produto encontrado. Cadastre em 📦 Produtos.</p>';
   const lancadosDe = id => (itensLancados || []).filter(i => i.produtoId === id);
-  return '<div class="gradeProdutos">' + lista.map(p => {
+  return `<div class="gradeProdutos ${visaoGrade === 'foto' ? 'gradeFoto' : 'gradeCompacta'}">` + lista.map(p => {
     const semEstoque = estado.config.controlarEstoque && (p.estoque || 0) <= 0;
     const lancados = lancadosDe(p.id);
     const qtdUn = lancados.filter(i => i.tipo !== 'caixa').reduce((soma, i) => soma + i.quantidade, 0);
@@ -506,8 +522,8 @@ function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
         ${totalLancado ? `<span class="seloQtd">✓ ${totalLancado}</span>` : ''}
         <span class="nome">${esc(p.nome)}</span>
         <span class="cat">${esc(p.categoria || '')}</span>
-        <span class="precos">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
-        ${estado.config.controlarEstoque ? `<span class="estoque ${semEstoque ? 'vermelho' : estoqueBaixo(p) ? 'laranja' : ''}">${semEstoque ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo: ' + (p.estoque || 0) + ' un' : 'Estoque: ' + (p.estoque || 0) + ' un'}</span>` : ''}
+        <span class="precos"><span class="precoUn">${reais(p.precoUnidade)}</span>${p.precoCaixa ? `<span class="precoCx">Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)</span>` : ''}</span>
+        ${estado.config.controlarEstoque ? `<span class="estoque ${semEstoque ? 'vermelho alertaEstoque' : estoqueBaixo(p) ? 'laranja alertaEstoque' : 'estoqueNormal'}">${semEstoque ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo: ' + (p.estoque || 0) + ' un' : 'Estoque: ' + (p.estoque || 0) + ' un'}</span>` : ''}
       </button>
       ${totalLancado ? `<div class="marcadoBarra">
         <button data-grade-menos="${acao}" data-id="${p.id}" aria-label="Tirar 1 de ${esc(p.nome)}">−</button>
@@ -582,6 +598,86 @@ function adicionarItem(itens, produtoId) {
   else itens.push(L.criarItem(produto, 'unidade', 1));
 }
 
+
+/* Barra fixa de fechamento (celular): total + itens + botão, sempre visível.
+   Tocar no total abre a conta em modal, sem perder o lugar na grade. */
+function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo) {
+  return `<div class="barraFinalizar">
+    <button class="barraTotal" id="${idResumo}" aria-label="Ver a conta lançada">
+      <small>${qtdItens} item(ns) · ver conta ›</small><strong>${reais(total)}</strong>
+    </button>
+    <button class="btn verdeBtn" id="${idBotao}" ${qtdItens ? '' : 'disabled'}>${rotuloBotao}</button>
+  </div>`;
+}
+function abrirContaBalcaoModal() {
+  const conta = L.calcularConta(carrinhoBalcao, {});
+  abrirModal('🧺 Conta do balcão', `
+    <div class="campo"><label>Nome do cliente (opcional)</label>
+      <input id="clienteBalcaoModal" value="${esc(clienteBalcao)}" placeholder="Ex.: João"></div>
+    <div id="itensBalcaoModal">${htmlItens(carrinhoBalcao, 'balcaoModal')}</div>
+    <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
+    <button class="btn verdeBtn bloco" id="finalizarBalcaoModal" ${carrinhoBalcao.length ? '' : 'disabled'}>💰 Finalizar venda</button>
+    ${carrinhoBalcao.length ? '<button class="btn claro bloco" id="limparBalcaoModal" style="margin-top:8px">Limpar conta</button>' : ''}`);
+  document.getElementById('clienteBalcaoModal').oninput = e => { clienteBalcao = e.target.value; };
+  ligarItens(document.getElementById('itensBalcaoModal'), () => carrinhoBalcao,
+    () => { renderBalcao(); abrirContaBalcaoModal(); });
+  document.getElementById('finalizarBalcaoModal').onclick = () => abrirFechamento({
+    titulo: 'Finalizar venda do balcão', origem: 'balcao', cliente: clienteBalcao.trim(),
+    itens: carrinhoBalcao, taxaServicoPercentual: 0,
+    aoConcluir: () => { carrinhoBalcao = []; clienteBalcao = ''; },
+  });
+  const limpar = document.getElementById('limparBalcaoModal');
+  if (limpar) limpar.onclick = async () => {
+    if (await confirmar('Limpar conta', 'Apagar os itens lançados no balcão?', 'Limpar')) {
+      carrinhoBalcao = []; clienteBalcao = ''; fecharModal(); renderBalcao();
+    }
+  };
+}
+function abrirContaMesaModal(n) {
+  const mesa = estado.mesas[n];
+  if (!mesa) return;
+  const conta = L.calcularConta(mesa.itens, { taxaServicoPercentual: estado.config.taxaServicoPercentual });
+  abrirModal(`Conta da Mesa ${n}${mesa.nome ? ' · ' + esc(mesa.nome) : ''}`, `
+    <div id="itensMesaModal">${htmlItens(mesa.itens, 'mesaModal')}</div>
+    <div class="campo" style="margin-top:10px"><label>Observação (opcional)</label>
+      <input id="obsMesaModal" value="${esc(mesa.observacao || '')}" placeholder="Ex.: gelo separado"></div>
+    <div class="totalLinha"><span>Subtotal</span><span>${reais(conta.subtotal)}</span></div>
+    ${conta.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço (${estado.config.taxaServicoPercentual}%)</span><span>${reais(conta.taxaServico)}</span></div>` : ''}
+    <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
+    <button class="btn verdeBtn bloco" id="fecharMesaModal" ${mesa.itens.length ? '' : 'disabled'}>💰 Fechar conta</button>
+    <div class="linha-flex" style="margin-top:8px">
+      <button class="btn claro cresce" id="transferirMesaModal">↔️ Transferir</button>
+      <button class="btn perigo cresce" id="cancelarMesaModal">Cancelar mesa</button>
+    </div>`);
+  ligarItens(document.getElementById('itensMesaModal'), () => estado.mesas[n].itens,
+    () => { salvar(); renderMesas(); abrirContaMesaModal(n); });
+  document.getElementById('obsMesaModal').onchange = e => { mesa.observacao = e.target.value; salvar(); };
+  document.getElementById('fecharMesaModal').onclick = () => abrirFechamento({
+    titulo: 'Fechar conta — Mesa ' + n, origem: 'mesa', mesa: n, cliente: mesa.nome,
+    itens: mesa.itens, taxaServicoPercentual: estado.config.taxaServicoPercentual,
+    observacao: mesa.observacao,
+    aoConcluir: () => { delete estado.mesas[n]; mesaAbertaDetalhe = null; },
+  });
+  document.getElementById('cancelarMesaModal').onclick = async () => {
+    if (await confirmar('Cancelar Mesa ' + n, 'Cancelar a mesa e apagar os itens lançados, sem gerar venda?', 'Cancelar mesa')) {
+      delete estado.mesas[n]; mesaAbertaDetalhe = null; salvar(); fecharModal(); renderMesas(); toast('Mesa ' + n + ' cancelada.');
+    }
+  };
+  document.getElementById('transferirMesaModal').onclick = () => {
+    const livres = numerosMesas().filter(x => x !== n && !estado.mesas[x]);
+    if (!livres.length) { toast('Não há mesa livre para transferir.'); return; }
+    abrirModal('Transferir Mesa ' + n + ' para…',
+      livres.map(x => `<button class="btn claro bloco" data-destino="${x}" style="margin-bottom:8px">Mesa ${x} (livre)</button>`).join(''));
+    document.querySelectorAll('[data-destino]').forEach(btn => btn.onclick = () => {
+      const destino = Number(btn.dataset.destino);
+      estado.mesas[destino] = estado.mesas[n];
+      delete estado.mesas[n];
+      mesaAbertaDetalhe = destino; salvar(); fecharModal(); renderMesas();
+      toast('Conta transferida para a Mesa ' + destino + '.');
+    });
+  };
+}
+
 /* ---------------- Balcão / Recepção ---------------- */
 function renderBalcao() {
   const el = document.getElementById('tela-balcao');
@@ -590,9 +686,14 @@ function renderBalcao() {
     <div class="duasColunas">
       <div class="cartao">
         <h2>🛎️ Recepção / Balcão</h2>
-        <p class="muted">Toque no produto para lançar. Na conta você muda <strong>Unidade/Caixa</strong> e a quantidade.</p>
-        <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código de barras…" value="${esc(buscaBalcao)}">
-        <div id="chipsBalcao">${htmlChipsCategorias(categoriaBalcao, 'balcao')}</div>
+        <p class="muted introTela">Toque no produto para lançar. Na conta você muda <strong>Unidade/Caixa</strong> e a quantidade.</p>
+        <div class="ferramentasProdutos">
+          <div class="linhaBusca">
+            <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código…" value="${esc(buscaBalcao)}">
+            ${htmlBotaoVisao()}
+          </div>
+          <div id="chipsBalcao">${htmlChipsCategorias(categoriaBalcao, 'balcao')}</div>
+        </div>
         <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao)}</div>
       </div>
       <div class="cartao contaBox" id="contaBalcaoBox">
@@ -605,10 +706,7 @@ function renderBalcao() {
         ${carrinhoBalcao.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar conta</button>' : ''}
       </div>
     </div>
-    ${carrinhoBalcao.length ? `<div class="barraFinalizar">
-      <div class="barraTotal"><small>${carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)</small><strong>${reais(conta.total)}</strong></div>
-      <button class="btn verdeBtn" id="finalizarBalcaoBarra">💰 Finalizar venda</button>
-    </div>` : ''}`;
+    ${htmlBarraConta(conta.total, carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0), '💰 Finalizar venda', 'finalizarBalcaoBarra', 'resumoBalcaoBarra')}`;
   const busca = document.getElementById('buscaBalcao');
   const atualizarGradeBalcao = () => {
     document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao);
@@ -631,6 +729,8 @@ function renderBalcao() {
   if (fin) fin.onclick = abrirFinalizarBalcao;
   const finBarra = document.getElementById('finalizarBalcaoBarra');
   if (finBarra) finBarra.onclick = abrirFinalizarBalcao;
+  document.getElementById('resumoBalcaoBarra').onclick = abrirContaBalcaoModal;
+  ligarAlternarVisao(el, atualizarGradeBalcao);
   const limpar = document.getElementById('limparBalcao');
   if (limpar) limpar.onclick = async () => {
     if (await confirmar('Limpar conta', 'Apagar os itens lançados no balcão?', 'Limpar')) {
@@ -710,9 +810,14 @@ function renderMesaDetalhe(el, n) {
     <div class="duasColunas">
       <div class="cartao">
         <h2>🍻 Mesa ${n}${mesa.nome ? ' · ' + esc(mesa.nome) : ''}</h2>
-        <p class="muted">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
-        <input class="busca" id="buscaMesa" type="search" placeholder="🔎 Buscar produto…" value="${esc(buscaMesa)}">
-        <div id="chipsMesa">${htmlChipsCategorias(categoriaMesa, 'mesa')}</div>
+        <p class="muted introTela">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
+        <div class="ferramentasProdutos">
+          <div class="linhaBusca">
+            <input class="busca" id="buscaMesa" type="search" placeholder="🔎 Buscar produto…" value="${esc(buscaMesa)}">
+            ${htmlBotaoVisao()}
+          </div>
+          <div id="chipsMesa">${htmlChipsCategorias(categoriaMesa, 'mesa')}</div>
+        </div>
         <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa, mesa.itens)}</div>
       </div>
       <div class="cartao contaBox">
@@ -729,7 +834,8 @@ function renderMesaDetalhe(el, n) {
           <button class="btn perigo cresce" id="cancelarMesa">Cancelar mesa</button>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${htmlBarraConta(conta.total, mesa.itens.reduce((soma, i) => soma + i.quantidade, 0), '💰 Fechar conta', 'fecharMesaBarra', 'resumoMesaBarra')}`;
   document.getElementById('voltarMesas').onclick = () => { mesaAbertaDetalhe = null; renderMesas(); };
   const busca = document.getElementById('buscaMesa');
   const atualizarGradeMesa = () => {
@@ -741,6 +847,7 @@ function renderMesaDetalhe(el, n) {
     btn.onclick = () => { categoriaMesa = btn.dataset.categoria; atualizarGradeMesa(); });
   busca.oninput = () => { buscaMesa = busca.value; if (buscaMesa.trim()) categoriaMesa = 'Todas'; atualizarGradeMesa(); };
   ligarChipsMesa();
+  ligarAlternarVisao(el, atualizarGradeMesa);
   ligarGradeMesa(n);
   ligarItens(document.getElementById('itensMesa'), () => estado.mesas[n].itens, () => { salvar(); renderMesas(); });
   document.getElementById('obsMesa').onchange = e => { mesa.observacao = e.target.value; salvar(); };
@@ -750,6 +857,8 @@ function renderMesaDetalhe(el, n) {
     observacao: mesa.observacao,
     aoConcluir: () => { delete estado.mesas[n]; mesaAbertaDetalhe = null; },
   });
+  document.getElementById('fecharMesaBarra').onclick = () => document.getElementById('fecharMesa').click();
+  document.getElementById('resumoMesaBarra').onclick = () => abrirContaMesaModal(n);
   document.getElementById('cancelarMesa').onclick = async () => {
     if (await confirmar('Cancelar Mesa ' + n, 'Cancelar a mesa e apagar os itens lançados, sem gerar venda?', 'Cancelar mesa')) {
       delete estado.mesas[n]; mesaAbertaDetalhe = null; salvar(); renderMesas(); toast('Mesa ' + n + ' cancelada.');
@@ -1055,8 +1164,10 @@ function renderProdutos() {
         ${baixos.length ? `<span class="resumoPill laranja">⚠️ ${baixos.length} com estoque baixo ou zerado</span>` : ''}
       </div>
       <p class="muted">Preços e estoque iniciais: ajuste do seu jeito, edite ou apague o que não vende.</p>
-      <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
-      <div id="chipsProdutos">${htmlChipsCategorias(categoriaProdutos, 'produtos')}</div>
+      <div class="ferramentasProdutos">
+        <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
+        <div id="chipsProdutos">${htmlChipsCategorias(categoriaProdutos, 'produtos')}</div>
+      </div>
       <div id="listaProdutos">
       ${grupos.length ? grupos.map(g => `
         <h3 class="grupoCategoria">${esc(g.categoria)} <span class="muted">(${g.itens.length})</span></h3>
