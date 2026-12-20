@@ -18,7 +18,7 @@ function extrair(nome) {
   return match[0];
 }
 
-test('cache v131', () => assert.ok(sw.includes('suportmax-crm-v136')));
+test('cache v131', () => assert.ok(sw.includes('suportmax-crm-v137')));
 
 test('SQL: só tarefas via RPC, sem abrir estado inteiro nem anon', () => {
   for (const trecho of ['owner_id', 'crm_tarefas_compartilhadas_ler', 'crm_tarefas_compartilhadas_gravar',

@@ -45,7 +45,7 @@ function montarContexto({ clientes = [], ordens = [], admin = true } = {}) {
   const nomes = ['dataDeISO', 'esc', 'brl', 'fmtData', 'buscarCli', 'listaOrdens',
     'itensOS', 'itemBruto', 'itemDescV', 'itemTotal', 'subtotalOS', 'valorServicoOS', 'totalOS',
     'nomeClienteOrdem', 'normalizarImportOS', 'textoImportOS', 'dinheiroImportOS',
-    'dataImportOS', 'decodificarCodigoImportOS', 'totalImportOS',
+    'dataImportOS', 'decodificarJSONImport', 'decodificarCodigoImportOS', 'totalImportOS',
     'clienteExistenteImportOS', 'duplicadaImportOS', 'previaImportOS',
     'htmlPreviaImportOS', 'salvarImportOS'];
   const constantes = app.match(/^const IMPORT_OS_(?:PREFIXO|LIMITE) = [^;]+;/gm);
@@ -248,5 +248,5 @@ test('importar OS: css mobile sem estouro horizontal e cache ainda v125 (não pu
   assert.ok(css.includes('.imp-os-codigo{width:100%;max-width:100%;min-width:0;word-break:break-all'));
   assert.ok(css.includes('.imp-os-linha>strong{flex:1 1 180px;min-width:0'));
   assert.ok(css.includes('overflow-wrap:anywhere'));
-  assert.ok(sw.includes('suportmax-crm-v136'), 'protótipo não mexe no cache publicado');
+  assert.ok(sw.includes('suportmax-crm-v137'), 'protótipo não mexe no cache publicado');
 });

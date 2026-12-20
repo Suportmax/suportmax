@@ -43,7 +43,7 @@ function montarContexto({ clientes = [], tarefas = [], admin = true } = {}) {
   const nomes = ['dataDeISO', 'esc', 'fmtData',
     'normalizarImportOS', 'textoImportOS', 'dataImportOS', 'clienteExistenteImportOS',
     'nomeStatusTarefa', 'statusTarefa', 'definirStatusTarefa', 'listaTarefas',
-    'decodificarCodigoImportTarefa', 'duplicadaImportTarefa', 'previaImportTarefa',
+    'decodificarJSONImport', 'decodificarCodigoImportTarefa', 'duplicadaImportTarefa', 'previaImportTarefa',
     'htmlPreviaImportTarefa', 'salvarImportTarefa'];
   const constantes = app.match(/^const (?:IMPORT_TAREFA_(?:PREFIXO|LIMITE)|STATUS_TAREFAS)\s*=\s*[^;]+;/gm);
   assert.equal(constantes.length, 3, 'constantes da importação de tarefa presentes');
@@ -53,7 +53,7 @@ function montarContexto({ clientes = [], tarefas = [], admin = true } = {}) {
   return { api: ctx.__api, db: ctx.db, eventos };
 }
 
-test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v136')));
+test('cache v129', () => assert.ok(sw.includes('suportmax-crm-v137')));
 
 test('importar tarefa: código válido decodifica, prévia e cria cartão a fazer no dia', () => {
   const { api, db, eventos } = montarContexto();

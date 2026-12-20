@@ -104,5 +104,5 @@ test('UI: botão no Editar cliente, prévia modal2, cache v128', () => {
     'CNPJ inválido — confira os dígitos antes de sincronizar'])
     assert.ok(app.includes(trechoUI), trechoUI);
   assert.ok(css.includes('.sync-empresa-btn'));
-  assert.ok(sw.includes('suportmax-crm-v136'));
+  assert.ok(sw.includes('suportmax-crm-v137'));
 });

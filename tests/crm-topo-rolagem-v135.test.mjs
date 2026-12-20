@@ -8,7 +8,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const js = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v135', () => assert.ok(sw.includes('suportmax-crm-v136')));
+test('cache v135', () => assert.ok(sw.includes('suportmax-crm-v137')));
 test('topo desliza para fora só no celular, sem mexer no layout', () => {
   assert.ok(css.includes('.topbar.topo-oculto{transform:translateY(-110%)}'));
   assert.ok(css.includes('.topbar{transition:transform .28s ease;will-change:transform}'));

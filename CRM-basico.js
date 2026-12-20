@@ -9381,29 +9381,52 @@ function dataImportOS(v, rotulo){
     throw new Error(`O campo ${rotulo} precisa ser uma data válida (AAAA-MM-DD). Peça um código novo ao Muse.`);
   return v.trim();
 }
-function decodificarCodigoImportOS(codigo){
-  const limpo = String(codigo==null?'':codigo).replace(/\s+/g,'');
-  if(!limpo) throw new Error('Cole o código que o Muse te passou e toque em Conferir.');
-  if(limpo.length>IMPORT_OS_LIMITE) throw new Error('Esse código é grande demais para uma OS. Confira se colou só o código, sem texto junto.');
-  if(!limpo.startsWith(IMPORT_OS_PREFIXO))
-    throw new Error('Esse texto não é um código de OS do Muse (ele começa com SUPORTMAX-OS-v1:). Confira o que foi colado.');
-  const b64 = limpo.slice(IMPORT_OS_PREFIXO.length);
-  if(!b64 || !/^[A-Za-z0-9_-]+={0,2}$/.test(b64))
-    throw new Error('O código está incompleto ou foi alterado ao colar. Copie de novo, inteiro, do chat com o Muse.');
-  let bruto;
-  try{
-    const padrao = b64.replace(/-/g,'+').replace(/_/g,'/');
-    const binario = atob(padrao + '='.repeat((4 - padrao.length % 4) % 4));
-    const bytes = Uint8Array.from(binario, c=>c.charCodeAt(0));
-    bruto = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
-  }catch(e){
-    throw new Error('Não consegui ler esse código (pode ter cortado no meio). Copie de novo, inteiro, do chat com o Muse.');
+/* Extração tolerante ao colar no celular (v137): o código pode vir
+   dentro de crases de markdown, com texto antes/depois, prefixo em
+   outra caixa (teclado) ou quebrado em linhas. Procuramos o prefixo
+   em qualquer posição e pegamos só o bloco base64/base64url após
+   ele; as validações de conteúdo continuam as mesmas. */
+function decodificarJSONImport(codigo, prefixo, limite, rotulo){
+  const bruto = String(codigo==null?'':codigo);
+  if(!bruto.trim()) throw new Error('Cole o código que o Muse te passou e toque em Conferir.');
+  if(bruto.length>limite*5)
+    throw new Error(`Esse texto é grande demais para um código ${rotulo}. Confira o que foi colado e peça um código novo ao Muse.`);
+  const padraoPrefixo = new RegExp(prefixo.replace(/-/g,'\\s*-\\s*').replace(/:$/,'\\s*:'), 'i');
+  const achado = bruto.match(padraoPrefixo);
+  if(!achado)
+    throw new Error(`Esse texto não é um código ${rotulo} do Muse (ele contém ${prefixo}). Confira o que foi colado.`);
+  const resto = bruto.slice(achado.index + achado[0].length).replace(/^[\s`'"]+/,'');
+  const segmentos = [];
+  for(const linhaBruta of resto.split(/\r?\n/)){
+    const linha = linhaBruta.trim();
+    if(!linha){ if(segmentos.length) break; else continue; }
+    const m = linha.match(/^([A-Za-z0-9_+\/-]+={0,2})(?=$|[\s`'")\]}>.,;:!?])/);
+    if(!m) break;
+    segmentos.push(m[1]);
+    if(m[1].includes('=') || linha.length>m[1].length) break;
   }
-  let obj;
-  try{ obj = JSON.parse(bruto); }
-  catch(e){ throw new Error('O conteúdo desse código está danificado. Peça um código novo ao Muse.'); }
-  if(!obj || typeof obj!=='object' || Array.isArray(obj))
-    throw new Error('O conteúdo desse código não é uma OS. Peça um código novo ao Muse.');
+  if(!segmentos.length || segmentos[0].length>limite)
+    throw new Error(segmentos.length
+      ? `Esse código é grande demais para ${rotulo==='de OS'?'uma OS':'uma tarefa'}. Confira o que foi colado e peça um código novo ao Muse.`
+      : 'O código está incompleto ou foi alterado ao colar. Copie de novo, inteiro, do chat com o Muse.');
+  /* Tenta do bloco mais longo ao mais curto: uma palavra solta na
+     linha seguinte não pode estragar um código válido. */
+  for(let n=segmentos.length; n>=1; n--){
+    const b64 = segmentos.slice(0,n).join('');
+    if(b64.length>limite) continue;
+    const padrao = b64.replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'');
+    if(padrao.length%4===1) continue;
+    try{
+      const binario = atob(padrao + '='.repeat((4 - padrao.length % 4) % 4));
+      const bytes = Uint8Array.from(binario, c=>c.charCodeAt(0));
+      const obj = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes));
+      if(obj && typeof obj==='object' && !Array.isArray(obj)) return obj;
+    }catch(e){ /* tenta o próximo tamanho */ }
+  }
+  throw new Error('Não consegui ler esse código (pode ter cortado no meio). Copie de novo, inteiro, do chat com o Muse.');
+}
+function decodificarCodigoImportOS(codigo){
+  const obj = decodificarJSONImport(codigo, IMPORT_OS_PREFIXO, IMPORT_OS_LIMITE, 'de OS');
   const campos = ['clienteNome','descricao','valor','data','prazo','responsavel','obs','itens','checklist'];
   const desconhecido = Object.keys(obj).find(k=>!campos.includes(k));
   if(desconhecido) throw new Error(`O código traz um campo que o CRM não conhece ("${desconhecido}"). Peça um código novo ao Muse.`);
@@ -9527,7 +9550,7 @@ function abrirImportarOSClaude(){
     <div class="modal-h"><h2>📥 Importar OS do Muse</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b imp-os">
       <div id="impOSEtapaCodigo">
-        <p class="mini imp-os-dica">Peça a OS no chat com o Muse, copie o código que ele devolver (começa com <b>SUPORTMAX-OS-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no CRM sem a sua confirmação.</p>
+        <p class="mini imp-os-dica">Peça a OS no chat com o Muse, copie o código que ele devolver (contém <b>SUPORTMAX-OS-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no CRM sem a sua confirmação.</p>
         <div class="campo full" style="margin-top:10px">
           <label for="impOSCodigo">Código da OS</label>
           <textarea id="impOSCodigo" class="imp-os-codigo" rows="5" data-nao-maiusculas="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="SUPORTMAX-OS-v1:..."></textarea>
@@ -17733,28 +17756,7 @@ function arquivarTarefa(id){
 const IMPORT_TAREFA_PREFIXO = 'SUPORTMAX-TAREFA-v1:';
 const IMPORT_TAREFA_LIMITE = 12000;
 function decodificarCodigoImportTarefa(codigo){
-  const limpo = String(codigo==null?'':codigo).replace(/\s+/g,'');
-  if(!limpo) throw new Error('Cole o código que o Muse te passou e toque em Conferir.');
-  if(limpo.length>IMPORT_TAREFA_LIMITE) throw new Error('Esse código é grande demais para uma tarefa. Confira se colou só o código, sem texto junto.');
-  if(!limpo.startsWith(IMPORT_TAREFA_PREFIXO))
-    throw new Error('Esse texto não é um código de tarefa do Muse (ele começa com SUPORTMAX-TAREFA-v1:). Confira o que foi colado.');
-  const b64 = limpo.slice(IMPORT_TAREFA_PREFIXO.length);
-  if(!b64 || !/^[A-Za-z0-9_-]+={0,2}$/.test(b64))
-    throw new Error('O código está incompleto ou foi alterado ao colar. Copie de novo, inteiro, do chat com o Muse.');
-  let bruto;
-  try{
-    const padrao = b64.replace(/-/g,'+').replace(/_/g,'/');
-    const binario = atob(padrao + '='.repeat((4 - padrao.length % 4) % 4));
-    const bytes = Uint8Array.from(binario, c=>c.charCodeAt(0));
-    bruto = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
-  }catch(e){
-    throw new Error('Não consegui ler esse código (pode ter cortado no meio). Copie de novo, inteiro, do chat com o Muse.');
-  }
-  let obj;
-  try{ obj = JSON.parse(bruto); }
-  catch(e){ throw new Error('O conteúdo desse código está danificado. Peça um código novo ao Muse.'); }
-  if(!obj || typeof obj!=='object' || Array.isArray(obj))
-    throw new Error('O conteúdo desse código não é uma tarefa. Peça um código novo ao Muse.');
+  const obj = decodificarJSONImport(codigo, IMPORT_TAREFA_PREFIXO, IMPORT_TAREFA_LIMITE, 'de tarefa');
   const campos = ['titulo','local','endereco','data','hora','clienteNome','obs','prioridade','status'];
   const desconhecido = Object.keys(obj).find(k=>!campos.includes(k));
   if(desconhecido) throw new Error(`O código traz um campo que o CRM não conhece ("${desconhecido}"). Peça um código novo ao Muse.`);
@@ -17841,7 +17843,7 @@ function abrirImportarTarefaClaude(){
     <div class="modal-h"><h2>📥 Importar tarefa do Muse</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b imp-os">
       <div id="impTarefaEtapaCodigo">
-        <p class="mini imp-os-dica">Fale no chat com o Muse onde você vai atender, copie o código que ele devolver (começa com <b>SUPORTMAX-TAREFA-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no quadro sem a sua confirmação.</p>
+        <p class="mini imp-os-dica">Fale no chat com o Muse onde você vai atender, copie o código que ele devolver (contém <b>SUPORTMAX-TAREFA-v1:</b>) e cole aqui. Você confere tudo na próxima tela antes de salvar — nada entra no quadro sem a sua confirmação.</p>
         <div class="campo full" style="margin-top:10px">
           <label for="impTarefaCodigo">Código da tarefa</label>
           <textarea id="impTarefaCodigo" class="imp-os-codigo" rows="5" data-nao-maiusculas="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="SUPORTMAX-TAREFA-v1:..."></textarea>
