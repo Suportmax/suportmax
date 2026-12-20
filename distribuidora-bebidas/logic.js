@@ -176,8 +176,54 @@
     return payload + crc16(payload);
   }
 
+  /* ---- Fotos dos produtos ---- */
+  // Fotos reais (Wikimedia Commons) embutidas em img/fotos.js; a chave 'exemplo:<nome>' resolve para a dataURL.
+  const FOTOS_EXEMPLOS = [
+    { padrao: /long\s*neck/i, foto: 'exemplo:cerveja-long-neck' },
+    { padrao: /cerveja/i, foto: 'exemplo:cerveja-lata' },
+    { padrao: /refrigerante.*2\s*l/i, foto: 'exemplo:refrigerante-2l' },
+    { padrao: /refrigerante/i, foto: 'exemplo:refrigerante-lata' },
+    { padrao: /energ/i, foto: 'exemplo:energetico' },
+    { padrao: /[aá]gua/i, foto: 'exemplo:agua-mineral' },
+    { padrao: /gelo/i, foto: 'exemplo:gelo' },
+  ];
+
+  function fotoDoExemplo(nome) {
+    const achado = FOTOS_EXEMPLOS.find(f => f.padrao.test(String(nome || '')));
+    return achado ? achado.foto : '';
+  }
+
+  /* Aceita foto enviada (dataURL de imagem), URL http(s) colada ou arquivo do sistema (img/...). */
+  function fotoValida(foto) {
+    if (!foto || typeof foto !== 'string') return false;
+    const f = foto.trim();
+    return /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(f)
+      || /^https?:\/\/[^\s"'<>]+$/i.test(f)
+      || /^img\/[\w.-]+$/i.test(f)
+      || /^exemplo:[\w-]+$/i.test(f);
+  }
+
+  /* Migração: produtos de exemplo ainda sem foto ganham a foto da categoria.
+     Não sobrescreve foto colocada pelo dono, não mexe em preço/estoque/nome,
+     não ressuscita exemplo apagado (só altera quem já está na lista) e respeita
+     quem removeu a foto de propósito (fotoRemovida). Retorna { produtos, alterados }. */
+  function aplicarFotosExemplos(produtos) {
+    let alterados = 0;
+    const novos = (produtos || []).map(p => {
+      if (!p || p.foto || p.fotoRemovida) return p;
+      const ehExemplo = p.exemplo === true || /\(exemplo\)\s*$/i.test(p.nome || '');
+      if (!ehExemplo) return p;
+      const foto = fotoDoExemplo(p.nome);
+      if (!foto) return p;
+      alterados++;
+      return { ...p, foto };
+    });
+    return { produtos: novos, alterados };
+  }
+
   return {
     METODOS, paraCentavos, formatarReais, precoItem, criarItem, totalItem,
+    FOTOS_EXEMPLOS, fotoDoExemplo, fotoValida, aplicarFotosExemplos,
     subtotalItens, unidadesDoItem, calcularConta, dividirIgual, totalPagamentos,
     saldoRestante, troco, movimentarEstoque, estoqueInsuficiente, resumoDia,
     crc16, payloadPix,

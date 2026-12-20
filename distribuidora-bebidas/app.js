@@ -37,13 +37,13 @@ function tempoAberta(iso) {
 
 function estadoPadrao() {
   const exemplos = [
-    ['Cerveja lata 350ml (exemplo)', 'Cerveja', 600, 6600, 12, 240],
-    ['Cerveja long neck (exemplo)', 'Cerveja', 900, 9600, 12, 120],
-    ['Refrigerante lata 350ml (exemplo)', 'Refrigerante', 500, 5400, 12, 120],
-    ['Refrigerante 2L (exemplo)', 'Refrigerante', 1200, 6600, 6, 60],
-    ['Água mineral 500ml (exemplo)', 'Água', 300, 3000, 12, 120],
-    ['Energético lata (exemplo)', 'Energético', 1000, 10800, 12, 60],
-    ['Gelo 5kg (exemplo)', 'Gelo', 1500, 0, 1, 30],
+    ['Cerveja lata 350ml (exemplo)', 'Cerveja', 600, 6600, 12, 240, 'exemplo:cerveja-lata'],
+    ['Cerveja long neck (exemplo)', 'Cerveja', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck'],
+    ['Refrigerante lata 350ml (exemplo)', 'Refrigerante', 500, 5400, 12, 120, 'exemplo:refrigerante-lata'],
+    ['Refrigerante 2L (exemplo)', 'Refrigerante', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l'],
+    ['Água mineral 500ml (exemplo)', 'Água', 300, 3000, 12, 120, 'exemplo:agua-mineral'],
+    ['Energético lata (exemplo)', 'Energético', 1000, 10800, 12, 60, 'exemplo:energetico'],
+    ['Gelo 5kg (exemplo)', 'Gelo', 1500, 0, 1, 30, 'exemplo:gelo'],
   ];
   return {
     config: {
@@ -51,9 +51,9 @@ function estadoPadrao() {
       chavePix: '', cidadePix: 'Lauro de Freitas', quantidadeMesas: 4,
       taxaServicoPercentual: 0, controlarEstoque: true,
     },
-    produtos: exemplos.map(([nome, categoria, pu, pc, upc, estoque]) => ({
+    produtos: exemplos.map(([nome, categoria, pu, pc, upc, estoque, foto]) => ({
       id: uid(), nome, categoria, precoUnidade: pu, precoCaixa: pc,
-      unidadesPorCaixa: upc, estoque, codigoBarras: '', ativo: true, exemplo: true,
+      unidadesPorCaixa: upc, estoque, codigoBarras: '', ativo: true, exemplo: true, foto,
     })),
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao }
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
@@ -81,6 +81,11 @@ function carregarLocal() {
       dados.produtos = dados.produtos || [];
       dados.mesas = dados.mesas || {};
       dados.vendas = dados.vendas || [];
+      const migracao = L.aplicarFotosExemplos(dados.produtos);
+      if (migracao.alterados) {
+        dados.produtos = migracao.produtos;
+        try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(dados)); } catch (e) {}
+      }
       return dados;
     }
   } catch (e) { /* começa do padrão */ }
@@ -133,7 +138,10 @@ async function baixarDaNuvem() {
       estado.produtos = estado.produtos || [];
       estado.mesas = estado.mesas || {};
       estado.vendas = estado.vendas || [];
+      const migracao = L.aplicarFotosExemplos(estado.produtos);
+      if (migracao.alterados) estado.produtos = migracao.produtos;
       try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) {}
+      if (migracao.alterados) await enviarParaNuvem();
       toast('☁️ Dados carregados da nuvem.');
     } else if (remotoEm < estado.atualizadoEm) {
       await enviarParaNuvem();
@@ -231,12 +239,28 @@ function filtrarProdutos(lista, busca) {
   return lista.filter(p => (p.nome + ' ' + (p.categoria || '') + ' ' + (p.codigoBarras || '')).toLowerCase().includes(termo));
 }
 
+function resolverFoto(foto) {
+  if (!L.fotoValida(foto)) return '';
+  if (foto.startsWith('exemplo:')) return (window.FOTOS_EXEMPLOS || {})[foto.slice(8)] || '';
+  return foto;
+}
+
+function htmlFotoProduto(p, classe) {
+  const inicial = esc((p.nome || '?').trim().charAt(0).toUpperCase() || '?');
+  const src = resolverFoto(p.foto);
+  const foto = src
+    ? `<img class="fotoProdutoImg" src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">`
+    : '';
+  return `<span class="fotoWrap ${classe || ''}" aria-hidden="true"><span class="fotoInicial">${inicial}</span>${foto}</span>`;
+}
+
 function htmlGradeProdutos(busca, acao) {
   const lista = filtrarProdutos(produtosAtivos(), busca);
   if (!lista.length) return '<p class="muted">Nenhum produto encontrado. Cadastre em 📦 Produtos.</p>';
   return '<div class="gradeProdutos">' + lista.map(p => {
     const semEstoque = estado.config.controlarEstoque && (p.estoque || 0) <= 0;
     return `<button class="produtoBtn ${semEstoque ? 'semEstoque' : ''}" data-acao="${acao}" data-id="${p.id}">
+      ${htmlFotoProduto(p, 'fotoGrade')}
       <span class="nome">${esc(p.nome)}</span>
       <span class="cat">${esc(p.categoria || '')}</span>
       <span class="precos">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
@@ -679,11 +703,12 @@ function renderProdutos() {
     <div class="cartao">
       <div class="linha-flex"><h2 class="cresce">📦 Produtos</h2>
         <button class="btn primario" id="novoProduto">➕ Novo produto</button></div>
-      <p class="muted">Preço da unidade e preço da caixa. Os itens marcados “(exemplo)” são só para testar: edite ou apague.</p>
+      <p class="muted">Preço da unidade e preço da caixa, com foto para achar rápido no balcão. Os itens marcados “(exemplo)” são só para testar: edite ou apague.</p>
       <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
       <div id="listaProdutos">
       ${lista.length ? lista.map(p => `
         <div class="vendaLinha">
+          ${htmlFotoProduto(p, 'fotoMini')}
           <div class="cresce"><strong>${esc(p.nome)}</strong> ${p.ativo === false ? '<span class="selo cancelada">inativo</span>' : ''}
             <br><span class="muted">${esc(p.categoria || 'Sem categoria')} · Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Caixa ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}${estado.config.controlarEstoque ? ` · Estoque ${p.estoque || 0} un` : ''}</span></div>
           <button class="btn claro" data-editar="${p.id}">Editar</button>
@@ -704,8 +729,21 @@ function campoValor(rotulo, id, centavos) {
 }
 
 function formularioProduto(produto) {
-  const p = produto || { nome: '', categoria: '', precoUnidade: 0, precoCaixa: 0, unidadesPorCaixa: 12, estoque: 0, codigoBarras: '', ativo: true };
+  const p = produto || { nome: '', categoria: '', precoUnidade: 0, precoCaixa: 0, unidadesPorCaixa: 12, estoque: 0, codigoBarras: '', ativo: true, foto: '' };
+  let fotoAtual = L.fotoValida(p.foto) ? p.foto : '';
+  let fotoRemovida = !!p.fotoRemovida;
   abrirModal(produto ? 'Editar produto' : 'Novo produto', `
+    <div class="campo"><label>Foto do produto</label>
+      <div class="fotoFormLinha">
+        <span id="prodFotoPreview">${htmlFotoProduto({ nome: p.nome || '?', foto: fotoAtual }, 'fotoForm')}</span>
+        <div class="cresce">
+          <input type="file" id="prodFotoArquivo" accept="image/*">
+          <p class="muted" style="margin:6px 0">Tire uma foto ou escolha da galeria. Ela é reduzida automaticamente.</p>
+          <button class="btn perigo" id="prodFotoRemover" ${fotoAtual ? '' : 'hidden'}>Remover foto</button>
+        </div>
+      </div>
+      <input id="prodFotoUrl" placeholder="…ou cole o endereço (URL) de uma imagem" value="${fotoAtual && /^https?:\/\//i.test(fotoAtual) ? esc(fotoAtual) : ''}" style="margin-top:8px">
+    </div>
     <div class="campo"><label>Nome *</label><input id="prodNome" value="${esc(p.nome)}" placeholder="Ex.: Cerveja lata 350ml"></div>
     <div class="campo"><label>Categoria</label><input id="prodCategoria" value="${esc(p.categoria || '')}" placeholder="Ex.: Cerveja"></div>
     <div class="grade2">
@@ -719,9 +757,50 @@ function formularioProduto(produto) {
     <button class="btn verdeBtn bloco" id="salvarProduto">💾 Salvar produto</button>
     ${produto ? '<button class="btn perigo bloco" id="excluirProduto" style="margin-top:8px">🗑️ Excluir produto</button>' : ''}
   `);
+  const preview = () => {
+    document.getElementById('prodFotoPreview').innerHTML =
+      htmlFotoProduto({ nome: document.getElementById('prodNome').value || '?', foto: fotoAtual }, 'fotoForm');
+    document.getElementById('prodFotoRemover').hidden = !fotoAtual;
+  };
+  document.getElementById('prodFotoArquivo').onchange = e => {
+    const arquivo = e.target.files && e.target.files[0];
+    if (!arquivo) return;
+    const img = new Image();
+    img.onload = () => {
+      const max = 512;
+      const escala = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * escala));
+      canvas.height = Math.max(1, Math.round(img.height * escala));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      fotoAtual = canvas.toDataURL('image/jpeg', 0.82);
+      fotoRemovida = false;
+      document.getElementById('prodFotoUrl').value = '';
+      URL.revokeObjectURL(img.src);
+      preview();
+      toast('🖼️ Foto pronta. Toque em Salvar produto.');
+    };
+    img.onerror = () => toast('Não consegui ler essa imagem.');
+    img.src = URL.createObjectURL(arquivo);
+  };
+  document.getElementById('prodFotoUrl').oninput = e => {
+    const url = e.target.value.trim();
+    if (!url) { if (!fotoAtual.startsWith('data:')) { fotoAtual = ''; preview(); } return; }
+    if (L.fotoValida(url) && /^https?:\/\//i.test(url)) { fotoAtual = url; fotoRemovida = false; preview(); }
+  };
+  document.getElementById('prodFotoRemover').onclick = () => {
+    fotoAtual = ''; fotoRemovida = true;
+    document.getElementById('prodFotoUrl').value = '';
+    preview();
+  };
   document.getElementById('salvarProduto').onclick = () => {
     const nome = document.getElementById('prodNome').value.trim();
     if (!nome) { toast('Informe o nome do produto.'); return; }
+    const urlDigitada = document.getElementById('prodFotoUrl').value.trim();
+    if (urlDigitada && !L.fotoValida(urlDigitada)) { toast('Esse endereço de imagem não parece válido. Use um link http(s) de foto ou envie da galeria.'); return; }
     const dados = {
       nome,
       categoria: document.getElementById('prodCategoria').value.trim(),
@@ -732,6 +811,8 @@ function formularioProduto(produto) {
       codigoBarras: document.getElementById('prodCodigo').value.trim(),
       ativo: document.getElementById('prodAtivo').checked,
       exemplo: false,
+      foto: fotoAtual,
+      fotoRemovida: fotoAtual ? false : fotoRemovida,
     };
     if (produto) Object.assign(produto, dados);
     else estado.produtos.push({ id: uid(), ...dados });

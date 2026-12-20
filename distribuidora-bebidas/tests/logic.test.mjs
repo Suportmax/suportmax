@@ -94,4 +94,36 @@ teste('payload Pix EMV com CRC válido', () => {
   assert.equal(L.payloadPix({ chave: '' }), '');
 });
 
+teste('migração põe foto nos exemplos sem sobrescrever edição', () => {
+  const produtos = [
+    { id: 'a', nome: 'Cerveja lata 350ml (exemplo)', exemplo: true, precoUnidade: 777, estoque: 5 },
+    { id: 'b', nome: 'Cerveja long neck (exemplo)', exemplo: false, precoUnidade: 900 },
+    { id: 'c', nome: 'Refrigerante 2L (exemplo)', exemplo: true, foto: 'data:image/jpeg;base64,AAAA' },
+    { id: 'd', nome: 'Minha cerveja artesanal', exemplo: false },
+    { id: 'e', nome: 'Gelo 5kg (exemplo)', exemplo: true, fotoRemovida: true },
+  ];
+  const { produtos: novos, alterados } = L.aplicarFotosExemplos(produtos);
+  assert.equal(alterados, 2);
+  assert.equal(novos[0].foto, 'exemplo:cerveja-lata');
+  assert.equal(novos[0].precoUnidade, 777); // preço editado preservado
+  assert.equal(novos[0].estoque, 5);
+  assert.equal(novos[1].foto, 'exemplo:cerveja-long-neck');
+  assert.equal(novos[2].foto, 'data:image/jpeg;base64,AAAA'); // foto do dono intacta
+  assert.equal(novos[3].foto, undefined); // produto criado por ele fica sem foto
+  assert.equal(novos[4].foto, undefined); // remoção de propósito é respeitada
+  assert.equal(produtos[0].foto, undefined); // não muta o original
+  // segunda passagem não altera nada (idempotente, sem ressuscitar apagados)
+  assert.equal(L.aplicarFotosExemplos(novos).alterados, 0);
+});
+
+teste('fotoValida aceita dataURL, URL e arquivo do sistema', () => {
+  assert.ok(L.fotoValida('data:image/jpeg;base64,/9j/abc'));
+  assert.ok(L.fotoValida('https://exemplo.com/foto.jpg'));
+  assert.ok(L.fotoValida('img/gelo.jpg'));
+  assert.ok(L.fotoValida('exemplo:gelo'));
+  assert.ok(!L.fotoValida('javascript:alert(1)'));
+  assert.ok(!L.fotoValida(''));
+  assert.ok(!L.fotoValida(null));
+});
+
 console.log(`\n${passaram} testes passaram.`);

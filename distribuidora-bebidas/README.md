@@ -12,9 +12,13 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos
   parciais/mistos até zerar o saldo.
-- **📦 Produtos:** nome, categoria, preço da unidade, preço da caixa,
-  unidades por caixa, estoque, código de barras, ativo/inativo.
-  Os produtos "(exemplo)" são só para testar o fluxo — edite ou apague.
+- **📦 Produtos:** foto (câmera/galeria do celular, reduzida para no
+  máximo 512px, ou URL de imagem), nome, categoria, preço da unidade,
+  preço da caixa, unidades por caixa, estoque, código de barras,
+  ativo/inativo. A foto aparece grande na grade do Balcão e das Mesas
+  e em miniatura na lista de Produtos; sem foto, mostra a inicial.
+  Os produtos "(exemplo)" já vêm com foto real da bebida e são só
+  para testar o fluxo — edite ou apague.
 - **🧾 Caixa:** resumo do dia, total por forma de pagamento, histórico,
   recibo (impressão 80mm/A4, QR Pix quando há chave configurada,
   copiar resumo para WhatsApp) e cancelamento com restauração de estoque.
@@ -43,4 +47,17 @@ Sem rodar o SQL, nada quebra: o app avisa e continua em modo local.
 - `logic.js` — lógica pura (totais, divisão, pagamentos, estoque, Pix EMV/CRC)
 - `app.js` — telas e sincronização
 - `supabase.sql` — tabela + RLS
+- `img/fotos.js` — fotos reais dos produtos de exemplo (Wikimedia
+  Commons, reduzidas e embutidas como dataURL para não depender de
+  link externo; fontes abaixo)
 - `tests/logic.test.mjs` — testes da lógica (`node tests/logic.test.mjs`)
+
+## Créditos das fotos de exemplo (Wikimedia Commons)
+
+- `cerveja-lata` — "Bavaria pilsener beer can", CC BY-SA 4.0
+- `cerveja-long-neck` — "A33" (garrafa de cerveja), CC BY-SA 3.0
+- `refrigerante-lata` — "Coca-cola 50cl can - Italia", CC BY-SA 3.0
+- `refrigerante-2l` — "Coca Light 2L Bottle", CC BY 3.0
+- `agua-mineral` — "Evian Bottle", CC BY-SA 4.0
+- `energetico` — "Red Bull in Israel" (recorte), CC0
+- `gelo` — "Ice cube bag 02", CC BY-SA 4.0
