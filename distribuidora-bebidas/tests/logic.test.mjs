@@ -126,4 +126,115 @@ teste('fotoValida aceita dataURL, URL e arquivo do sistema', () => {
   assert.ok(!L.fotoValida(null));
 });
 
+
+/* ---- Catálogo novo e sincronização sem perda ---- */
+let seqId = 0;
+const gerarId = () => 'novo-' + (++seqId);
+
+teste('catálogo tem 65 produtos em 7 categorias, todos com foto e preço', () => {
+  assert.equal(L.CATALOGO_EXEMPLOS.length, 65);
+  const cats = {};
+  for (const p of L.CATALOGO_EXEMPLOS) {
+    cats[p.categoria] = (cats[p.categoria] || 0) + 1;
+    assert.ok(p.foto && p.foto.startsWith('exemplo:'), p.nome);
+    assert.ok(p.precoUnidade > 0, p.nome);
+    assert.ok(p.estoque > 0, p.nome);
+    if (p.precoCaixa) assert.ok(p.precoCaixa < p.precoUnidade * p.unidadesPorCaixa, p.nome);
+  }
+  assert.deepEqual(cats, {
+    'Cervejas': 14, 'Refrigerantes': 9, 'Água e sucos': 7, 'Energéticos': 5,
+    'Destilados e vinhos': 8, 'Gelo e churrasco': 11, 'Petiscos': 11,
+  });
+});
+
+teste('migração do catálogo entra só com os novos, sem duplicar nem ressuscitar', () => {
+  const antigos = [
+    { id: 'a', nome: 'Cerveja lata 350ml (exemplo)', categoria: 'Cerveja', exemplo: true, precoUnidade: 777, estoque: 5, foto: 'exemplo:cerveja-lata' },
+    { id: 'b', nome: 'Gelo 5kg (exemplo)', categoria: 'Gelo', exemplo: true, precoUnidade: 1500, estoque: 30, foto: 'exemplo:gelo' },
+    { id: 'c', nome: 'Carvão 3kg', categoria: 'Gelo e churrasco', exemplo: false, precoUnidade: 1800, estoque: 9 },
+    // 'Refrigerante 2L (exemplo)' foi apagado de propósito: não pode voltar
+  ];
+  const r = L.aplicarCatalogoExemplos(antigos, 0, gerarId);
+  assert.equal(r.versao, 2);
+  const nomes = r.produtos.map(p => L.normalizarNome(p.nome));
+  assert.ok(!nomes.includes('refrigerante 2l')); // apagado não ressuscita
+  assert.equal(nomes.filter(n => n === 'carvao 3kg').length, 1); // produto próprio não duplica
+  assert.equal(r.produtos.find(p => p.id === 'a').precoUnidade, 777); // edição preservada
+  assert.equal(r.produtos.find(p => p.id === 'a').categoria, 'Cervejas'); // categoria unificada
+  assert.ok(nomes.includes('brahma lata 350ml') && nomes.includes('amendoim japones pacote'));
+  assert.equal(r.produtos.length, 3 + 58 - 1); // 58 novos menos o carvão que já existia
+  // segunda passagem (versão gravada): nada entra, apagar não ressuscita
+  const semBrahma = r.produtos.filter(p => L.normalizarNome(p.nome) !== 'brahma lata 350ml');
+  const r2 = L.aplicarCatalogoExemplos(semBrahma, r.versao, gerarId);
+  assert.equal(r2.alterados, 0);
+  assert.ok(!r2.produtos.some(p => L.normalizarNome(p.nome) === 'brahma lata 350ml'));
+});
+
+function estadoBase(extra) {
+  return {
+    config: { nomeEmpresa: 'Império das Bebidas' }, configAtualizadoEm: '2026-12-20T10:00:00Z',
+    catalogoVersao: 2, apagados: { produtos: {}, mesas: {} },
+    produtos: [{ id: 'p1', nome: 'Brahma lata', precoUnidade: 550, estoque: 100, updatedAt: '2026-12-20T10:00:00Z' }],
+    mesas: {}, vendas: [], atualizadoEm: '2026-12-20T10:00:00Z', ...extra,
+  };
+}
+
+teste('merge: venda no celular + mesa no computador ficam as duas', () => {
+  const celular = estadoBase({
+    vendas: [{ id: 'v1', total: 5500, fechadaEm: '2026-12-20T11:00:00Z', updatedAt: '2026-12-20T11:00:00Z', pagamentos: [{ metodo: 'pix', valor: 5500 }] }],
+    atualizadoEm: '2026-12-20T11:00:00Z',
+  });
+  const computador = estadoBase({
+    mesas: { 2: { nome: 'João', abertaEm: '2026-12-20T11:05:00Z', atualizadoEm: '2026-12-20T11:05:00Z', itens: [{ produtoId: 'p1', quantidade: 3 }] } },
+    atualizadoEm: '2026-12-20T11:05:00Z',
+  });
+  const m = L.mesclarEstados(celular, computador);
+  assert.equal(m.vendas.length, 1);
+  assert.equal(m.mesas[2].nome, 'João');
+  const m2 = L.mesclarEstados(computador, celular); // ordem não importa
+  assert.equal(m2.vendas.length, 1);
+  assert.equal(m2.mesas[2].nome, 'João');
+});
+
+teste('merge: produto apagado num aparelho não volta; edição mais nova vence', () => {
+  const apagou = estadoBase({
+    produtos: [], apagados: { produtos: { p1: '2026-12-20T12:00:00Z' }, mesas: {} },
+    atualizadoEm: '2026-12-20T12:00:00Z',
+  });
+  const antigo = estadoBase({});
+  assert.equal(L.mesclarEstados(apagou, antigo).produtos.length, 0);
+  assert.equal(L.mesclarEstados(antigo, apagou).produtos.length, 0);
+  const editadoDepois = estadoBase({
+    produtos: [{ id: 'p1', nome: 'Brahma lata', precoUnidade: 600, estoque: 90, updatedAt: '2026-12-20T13:00:00Z' }],
+    atualizadoEm: '2026-12-20T13:00:00Z',
+  });
+  const m = L.mesclarEstados(apagou, editadoDepois); // recriado/editado após apagar: fica, com preço novo
+  assert.equal(m.produtos.length, 1);
+  assert.equal(m.produtos[0].precoUnidade, 600);
+});
+
+teste('merge: mesa fechada não reabre e venda cancelada vence', () => {
+  const fechou = estadoBase({
+    mesas: {}, apagados: { produtos: {}, mesas: { 1: '2026-12-20T12:00:00Z' } },
+    vendas: [{ id: 'v1', total: 1000, fechadaEm: '2026-12-20T11:00:00Z', cancelada: true, canceladaEm: '2026-12-20T12:00:00Z', updatedAt: '2026-12-20T12:00:00Z', pagamentos: [] }],
+    atualizadoEm: '2026-12-20T12:00:00Z',
+  });
+  const atrasado = estadoBase({
+    mesas: { 1: { nome: 'Maria', abertaEm: '2026-12-20T10:30:00Z', atualizadoEm: '2026-12-20T11:00:00Z', itens: [] } },
+    vendas: [{ id: 'v1', total: 1000, fechadaEm: '2026-12-20T11:00:00Z', updatedAt: '2026-12-20T11:00:00Z', pagamentos: [] }],
+    atualizadoEm: '2026-12-20T11:00:00Z',
+  });
+  const m = L.mesclarEstados(atrasado, fechou);
+  assert.equal(m.mesas[1], undefined);
+  assert.equal(m.vendas[0].cancelada, true);
+});
+
+teste('merge: nuvem vazia ou corrompida não apaga dados locais', () => {
+  const local = estadoBase({ vendas: [{ id: 'v1', total: 100, fechadaEm: '2026-12-20T11:00:00Z', pagamentos: [] }] });
+  assert.equal(L.mesclarEstados(local, {}), local);
+  assert.equal(L.mesclarEstados(local, null), local);
+  assert.equal(L.mesclarEstados(local, { produtos: [], vendas: [], mesas: {} }), local);
+  assert.equal(L.mesclarEstados({}, local), local);
+});
+
 console.log(`\n${passaram} testes passaram.`);
