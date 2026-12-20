@@ -248,5 +248,5 @@ test('importar OS: css mobile sem estouro horizontal e cache ainda v125 (não pu
   assert.ok(css.includes('.imp-os-codigo{width:100%;max-width:100%;min-width:0;word-break:break-all'));
   assert.ok(css.includes('.imp-os-linha>strong{flex:1 1 180px;min-width:0'));
   assert.ok(css.includes('overflow-wrap:anywhere'));
-  assert.ok(sw.includes('suportmax-crm-v137'), 'protótipo não mexe no cache publicado');
+  assert.ok(sw.includes('suportmax-crm-v138'), 'protótipo não mexe no cache publicado');
 });

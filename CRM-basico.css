@@ -2427,3 +2427,61 @@ body.quadro-tela-cheia .tc-adicionar{flex:0 0 auto}
 .selo,.badge{display:inline-block}
 .rel-bar-lbl{white-space:normal;overflow-wrap:anywhere}
 .chip,.cal-chip{max-width:100%;box-sizing:border-box}
+
+/* ===== v138: página que balança — auditoria mobile completa =====
+   Causa principal (foto/relato do usuário, tela de Tarefas): os filhos
+   de .tarefa-topo não tinham min-width:0, então a fileira de botões
+   nowrap (.tk-acoes-topo, ~662px de conteúdo) forçava o cartão inteiro
+   para 662px e a página corria/balançava para o lado no celular, com
+   botões fora da tela. Mesma família: .end das linhas de lista
+   (Contratos a 360px vazava 10px) e o kanban com margin-right:-14px
+   maior que o padding da tela (11px) vazando 2-3px.
+   Correções contidas, sem esconder conteúdo:
+   - filhos do topo de Tarefas encolhem; a fileira de ações rola
+     contida (overflow-x:auto que já existia passa a funcionar);
+   - linhas de lista quebram e o bloco de ações cabe na largura;
+   - margem do kanban casa com o padding da tela;
+   - snap do kanban vira proximity (mandatory puxava a página de lado
+     ao rolar na vertical sobre o quadro);
+   - altura estável no Safari: 100svh em vez de 100dvh no mobile —
+     dvh muda quando a barra de endereço recolhe e a página/modal
+     redimensionava durante a rolagem ("se mexendo");
+   - sidebar fechada invisível (a sombra dela vazava na borda);
+   - hover que desloca cartão não dispara no toque. */
+.tarefa-topo>*{min-width:0;max-width:100%}
+.tarefa-topo-info{min-width:0}
+.tarefa-semana{flex-wrap:wrap;max-width:100%}
+.tarefa-semana .sem-titulo{flex:1 1 auto;min-width:0}
+.tk-acoes-topo{max-width:100%}
+.linha-lista .end{min-width:0;max-width:100%}
+.linha-lista .end>span{max-width:100%}
+@media(max-width:850px){
+  .tarefas-quadro{scroll-snap-type:x proximity}
+}
+@media(max-width:560px){
+  .tarefas-quadro{margin-right:-11px;padding-right:11px}
+}
+@media(max-width:640px){
+  .linha-lista{flex-wrap:wrap}
+  .linha-lista .end{flex:1 1 100%;margin-left:0}
+}
+@media(max-width:980px){
+  body,.app{min-height:100vh;min-height:100svh}
+  .overlay{min-height:100vh;min-height:100svh}
+  .modal:not(.cadastro-compacto){
+    max-height:calc(100vh - 24px);
+    max-height:calc(100svh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px);
+  }
+  .modal.cadastro-compacto{
+    max-height:calc(100vh - 16px);
+    max-height:calc(100svh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 16px);
+  }
+  .topbar{will-change:auto}
+}
+@media(max-width:900px){
+  .sidebar{visibility:hidden;transition:transform .22s ease,visibility 0s linear .22s}
+  body.menu-aberto .sidebar{visibility:visible;transition:transform .22s ease}
+}
+@media(hover:none){
+  .cat-card:hover,.card-cli:hover,.ff-etapa:hover,.tk-card:hover,.stat:hover{transform:none}
+}

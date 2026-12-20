@@ -8,7 +8,7 @@ const app = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v123', () => assert.ok(sw.includes('suportmax-crm-v137')));
+test('cache v123', () => assert.ok(sw.includes('suportmax-crm-v138')));
 
 test('fluxo de status completo mantendo os antigos', () => {
   for (const id of ['pendente','aprovada','comprando','comprada','recebida','cancelada'])

@@ -8,7 +8,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const js = readFileSync(join(root, 'CRM-basico.js'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v136', () => assert.ok(sw.includes('suportmax-crm-v137')));
+test('cache v136', () => assert.ok(sw.includes('suportmax-crm-v138')));
 
 test('selo da OS parcelada quebra linha em vez de vazar do cartão', () => {
   const bloco = css.slice(css.indexOf('v136: selos/badges longos'));
