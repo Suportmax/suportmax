@@ -253,74 +253,74 @@
     return { produtos: novos, alterados };
   }
 
-  /* ---- Catálogo inicial (exemplos editáveis, preços de exemplo) ---- */
+  /* ---- Catálogo inicial (preços/estoque iniciais, editáveis) ---- */
   // [chave, nome, categoria, preço unidade, preço caixa, un/caixa, estoque, foto, novoNaVersao2]
   const CATALOGO_BRUTO = [
-    ['cerveja-lata', 'Cerveja lata 350ml (exemplo)', 'Cervejas', 600, 6600, 12, 240, 'exemplo:cerveja-lata', 0],
-    ['cerveja-long-neck', 'Cerveja long neck (exemplo)', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 0],
-    ['brahma-lata', 'Brahma lata 350ml (exemplo)', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['skol-lata', 'Skol lata 350ml (exemplo)', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['itaipava-lata', 'Itaipava lata 350ml (exemplo)', 'Cervejas', 500, 10200, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['devassa-lata', 'Devassa lata 350ml (exemplo)', 'Cervejas', 550, 11400, 24, 180, 'exemplo:cerveja-latas', 1],
-    ['amstel-lata', 'Amstel lata 350ml (exemplo)', 'Cervejas', 600, 12600, 24, 180, 'exemplo:cerveja-latas', 1],
-    ['glacial-latao', 'Glacial latão 473ml (exemplo)', 'Cervejas', 650, 7200, 12, 180, 'exemplo:cerveja-latas', 1],
-    ['heineken-long-neck', 'Heineken long neck 330ml (exemplo)', 'Cervejas', 1100, 11400, 12, 120, 'exemplo:cerveja-long-neck', 1],
-    ['budweiser-long-neck', 'Budweiser long neck 330ml (exemplo)', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 1],
-    ['corona-long-neck', 'Corona long neck 355ml (exemplo)', 'Cervejas', 1200, 12600, 12, 72, 'exemplo:cerveja-long-neck', 1],
-    ['original-600', 'Original garrafa 600ml (exemplo)', 'Cervejas', 1300, 28800, 24, 96, 'exemplo:cerveja-garrafa', 1],
-    ['antarctica-litrao', 'Antarctica litrão 1L (exemplo)', 'Cervejas', 1400, 15000, 12, 60, 'exemplo:cerveja-garrafa', 1],
-    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml (exemplo)', 'Cervejas', 700, 7200, 12, 60, 'exemplo:cerveja-latas', 1],
-    ['refrigerante-lata', 'Refrigerante lata 350ml (exemplo)', 'Refrigerantes', 500, 5400, 12, 120, 'exemplo:refrigerante-lata', 0],
-    ['refrigerante-2l', 'Refrigerante 2L (exemplo)', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l', 0],
-    ['coca-lata', 'Coca-Cola lata 350ml (exemplo)', 'Refrigerantes', 600, 6600, 12, 180, 'exemplo:refrigerante-lata', 1],
-    ['coca-2l', 'Coca-Cola 2L (exemplo)', 'Refrigerantes', 1400, 7800, 6, 60, 'exemplo:refrigerante-2l', 1],
-    ['guarana-lata', 'Guaraná Antarctica lata 350ml (exemplo)', 'Refrigerantes', 550, 6000, 12, 180, 'exemplo:guarana-lata', 1],
-    ['guarana-2l', 'Guaraná Antarctica 2L (exemplo)', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:guarana-lata', 1],
-    ['fanta-2l', 'Fanta Laranja 2L (exemplo)', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:fanta', 1],
-    ['sprite-2l', 'Sprite 2L (exemplo)', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:sprite', 1],
-    ['pepsi-2l', 'Pepsi 2L (exemplo)', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:pepsi', 1],
-    ['agua-500', 'Água mineral 500ml (exemplo)', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-mineral', 0],
-    ['agua-15l', 'Água mineral 1,5L (exemplo)', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-mineral', 1],
-    ['agua-com-gas', 'Água com gás 500ml (exemplo)', 'Água e sucos', 400, 4200, 12, 72, 'exemplo:agua-com-gas', 1],
-    ['agua-coco', 'Água de coco 1L (exemplo)', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
-    ['h2oh', 'H2OH 500ml (exemplo)', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:agua-com-gas', 1],
-    ['suco-caixinha', 'Suco de caixinha 1L (exemplo)', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco', 1],
-    ['suco-lata', 'Suco lata 290ml (exemplo)', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco', 1],
-    ['energetico', 'Energético lata (exemplo)', 'Energéticos', 1000, 10800, 12, 60, 'exemplo:energetico', 0],
-    ['monster', 'Monster 473ml (exemplo)', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:energetico', 1],
-    ['red-bull', 'Red Bull 250ml (exemplo)', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:energetico', 1],
-    ['tnt', 'TNT Energy Drink 269ml (exemplo)', 'Energéticos', 800, 8400, 12, 60, 'exemplo:energetico', 1],
-    ['isotonico', 'Isotônico 500ml (exemplo)', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
-    ['cachaca', 'Cachaça 1L (exemplo)', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
-    ['vodka', 'Vodka Smirnoff 998ml (exemplo)', 'Destilados e vinhos', 4500, 50400, 12, 24, 'exemplo:vodka', 1],
-    ['whisky', 'Whisky 1L (exemplo)', 'Destilados e vinhos', 9000, 0, 1, 12, 'exemplo:whisky', 1],
-    ['gin', 'Gin 750ml (exemplo)', 'Destilados e vinhos', 5500, 0, 1, 18, 'exemplo:gin', 1],
-    ['campari', 'Campari 998ml (exemplo)', 'Destilados e vinhos', 6500, 0, 1, 12, 'exemplo:campari', 1],
-    ['aperol', 'Aperol 750ml (exemplo)', 'Destilados e vinhos', 7000, 0, 1, 12, 'exemplo:aperol', 1],
-    ['vinho', 'Vinho tinto suave 750ml (exemplo)', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
-    ['espumante', 'Espumante 750ml (exemplo)', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
-    ['gelo-5kg', 'Gelo 5kg (exemplo)', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo', 0],
-    ['gelo-barra', 'Gelo em barra (exemplo)', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo', 1],
-    ['gelo-saborizado', 'Gelo saborizado p/ drink (exemplo)', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo', 1],
-    ['carvao-3kg', 'Carvão 3kg (exemplo)', 'Gelo e churrasco', 2000, 0, 1, 40, 'exemplo:carvao', 1],
-    ['carvao-5kg', 'Carvão 5kg (exemplo)', 'Gelo e churrasco', 3000, 0, 1, 30, 'exemplo:carvao', 1],
-    ['acendedor', 'Acendedor de churrasqueira (exemplo)', 'Gelo e churrasco', 1000, 0, 1, 30, 'exemplo:carvao', 1],
-    ['sal-grosso', 'Sal grosso 1kg (exemplo)', 'Gelo e churrasco', 600, 0, 1, 30, 'exemplo:sal-grosso', 1],
-    ['espeto-bambu', 'Espeto de bambu pacote (exemplo)', 'Gelo e churrasco', 800, 0, 1, 30, 'exemplo:espetinho', 1],
-    ['copo-descartavel', 'Copo descartável pacote c/ 100 (exemplo)', 'Gelo e churrasco', 1200, 0, 1, 25, 'exemplo:descartavel', 1],
-    ['guardanapo', 'Guardanapo pacote (exemplo)', 'Gelo e churrasco', 500, 0, 1, 30, 'exemplo:descartavel', 1],
-    ['limao', 'Limão 1kg (exemplo)', 'Gelo e churrasco', 800, 0, 1, 20, 'exemplo:limao', 1],
-    ['amendoim-japones', 'Amendoim japonês pacote (exemplo)', 'Petiscos', 800, 8400, 12, 60, 'exemplo:amendoim', 1],
-    ['amendoim-torrado', 'Amendoim torrado pacote (exemplo)', 'Petiscos', 700, 7200, 12, 60, 'exemplo:amendoim', 1],
-    ['castanha-caju', 'Castanha de caju pacote (exemplo)', 'Petiscos', 2000, 0, 1, 30, 'exemplo:castanha', 1],
-    ['torresmo', 'Torresmo pacote (exemplo)', 'Petiscos', 1200, 0, 1, 30, 'exemplo:torresmo', 1],
-    ['pipoca', 'Pipoca de micro-ondas (exemplo)', 'Petiscos', 600, 6000, 12, 48, 'exemplo:pipoca', 1],
-    ['batata-chips', 'Batata chips pacote (exemplo)', 'Petiscos', 800, 8400, 12, 60, 'exemplo:chips', 1],
-    ['azeitona', 'Azeitona pote (exemplo)', 'Petiscos', 1500, 0, 1, 24, 'exemplo:azeitona', 1],
-    ['palmito', 'Palmito pote (exemplo)', 'Petiscos', 2200, 0, 1, 18, 'exemplo:palmito', 1],
-    ['queijo-coalho', 'Queijo coalho pacote (exemplo)', 'Petiscos', 2800, 0, 1, 20, 'exemplo:queijo-coalho', 1],
-    ['linguica-calabresa', 'Linguiça calabresa 1kg (exemplo)', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica', 1],
-    ['espetinho-congelado', 'Espetinho congelado pacote (exemplo)', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho', 1],
+    ['cerveja-lata', 'Cerveja lata 350ml', 'Cervejas', 600, 6600, 12, 240, 'exemplo:cerveja-lata', 0],
+    ['cerveja-long-neck', 'Cerveja long neck', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 0],
+    ['brahma-lata', 'Brahma lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
+    ['skol-lata', 'Skol lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
+    ['itaipava-lata', 'Itaipava lata 350ml', 'Cervejas', 500, 10200, 24, 240, 'exemplo:cerveja-latas', 1],
+    ['devassa-lata', 'Devassa lata 350ml', 'Cervejas', 550, 11400, 24, 180, 'exemplo:cerveja-latas', 1],
+    ['amstel-lata', 'Amstel lata 350ml', 'Cervejas', 600, 12600, 24, 180, 'exemplo:cerveja-latas', 1],
+    ['glacial-latao', 'Glacial latão 473ml', 'Cervejas', 650, 7200, 12, 180, 'exemplo:cerveja-latas', 1],
+    ['heineken-long-neck', 'Heineken long neck 330ml', 'Cervejas', 1100, 11400, 12, 120, 'exemplo:cerveja-long-neck', 1],
+    ['budweiser-long-neck', 'Budweiser long neck 330ml', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 1],
+    ['corona-long-neck', 'Corona long neck 355ml', 'Cervejas', 1200, 12600, 12, 72, 'exemplo:cerveja-long-neck', 1],
+    ['original-600', 'Original garrafa 600ml', 'Cervejas', 1300, 28800, 24, 96, 'exemplo:cerveja-garrafa', 1],
+    ['antarctica-litrao', 'Antarctica litrão 1L', 'Cervejas', 1400, 15000, 12, 60, 'exemplo:cerveja-garrafa', 1],
+    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml', 'Cervejas', 700, 7200, 12, 60, 'exemplo:cerveja-latas', 1],
+    ['refrigerante-lata', 'Refrigerante lata 350ml', 'Refrigerantes', 500, 5400, 12, 120, 'exemplo:refrigerante-lata', 0],
+    ['refrigerante-2l', 'Refrigerante 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l', 0],
+    ['coca-lata', 'Coca-Cola lata 350ml', 'Refrigerantes', 600, 6600, 12, 180, 'exemplo:refrigerante-lata', 1],
+    ['coca-2l', 'Coca-Cola 2L', 'Refrigerantes', 1400, 7800, 6, 60, 'exemplo:refrigerante-2l', 1],
+    ['guarana-lata', 'Guaraná Antarctica lata 350ml', 'Refrigerantes', 550, 6000, 12, 180, 'exemplo:guarana-lata', 1],
+    ['guarana-2l', 'Guaraná Antarctica 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:guarana-lata', 1],
+    ['fanta-2l', 'Fanta Laranja 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:fanta', 1],
+    ['sprite-2l', 'Sprite 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:sprite', 1],
+    ['pepsi-2l', 'Pepsi 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:pepsi', 1],
+    ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-mineral', 0],
+    ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-mineral', 1],
+    ['agua-com-gas', 'Água com gás 500ml', 'Água e sucos', 400, 4200, 12, 72, 'exemplo:agua-com-gas', 1],
+    ['agua-coco', 'Água de coco 1L', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
+    ['h2oh', 'H2OH 500ml', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:agua-com-gas', 1],
+    ['suco-caixinha', 'Suco de caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco', 1],
+    ['suco-lata', 'Suco lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco', 1],
+    ['energetico', 'Energético lata', 'Energéticos', 1000, 10800, 12, 60, 'exemplo:energetico', 0],
+    ['monster', 'Monster 473ml', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:energetico', 1],
+    ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:energetico', 1],
+    ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 60, 'exemplo:energetico', 1],
+    ['isotonico', 'Isotônico 500ml', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
+    ['cachaca', 'Cachaça 1L', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
+    ['vodka', 'Vodka Smirnoff 998ml', 'Destilados e vinhos', 4500, 50400, 12, 24, 'exemplo:vodka', 1],
+    ['whisky', 'Whisky 1L', 'Destilados e vinhos', 9000, 0, 1, 12, 'exemplo:whisky', 1],
+    ['gin', 'Gin 750ml', 'Destilados e vinhos', 5500, 0, 1, 18, 'exemplo:gin', 1],
+    ['campari', 'Campari 998ml', 'Destilados e vinhos', 6500, 0, 1, 12, 'exemplo:campari', 1],
+    ['aperol', 'Aperol 750ml', 'Destilados e vinhos', 7000, 0, 1, 12, 'exemplo:aperol', 1],
+    ['vinho', 'Vinho tinto suave 750ml', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
+    ['espumante', 'Espumante 750ml', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
+    ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo', 0],
+    ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo', 1],
+    ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo', 1],
+    ['carvao-3kg', 'Carvão 3kg', 'Gelo e churrasco', 2000, 0, 1, 40, 'exemplo:carvao', 1],
+    ['carvao-5kg', 'Carvão 5kg', 'Gelo e churrasco', 3000, 0, 1, 30, 'exemplo:carvao', 1],
+    ['acendedor', 'Acendedor de churrasqueira', 'Gelo e churrasco', 1000, 0, 1, 30, 'exemplo:carvao', 1],
+    ['sal-grosso', 'Sal grosso 1kg', 'Gelo e churrasco', 600, 0, 1, 30, 'exemplo:sal-grosso', 1],
+    ['espeto-bambu', 'Espeto de bambu pacote', 'Gelo e churrasco', 800, 0, 1, 30, 'exemplo:espetinho', 1],
+    ['copo-descartavel', 'Copo descartável pacote c/ 100', 'Gelo e churrasco', 1200, 0, 1, 25, 'exemplo:descartavel', 1],
+    ['guardanapo', 'Guardanapo pacote', 'Gelo e churrasco', 500, 0, 1, 30, 'exemplo:descartavel', 1],
+    ['limao', 'Limão 1kg', 'Gelo e churrasco', 800, 0, 1, 20, 'exemplo:limao', 1],
+    ['amendoim-japones', 'Amendoim japonês pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:amendoim', 1],
+    ['amendoim-torrado', 'Amendoim torrado pacote', 'Petiscos', 700, 7200, 12, 60, 'exemplo:amendoim', 1],
+    ['castanha-caju', 'Castanha de caju pacote', 'Petiscos', 2000, 0, 1, 30, 'exemplo:castanha', 1],
+    ['torresmo', 'Torresmo pacote', 'Petiscos', 1200, 0, 1, 30, 'exemplo:torresmo', 1],
+    ['pipoca', 'Pipoca de micro-ondas', 'Petiscos', 600, 6000, 12, 48, 'exemplo:pipoca', 1],
+    ['batata-chips', 'Batata chips pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:chips', 1],
+    ['azeitona', 'Azeitona pote', 'Petiscos', 1500, 0, 1, 24, 'exemplo:azeitona', 1],
+    ['palmito', 'Palmito pote', 'Petiscos', 2200, 0, 1, 18, 'exemplo:palmito', 1],
+    ['queijo-coalho', 'Queijo coalho pacote', 'Petiscos', 2800, 0, 1, 20, 'exemplo:queijo-coalho', 1],
+    ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica', 1],
+    ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho', 1],
   ];
   const CATALOGO_EXEMPLOS = CATALOGO_BRUTO.map(([chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo]) => ({
     chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo: !!novo,
@@ -365,6 +365,28 @@
       alterados++;
     }
     return { produtos: lista, alterados, versao: VERSAO_CATALOGO };
+  }
+
+  /* Migração: tira o sufixo "(exemplo)" do nome dos produtos do catálogo
+     inicial de quem já abriu o sistema. Só mexe em produto do catálogo
+     (chaveExemplo/exemplo) cujo nome ainda é exatamente o nome inicial;
+     nome que o dono editou para outra coisa fica como está, produto próprio
+     não é tocado e nada é recriado (apagado não volta). */
+  function removerSufixoExemplo(produtos) {
+    const nomePorChave = new Map(CATALOGO_EXEMPLOS.map(i => [i.chave, i.nome]));
+    const nomesCatalogo = new Set(CATALOGO_EXEMPLOS.map(i => normalizarNome(i.nome)));
+    let alterados = 0;
+    const novos = (produtos || []).map(p => {
+      if (!p || !/\(exemplo\)\s*$/i.test(p.nome || '')) return p;
+      const baseNome = String(p.nome).replace(/\s*\(exemplo\)\s*$/i, '').trim();
+      const doCatalogo = p.chaveExemplo
+        ? nomePorChave.get(p.chaveExemplo) === baseNome
+        : p.exemplo === true && nomesCatalogo.has(normalizarNome(baseNome));
+      if (!doCatalogo) return p;
+      alterados++;
+      return { ...p, nome: baseNome };
+    });
+    return { produtos: novos, alterados };
   }
 
   /* ---- Sincronização sem perda: merge por entidade ---- */
@@ -464,6 +486,6 @@
     subtotalItens, unidadesDoItem, calcularConta, dividirIgual, totalPagamentos,
     saldoRestante, troco, movimentarEstoque, estoqueInsuficiente, resumoDia,
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
-    normalizarNome, aplicarCatalogoExemplos, estadoVazio, mesclarEstados,
+    normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, estadoVazio, mesclarEstados,
   };
 });
