@@ -163,4 +163,24 @@ teste('usuarios com senha espelhados no aparelho e icone sempre pede login (foto
     'abrir confere versao nova e recarrega para ela');
 });
 
+teste('usuarios com senha sincronizam com confirmacao, sem falha silenciosa (foto 21/12 Irlan)', () => {
+  const app = ler('app.js');
+  // Defeito real: usuarios criados davam erro de senha no outro aparelho
+  // porque o cadastro nunca confirmou na nuvem e ninguem avisou.
+  assert.ok(app.includes('salvarUsuariosEConfirmar'), 'cadastro/troca/desativacao confirmam na nuvem');
+  assert.ok(app.includes('assinaturaConferida === assinaturaLocal'),
+    'sincronizar relê a nuvem e confere a secao de usuarios');
+  assert.ok(app.includes('CHAVE_USUARIOS_CONFIRMADOS'), 'assinatura confirmada guardada no aparelho');
+  assert.ok(app.includes('Usuários ainda não sincronizados'), 'aviso visivel em Configuracoes');
+  assert.ok(app.includes('Sincronizar usuários agora'), 'botao para sincronizar de novo');
+  assert.ok(app.includes('Salvo só neste aparelho'), 'sem sessao do dono avisa na hora');
+  assert.ok(app.includes('Usuário não encontrado neste aparelho'),
+    'login distingue nao sincronizado de senha errada');
+  assert.ok(app.includes('Redefinir senha') && app.includes('usuarioLocalPrecisaRedefinir'),
+    'hash incompativel tem recuperacao pelo administrador');
+  assert.ok(app.includes("'sha256:' +"), 'hash novo com prefixo de formato');
+  assert.ok(app.includes("principal.replace(/^sha256:/, '') === guardado"),
+    'hash antigo sem prefixo continua entrando');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

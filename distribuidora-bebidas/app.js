@@ -9,6 +9,7 @@ const CHAVE_LOCAL = 'distribuidora-bebidas-v1';
 const CHAVE_BACKUP = 'distribuidora-bebidas-backup-v1';
 const CHAVE_SYNC = 'distribuidora-bebidas-sync-v1';
 const CHAVE_USUARIOS_APARELHO = 'distribuidora-bebidas-usuarios-v1';
+const CHAVE_USUARIOS_CONFIRMADOS = 'distribuidora-bebidas-usuarios-confirmados-v1';
 const NOME_PADRAO = 'Império das Bebidas';
 const LOGO_PADRAO = 'img/logo.svg';
 
@@ -952,6 +953,25 @@ function aplicarEspelhoUsuarios(dados) {
     dados.usuariosLocais || [], espelho.usuariosLocais || [], apagados, 0, 0);
   return dados;
 }
+/* Confirmação de sincronização dos usuários com senha: guardamos a
+   assinatura da seção que a nuvem confirmou ter. Cadastro feito sem a
+   sessão do dono (modo local ou outro contexto do iPhone) ficava só
+   naquele aparelho, sem aviso, e nos outros a senha "não conferia"
+   (foto 21/12: Irlan). Agora divergência aparece em Configurações e
+   no ato do cadastro, nunca falha em silêncio. */
+function assinaturaUsuariosAtual() {
+  return L.assinaturaUsuariosLocais(estado.usuariosLocais || [],
+    (estado.apagados && estado.apagados.usuariosLocais) || {});
+}
+function usuariosSincronizados() {
+  if (!(estado.usuariosLocais || []).length &&
+      !Object.keys((estado.apagados && estado.apagados.usuariosLocais) || {}).length) return true;
+  try { return localStorage.getItem(CHAVE_USUARIOS_CONFIRMADOS) === assinaturaUsuariosAtual(); }
+  catch (e) { return false; }
+}
+function marcarUsuariosConfirmados(assinatura) {
+  try { localStorage.setItem(CHAVE_USUARIOS_CONFIRMADOS, assinatura); } catch (e) {}
+}
 function carregarLocal() {
   try {
     const bruto = localStorage.getItem(CHAVE_LOCAL);
@@ -1205,6 +1225,10 @@ async function sincronizar(motivo) {
     if (acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
     const remoto = await lerRemoto();
     let mudouLocal = false;
+    const assinaturaRemota = remoto
+      ? L.assinaturaUsuariosLocais(remoto.usuariosLocais || [],
+          (remoto.apagados && remoto.apagados.usuariosLocais) || {})
+      : null;
     if (remoto && !L.estadoVazio(remoto)) {
       const mesclado = L.mesclarEstados(estado, remoto);
       migrarEstado(mesclado);
@@ -1219,12 +1243,34 @@ async function sincronizar(motivo) {
     } else {
       pendenteSync = true; // nuvem vazia: sobe o aparelho, nunca apaga o local
     }
-    if (pendenteSync && pode('lancar') || pendenteSync && acesso.modo !== 'equipe') {
+    /* Grava sempre que há pendência e sessão: quem manda no banco é o
+       papel da sessão (dono = admin). Antes, consulta/estoque local
+       trocando a própria senha nunca subia a alteração. Se o banco
+       recusar por papel, o erro aparece (abaixo), nunca em silêncio. */
+    let gravouAgora = false;
+    if (pendenteSync) {
       await gravarRemoto();
       pendenteSync = false;
-    } else if (pendenteSync && acesso.papel === 'estoque') {
-      await gravarRemoto();
-      pendenteSync = false;
+      gravouAgora = true;
+    }
+    /* Confirma relendo a nuvem: só marca usuários como sincronizados
+       se a seção gravada for exatamente a deste aparelho. */
+    const assinaturaLocal = assinaturaUsuariosAtual();
+    if (gravouAgora) {
+      const conferencia = await lerRemoto();
+      const assinaturaConferida = conferencia
+        ? L.assinaturaUsuariosLocais(conferencia.usuariosLocais || [],
+            (conferencia.apagados && conferencia.apagados.usuariosLocais) || {})
+        : null;
+      if (assinaturaConferida === assinaturaLocal) {
+        marcarUsuariosConfirmados(assinaturaLocal);
+      } else {
+        pendenteSync = true; gravarSyncLocal();
+        throw new Error('Os usuários com senha ainda não confirmaram na nuvem. ' +
+          'Eles estão salvos neste aparelho; toque em sincronizar de novo com internet.');
+      }
+    } else if (assinaturaRemota !== null && assinaturaRemota === assinaturaLocal) {
+      marcarUsuariosConfirmados(assinaturaLocal);
     }
     ultimaSyncEm = new Date().toISOString();
     gravarSyncLocal();
@@ -1232,13 +1278,19 @@ async function sincronizar(motivo) {
     gravarEspelhoUsuarios();
     snapshotSalvo = cloneEstado(estado);
     syncStatus = 'sincronizado';
+    if (motivo === 'login' && (estado.usuariosLocais || []).length && usuariosSincronizados()) {
+      toast('✅ Equipe sincronizada: ' + estado.usuariosLocais.length +
+        ' usuário(s) com senha valendo neste aparelho.');
+    }
     if (mudouLocal) renderizarTudo();
   } catch (e) {
     syncStatus = !navigator.onLine ? 'offline' : 'erro';
     pendenteSync = true; gravarSyncLocal();
     const msg = String((e && e.message) || '');
-    if (/não pode alterar|só de consulta|Sem acesso/i.test(msg) && motivo !== 'periodico') {
-      toast('⚠️ ' + msg);
+    if (motivo !== 'periodico' &&
+        (/não pode alterar|só de consulta|Sem acesso/i.test(msg) ||
+         !usuariosSincronizados())) {
+      toast('⚠️ ' + (msg || 'Não sincronizou. Salvo neste aparelho; confira a internet e tente de novo.'));
     }
   } finally {
     sincronizandoAgora = false;
@@ -3054,7 +3106,7 @@ async function hashSenhaLocal(sal, senha) {
   const texto = sal + ':' + String(senha || '');
   if (window.crypto && crypto.subtle && crypto.subtle.digest) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
-    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+    return 'sha256:' + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
   return hashSenhaReserva(sal, senha);
 }
@@ -3066,6 +3118,8 @@ async function conferirSenhaLocal(cadastro, senha) {
   const guardado = String(cadastro.hash || '');
   const principal = await hashSenhaLocal(cadastro.sal, senha);
   if (principal === guardado) return principal;
+  // Cadastro de 21/12 antes do prefixo: hash SHA-256 puro continua valendo.
+  if (principal.replace(/^sha256:/, '') === guardado) return guardado;
   const reserva = hashSenhaReserva(cadastro.sal, senha);
   return reserva === guardado ? reserva : '';
 }
@@ -3074,6 +3128,30 @@ function opcoesPapelLocal(selecionado) {
     const papel = L.PAPEIS.find(x => x.id === id);
     return `<option value="${id}" ${id === selecionado ? 'selected' : ''}>${esc(papel ? papel.nome : id)}</option>`;
   }).join('');
+}
+/* Salva alteração de usuário e confirma na nuvem na hora. Sem sessão
+   do dono, avisa que ficou só neste aparelho e o que fazer — era esse
+   silêncio que fazia a senha não conferir no outro aparelho. */
+async function salvarUsuariosEConfirmar(mensagemOk) {
+  salvar(false);
+  renderizarTudo();
+  if (!usuario) {
+    toast('⚠️ Salvo só neste aparelho. Para valer no celular e no PC, entre com o e-mail do dono aqui uma vez para sincronizar a equipe.');
+    return false;
+  }
+  if (acesso.modo === 'sem-empresa') {
+    toast('⚠️ Salvo só neste aparelho: falta ativar a equipe (Configurações → Usuários e acessos → Ativar equipe) para sincronizar no celular e no PC.');
+    return false;
+  }
+  pendenteSync = true; gravarSyncLocal();
+  for (let tentativa = 0; tentativa < 40 && sincronizandoAgora; tentativa++) {
+    await new Promise(r => setTimeout(r, 250));
+  }
+  await sincronizar('usuarios');
+  renderizarTudo();
+  if (usuariosSincronizados()) { toast(mensagemOk + ' Sincronizado no celular e no PC. ✅'); return true; }
+  toast('⚠️ Salvo neste aparelho, mas ainda não confirmou na nuvem. Confira a internet e toque em “Sincronizar usuários agora” em Configurações.');
+  return false;
 }
 function htmlUsuariosLocais() {
   if (sessaoLocal && sessaoLocal.papel !== 'admin') return ''; // só Administrador cadastra usuários
@@ -3094,16 +3172,26 @@ function htmlUsuariosLocais() {
     </div>
     <p class="muted" id="localPapelDescricao"></p>
     <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
+    ${lista.length && !usuariosSincronizados() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
+      ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
+      ainda não confirmou. ${usuario
+        ? 'Toque no botão abaixo com internet para confirmar.'
+        : 'Entre com o <strong>e-mail do dono</strong> neste aparelho uma vez para sincronizar a equipe; sem isso, a senha não vale no outro aparelho.'}</p>
+      ${usuario ? '<button class="btn primario bloco" id="sincronizarUsuariosAgora">🔄 Sincronizar usuários agora</button>' : ''}` : ''}
+    ${lista.some(u => L.usuarioLocalPrecisaRedefinir(u)) ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
+      ⚠️ Tem usuário com senha em formato antigo/incompatível (marcado abaixo). Toque em
+      <strong>Redefinir senha</strong> nele uma vez e a pessoa entra normalmente.</p>` : ''}
     <p class="muted" id="localAviso" style="margin-top:8px">${lista.length
       ? '⚠️ Na próxima abertura o sistema pede usuário e senha. Teste a senha de cada um antes de sair (botão Trocar usuário).'
       : 'Ao cadastrar o primeiro usuário, a tela de acesso passa a aparecer toda vez que abrir o sistema.'}</p>
     ${lista.length ? `<h4 style="color:#ffc400;margin:16px 0 4px">Usuários cadastrados</h4>` +
       lista.map(u => `<div class="usuarioLinha ${u.ativo === false ? 'pendente' : ''}">
         <div class="cresce"><strong>👤 ${esc(u.nome)}</strong>
-          <span class="selo ${u.ativo === false ? 'cancelada' : 'ativo'}">${u.ativo === false ? 'desativado' : 'ativo'}</span><br>
+          <span class="selo ${u.ativo === false ? 'cancelada' : 'ativo'}">${u.ativo === false ? 'desativado' : 'ativo'}</span>
+          ${L.usuarioLocalPrecisaRedefinir(u) ? '<span class="selo cancelada">senha precisa redefinir</span>' : ''}<br>
           <span class="muted">${esc(L.nomePapel(u.papel))} · senha guardada com segurança (não aparece)</span></div>
         <select data-local-papel="${u.id}" aria-label="Acesso de ${esc(u.nome)}">${opcoesPapelLocal(u.papel)}</select>
-        <button class="btn claro" data-local-senha="${u.id}">Trocar senha</button>
+        <button class="btn claro" data-local-senha="${u.id}">${L.usuarioLocalPrecisaRedefinir(u) ? 'Redefinir senha' : 'Trocar senha'}</button>
         ${u.ativo === false
           ? `<button class="btn verdeBtn" data-local-ativar="${u.id}">Ativar</button>`
           : `<button class="btn perigo" data-local-desativar="${u.id}">Desativar</button>`}
@@ -3112,6 +3200,16 @@ function htmlUsuariosLocais() {
   </div>`;
 }
 function ligarUsuariosLocais() {
+  const btnSyncUsuarios = document.getElementById('sincronizarUsuariosAgora');
+  if (btnSyncUsuarios) btnSyncUsuarios.onclick = async () => {
+    btnSyncUsuarios.disabled = true; btnSyncUsuarios.textContent = 'Sincronizando…';
+    pendenteSync = true; gravarSyncLocal();
+    await sincronizar('usuarios');
+    renderizarTudo();
+    toast(usuariosSincronizados()
+      ? '✅ Usuários sincronizados no celular e no PC.'
+      : '⚠️ Ainda não confirmou na nuvem. Confira a internet e tente de novo.');
+  };
   const papelSel = document.getElementById('localPapel');
   const papelDescricao = document.getElementById('localPapelDescricao');
   if (papelSel && papelDescricao) {
@@ -3138,10 +3236,8 @@ function ligarUsuariosLocais() {
     const primeiro = !(estado.usuariosLocais || []).length;
     estado.usuariosLocais = [...(estado.usuariosLocais || []),
       L.registroUsuarioLocal({ id: uid(), nome, papel, sal, hash })];
-    salvar();
-    renderizarTudo();
-    toast(primeiro
-      ? '🔑 Usuário cadastrado! Na próxima abertura o sistema pede usuário e senha. Teste a senha antes de sair.'
+    await salvarUsuariosEConfirmar(primeiro
+      ? '🔑 Usuário cadastrado! Na próxima abertura o sistema pede usuário e senha.'
       : '🔑 Usuário ' + nome.trim() + ' cadastrado como ' + L.nomePapel(papel) + '.');
   };
   const achar = id => (estado.usuariosLocais || []).find(u => u.id === id);
@@ -3159,8 +3255,7 @@ function ligarUsuariosLocais() {
       'Sim, continuar'))) { renderizarTudo(); return; }
     u.papel = sel.value;
     u.atualizadoEm = new Date().toISOString();
-    salvar(); renderizarTudo();
-    toast('Acesso de ' + u.nome + ' agora é ' + L.nomePapel(sel.value) + '.');
+    await salvarUsuariosEConfirmar('Acesso de ' + u.nome + ' agora é ' + L.nomePapel(sel.value) + '.');
   });
   document.querySelectorAll('[data-local-senha]').forEach(btn => btn.onclick = () => {
     const u = achar(btn.dataset.localSenha);
@@ -3175,8 +3270,8 @@ function ligarUsuariosLocais() {
       u.sal = gerarSal();
       u.hash = await hashSenhaLocal(u.sal, senha);
       u.atualizadoEm = new Date().toISOString();
-      salvar(); fecharModal(); renderizarTudo();
-      toast('🔑 Senha de ' + u.nome + ' trocada.');
+      fecharModal();
+      await salvarUsuariosEConfirmar('🔑 Senha de ' + u.nome + ' trocada. A antiga não funciona mais.');
     };
     setTimeout(() => { const c = document.getElementById('novaSenhaLocal'); if (c) c.focus(); }, 50);
   });
@@ -3195,16 +3290,14 @@ function ligarUsuariosLocais() {
       'Sim, desativar e sair'))) return;
     u.ativo = false;
     u.atualizadoEm = new Date().toISOString();
-    salvar(); renderizarTudo();
-    toast('🔒 ' + u.nome + ' desativado.');
+    await salvarUsuariosEConfirmar('🔒 ' + u.nome + ' desativado.');
   });
-  document.querySelectorAll('[data-local-ativar]').forEach(btn => btn.onclick = () => {
+  document.querySelectorAll('[data-local-ativar]').forEach(btn => btn.onclick = async () => {
     const u = achar(btn.dataset.localAtivar);
     if (!u) return;
     u.ativo = true;
     u.atualizadoEm = new Date().toISOString();
-    salvar(); renderizarTudo();
-    toast('✅ ' + u.nome + ' ativado.');
+    await salvarUsuariosEConfirmar('✅ ' + u.nome + ' ativado.');
   });
   document.querySelectorAll('[data-local-excluir]').forEach(btn => btn.onclick = async () => {
     const u = achar(btn.dataset.localExcluir);
@@ -3220,8 +3313,7 @@ function ligarUsuariosLocais() {
       'Você vai excluir o seu próprio acesso e sair agora. Para voltar, só o dono por e-mail ou outro Administrador cadastra de novo.',
       'Sim, excluir e sair'))) return;
     estado.usuariosLocais = (estado.usuariosLocais || []).filter(x => x.id !== u.id);
-    salvar(); renderizarTudo();
-    toast('🗑️ ' + u.nome + ' excluído.');
+    await salvarUsuariosEConfirmar('🗑️ ' + u.nome + ' excluído.');
   });
 }
 
@@ -3348,6 +3440,10 @@ function atualizarGate() {
       if (!resultado.ok) {
         mostrarErroGate(resultado.motivo === 'desativado'
           ? 'Seu usuário está desativado. Fale com o administrador.'
+          : resultado.motivo === 'nao-encontrado'
+          ? 'Usuário não encontrado neste aparelho. Se já foi cadastrado, o dono entra com o e-mail abaixo uma vez para sincronizar a equipe.'
+          : resultado.motivo === 'redefinir'
+          ? 'A senha deste usuário precisa ser redefinida pelo administrador em Configurações (Redefinir senha).'
           : 'Usuário ou senha não conferem. Confira e tente de novo.');
         const campoSenha = document.getElementById('gateSenha');
         if (campoSenha) { campoSenha.select(); campoSenha.focus(); }
@@ -3461,9 +3557,8 @@ function abrirTrocarMinhaSenha() {
         cadastro.sal = gerarSal();
         cadastro.hash = await hashSenhaLocal(cadastro.sal, novaSenha);
         cadastro.atualizadoEm = new Date().toISOString();
-        salvar();
-        fecharModal(); renderizarTudo();
-        toast('🔑 Senha trocada! Na próxima entrada use a nova senha.');
+        fecharModal();
+        await salvarUsuariosEConfirmar('🔑 Senha trocada! Na próxima entrada use a nova senha.');
         return;
       }
       if (!supabaseClient || !usuario) throw new Error('Sem conexão com a conta. Verifique a internet e tente de novo.');

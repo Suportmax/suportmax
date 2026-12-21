@@ -113,14 +113,42 @@
   /* Confere a entrada: o app calcula o hash da senha digitada com o sal
      do cadastro e passa aqui. Motivo interno só para o app decidir a
      mensagem; a tela mostra aviso genérico, sem dizer o que errou. */
+  /* Hash reconhecido: 'sha256:<64 hex>' (atual), '<64 hex>' (cadastros
+     de 21/12 antes do prefixo) e 'reserva-<16 hex>' (aparelho sem
+     WebCrypto). Sem sal, sem hash ou formato desconhecido = cadastro
+     incompatível: não é senha errada, o administrador redefine uma vez
+     em Configurações em vez de a pessoa levar erro genérico para sempre. */
+  function hashUsuarioLocalValido(usuario) {
+    if (!usuario || !String(usuario.sal || '')) return false;
+    const hash = String(usuario.hash || '');
+    return /^sha256:[0-9a-f]{64}$/i.test(hash) || /^[0-9a-f]{64}$/i.test(hash) ||
+      /^reserva-[0-9a-f]{16}$/i.test(hash);
+  }
+  function usuarioLocalPrecisaRedefinir(usuario) {
+    return !!usuario && !hashUsuarioLocalValido(usuario);
+  }
   function autenticarUsuarioLocal(usuarios, nome, hashCalculado) {
     const usuario = encontrarUsuarioLocal(usuarios, nome);
     if (!usuario) return { ok: false, motivo: 'nao-encontrado' };
     if (usuario.ativo === false) return { ok: false, motivo: 'desativado', usuario };
+    if (usuarioLocalPrecisaRedefinir(usuario)) return { ok: false, motivo: 'redefinir', usuario };
     if (!hashCalculado || String(hashCalculado) !== String(usuario.hash || '')) {
       return { ok: false, motivo: 'senha', usuario };
     }
     return { ok: true, usuario };
+  }
+  /* Assinatura estável da seção de usuários (ids, nome, papel, ativo,
+     sal, hash, edição e exclusões): serve para CONFIRMAR que o que foi
+     gravado na nuvem é exatamente o cadastro deste aparelho. Sem essa
+     conferência, cadastro feito sem sessão do dono ficava só num
+     aparelho e nos outros a senha "não conferia" (foto 21/12, Irlan). */
+  function assinaturaUsuariosLocais(usuarios, apagados) {
+    const lista = (usuarios || []).filter(u => u && u.id).map(u => [
+      u.id, chaveUsuarioLocal(u.nome), u.papel || '', u.ativo === false ? '0' : '1',
+      u.sal || '', u.hash || '', u.atualizadoEm || u.criadoEm || '',
+    ].join('|')).sort();
+    const excluidos = Object.entries(apagados || {}).map(([id, ts]) => id + '|' + ts).sort();
+    return lista.join('\n') + '§' + excluidos.join('\n');
   }
   function precisaTelaAcessoLocal(usuarios) {
     return (usuarios || []).some(u => u && u.ativo !== false);
@@ -164,10 +192,28 @@
     return { tipo: 'sem-sessao', encerraEmail: false, voltaTelaAcesso: temUsuarios };
   }
   /* Merge dos cadastros entre aparelhos: por id, edição mais nova vence,
-     excluído (tombstone) não ressuscita. */
+     excluído (tombstone) não ressuscita. Mesmo nome cadastrado em dois
+     aparelhos (ids diferentes) vira um só: fica a edição mais nova, para
+     a senha antiga de um cadastro duplicado não sombrear a nova.
+     Empate de edição: hash válido e usuário ativo vencem o espelho velho. */
   function mesclarUsuariosLocais(local, remoto, apagados, tsLocal, tsRemoto) {
-    return mesclarLista(local, remoto, tsLocal, tsRemoto, apagados || {},
-      ['atualizadoEm', 'criadoEm'])
+    const unidos = mesclarLista(local, remoto, tsLocal, tsRemoto, apagados || {},
+      ['atualizadoEm', 'criadoEm'],
+      (novo, atual) => (hashUsuarioLocalValido(novo) && !hashUsuarioLocalValido(atual)) ||
+        (novo.ativo !== false && atual.ativo === false));
+    const porNome = new Map();
+    for (const u of unidos) {
+      const chave = chaveUsuarioLocal(u.nome) || ('id:' + u.id);
+      const atual = porNome.get(chave);
+      if (!atual) { porNome.set(chave, u); continue; }
+      const tsU = Date.parse(u.atualizadoEm || u.criadoEm || '') || 0;
+      const tsA = Date.parse(atual.atualizadoEm || atual.criadoEm || '') || 0;
+      const uVence = tsU > tsA || (tsU === tsA &&
+        ((hashUsuarioLocalValido(u) && !hashUsuarioLocalValido(atual)) ||
+         (u.ativo !== false && atual.ativo === false)));
+      if (uVence) porNome.set(chave, u);
+    }
+    return [...porNome.values()]
       .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
   }
 
@@ -1483,6 +1529,7 @@
     validarNovoConvite, transicaoUsuarioValida,
     PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
     encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, protecaoUsuarioLocal, validarTrocaSenha, planoLogoff, mesclarUsuariosLocais,
+    hashUsuarioLocalValido, usuarioLocalPrecisaRedefinir, assinaturaUsuariosLocais,
     interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, mesclarClientes, limparConta, mesclarLimpezas,

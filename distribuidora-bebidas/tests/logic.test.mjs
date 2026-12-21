@@ -882,10 +882,10 @@ teste('usuário local: registro guarda só sal+hash, nunca a senha pura', () => 
 
 teste('usuário local: entrar com senha certa, errada e desativado', () => {
   const usuarios = [
-    { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true, sal: 's1', hash: 'h-certa' },
-    { id: 'u2', nome: 'João', papel: 'caixa', ativo: false, sal: 's2', hash: 'h-joao' },
+    { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true, sal: 's1', hash: 'sha256:' + 'a'.repeat(64) },
+    { id: 'u2', nome: 'João', papel: 'caixa', ativo: false, sal: 's2', hash: 'b'.repeat(64) },
   ];
-  const certa = L.autenticarUsuarioLocal(usuarios, ' rosa ', 'h-certa');
+  const certa = L.autenticarUsuarioLocal(usuarios, ' rosa ', 'sha256:' + 'a'.repeat(64));
   assert.equal(certa.ok, true);
   assert.equal(certa.usuario.papel, 'garcom');
   assert.deepEqual(L.autenticarUsuarioLocal(usuarios, 'Rosa', 'h-errada').motivo, 'senha');
@@ -938,6 +938,49 @@ teste('merge de usuários locais une sem duplicar e excluído não volta', () =>
   assert.equal(L.estadoVazio({ usuariosLocais: [rosa] }), false);
 });
 
+
+teste('usuário local: hash incompatível pede redefinir, não erro de senha (foto 21/12 Irlan)', () => {
+  const semHash = [{ id: 'u1', nome: 'Irlan', papel: 'garcom', ativo: true, sal: '', hash: '' }];
+  assert.equal(L.usuarioLocalPrecisaRedefinir(semHash[0]), true);
+  assert.equal(L.autenticarUsuarioLocal(semHash, 'Irlan', 'qualquer').motivo, 'redefinir');
+  const formatoVelho = [{ id: 'u1', nome: 'Irlan', papel: 'garcom', ativo: true, sal: 's', hash: 'xyz' }];
+  assert.equal(L.autenticarUsuarioLocal(formatoVelho, ' irlan ', 'xyz').motivo, 'redefinir');
+  // formatos legítimos continuam entrando: sha256 com/sem prefixo e reserva
+  for (const hash of ['sha256:' + 'd'.repeat(64), 'd'.repeat(64), 'reserva-' + 'e'.repeat(16)]) {
+    const u = [{ id: 'u1', nome: 'Irlan', papel: 'garcom', ativo: true, sal: 's', hash }];
+    assert.equal(L.hashUsuarioLocalValido(u[0]), true, hash);
+    assert.equal(L.autenticarUsuarioLocal(u, 'IRLAN', hash).ok, true, 'caixa/espaço não importam');
+  }
+});
+
+teste('merge de usuários: mesmo nome em dois aparelhos vira um, senha nova vence', () => {
+  const antigo = { id: 'uA', nome: 'Irlan', papel: 'garcom', ativo: true, sal: 's1', hash: 'sha256:' + '1'.repeat(64), atualizadoEm: '2026-12-21T09:00:00.000Z' };
+  const novo = { id: 'uB', nome: ' irlan ', papel: 'caixa', ativo: true, sal: 's2', hash: 'sha256:' + '2'.repeat(64), atualizadoEm: '2026-12-21T11:00:00.000Z' };
+  const unido = L.mesclarUsuariosLocais([antigo], [novo], {}, 0, 0);
+  assert.equal(unido.length, 1, 'não duplica o mesmo nome');
+  assert.equal(unido[0].id, 'uB');
+  assert.equal(unido[0].hash, novo.hash, 'senha mais nova é a que vale');
+  // espelho velho com mesma edição não vence hash válido
+  const quebrado = { ...antigo, hash: '', sal: '' };
+  const empate = L.mesclarUsuariosLocais([antigo], [quebrado], {}, 0, 0);
+  assert.equal(empate[0].hash, antigo.hash);
+});
+
+teste('assinatura de usuários confirma sincronização e muda com a senha', () => {
+  const rosa = { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true, sal: 's', hash: 'sha256:' + 'a'.repeat(64), atualizadoEm: '2026-12-21T10:00:00.000Z' };
+  const joao = { id: 'u2', nome: 'João', papel: 'caixa', ativo: true, sal: 's', hash: 'sha256:' + 'b'.repeat(64), atualizadoEm: '2026-12-21T10:00:00.000Z' };
+  assert.equal(L.assinaturaUsuariosLocais([rosa, joao], {}),
+    L.assinaturaUsuariosLocais([joao, rosa], {}), 'ordem da lista não importa');
+  assert.notEqual(L.assinaturaUsuariosLocais([rosa], {}),
+    L.assinaturaUsuariosLocais([{ ...rosa, hash: 'sha256:' + 'f'.repeat(64) }], {}),
+    'troca de senha muda a assinatura');
+  assert.notEqual(L.assinaturaUsuariosLocais([rosa], {}),
+    L.assinaturaUsuariosLocais([rosa], { u9: '2026-12-21T12:00:00.000Z' }),
+    'exclusão muda a assinatura');
+  assert.notEqual(L.assinaturaUsuariosLocais([rosa], {}),
+    L.assinaturaUsuariosLocais([{ ...rosa, ativo: false }], {}),
+    'desativação muda a assinatura');
+});
 
 teste('logoff: usuário local volta à tela de acesso sem encerrar o e-mail do dono', () => {
   const usuarios = [{ id: 'u1', nome: 'Rosa', ativo: true }];
@@ -1017,9 +1060,9 @@ teste('trocar senha: valida atual, nova, confirmação e diferença', () => {
   assert.match(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '5678', confirmacao: '9999' }), /confirmação/);
   assert.match(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '1234', confirmacao: '1234' }), /diferente/);
   // Senha atual errada não troca: a conferência pelo hash reprova.
-  const usuarios = [{ id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true, sal: 's', hash: 'h-certa' }];
+  const usuarios = [{ id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true, sal: 's', hash: 'sha256:' + 'c'.repeat(64) }];
   assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'h-errada').ok, false);
-  assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'h-certa').ok, true);
+  assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'sha256:' + 'c'.repeat(64)).ok, true);
 });
 
 
