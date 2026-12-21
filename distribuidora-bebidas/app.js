@@ -3824,7 +3824,7 @@ function renderConfig() {
     <div class="cartao"><h2>⚙️ Empresa</h2>
       <div class="campo"><label>Nome da empresa</label><input id="cfgNome" value="${esc(c.nomeEmpresa)}"></div>
       <div class="campo"><label>Logo da empresa</label>
-        ${c.logo ? `<img src="${c.logo}" alt="Logo atual" style="max-height:90px;max-width:240px;object-fit:contain;background:#111;border:1px solid #4a4a4a;border-radius:10px;padding:6px">` : '<span class="muted">Sem logo ainda.</span>'}
+        ${c.logo ? `<img src="${c.logo}" alt="Logo atual" style="max-height:130px;max-width:260px;object-fit:contain;background:#111;border:1px solid #4a4a4a;border-radius:10px;padding:6px">` : '<span class="muted">Sem logo ainda.</span>'}
         <input type="file" id="cfgLogo" accept="image/*" style="margin-top:8px">
         ${c.logo ? '<button class="btn perigo" id="removerLogo" style="margin-top:8px">Remover logo</button>' : ''}
       </div>

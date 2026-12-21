@@ -218,4 +218,17 @@ teste('texto dos cards nao sai da caixa (foto 21/12 + Garrafa)', () => {
     'nome, precos e estoque quebram dentro do card');
 });
 
+
+teste('logo oficial completo (caneca + nome) e ícone só da caneca', () => {
+  const logo = ler('img/logo.svg');
+  const m = logo.match(/viewBox="0 0 (\d+) (\d+)"/);
+  assert.ok(m && Number(m[1]) > Number(m[2]), 'logo completo é largo, com o nome embaixo da caneca');
+  assert.ok(logo.includes('data:image/jpeg;base64,'), 'logo recortado da foto oficial embutido');
+  const icone = ler('img/icone-caneca.svg');
+  assert.ok(icone.includes('viewBox="0 0 512 512"'), 'ícone quadrado da caneca');
+  const css = ler('styles.css');
+  assert.ok(css.includes('.gateLogo { width: min(272px, 82vw)'), 'logo bem visível no login, sem corte circular');
+  assert.ok(!css.includes('.gateLogo { height: 92px; width: 92px'), 'sem moldura redonda cortando o nome');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

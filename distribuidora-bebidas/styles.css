@@ -15,7 +15,7 @@ input, select, textarea { font: inherit; font-size: 16px; }
   padding: 10px 14px; position: sticky; top: 0; z-index: 20;
 }
 #marca { display: flex; align-items: center; gap: 10px; min-width: 0; }
-#logoTopo { height: 52px; width: 52px; max-width: 52px; object-fit: contain; background: #000; border-radius: 50%; border-radius: 8px; padding: 3px; }
+#logoTopo { height: 56px; width: auto; max-width: 76px; object-fit: contain; background: #000; border-radius: 8px; }
 #marcaTexto { display: flex; flex-direction: column; min-width: 0; }
 #nomeEmpresa { font-size: 19px; color: #ffc400; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #subEmpresa { opacity: .85; font-size: 12.5px; }
@@ -222,7 +222,7 @@ textarea.sql { width: 100%; min-height: 150px; font-family: monospace; font-size
 input::placeholder { color: #8f887a; }
 
 @media (max-width: 560px) {
-  #logoTopo { height: 44px; width: 44px; max-width: 44px; }
+  #logoTopo { height: 48px; width: auto; max-width: 64px; }
   #nomeEmpresa { font-size: 16.5px; }
   #subEmpresa { font-size: 11px; }
   #statusSync { font-size: 11.5px; flex-basis: 27%; max-width: 27%; height: 32px; }
@@ -328,7 +328,7 @@ input::placeholder { color: #8f887a; }
   padding: 3mm 2mm;
 }
 .cupom80 .centro { text-align: center; }
-.cupom80 img { max-height: 16mm; max-width: 42mm; object-fit: contain; }
+.cupom80 img { max-height: 24mm; max-width: 54mm; object-fit: contain; }
 .cupom80 .cupomNome { font-size: 17px; font-weight: 900; text-transform: uppercase; }
 .cupom80 table { width: 100%; border-collapse: collapse; }
 .cupom80 th, .cupom80 td { padding: 2px 0; vertical-align: top; text-align: left; }
@@ -341,7 +341,7 @@ input::placeholder { color: #8f887a; }
   font-size: 14px; line-height: 1.45; padding: 8mm; max-width: 190mm; margin: 0 auto;
 }
 .relatorioPrint .centro { text-align: center; }
-.relatorioPrint img { max-height: 18mm; max-width: 45mm; object-fit: contain; }
+.relatorioPrint img { max-height: 26mm; max-width: 60mm; object-fit: contain; }
 .relatorioPrint .relPrintNome { font-size: 20px; font-weight: 900; }
 .relatorioPrint table { width: 100%; border-collapse: collapse; }
 .relatorioPrint td { padding: 3px 0; vertical-align: top; }
@@ -394,7 +394,7 @@ input::placeholder { color: #8f887a; }
 /* Topo e abas mais enxutos no celular: sobra tela para os produtos */
 @media (max-width: 560px) {
   #topo { padding: 7px 10px; gap: 8px; }
-  #logoTopo { height: 40px; width: 40px; max-width: 40px; }
+  #logoTopo { height: 50px; width: auto; max-width: 64px; }
   #abas { top: 57px; padding: 7px 8px; }
   #abas button { min-height: 44px; padding: 8px 4px; }
   .introTela { display: none; }
@@ -600,7 +600,7 @@ button[hidden], .tela[hidden] { display: none !important; }
   box-shadow: 0 18px 50px rgba(0,0,0,.65);
 }
 .gateLogoCaixa { display: flex; justify-content: center; margin-bottom: 8px; }
-.gateLogo { height: 92px; width: 92px; object-fit: contain; background: #000; border-radius: 50%; padding: 4px; }
+.gateLogo { width: min(272px, 82vw); height: auto; max-height: 244px; object-fit: contain; background: #000; border-radius: 12px; }
 .gateCaixa h1 { color: #ffc400; font-size: 24px; margin: 0 0 4px; overflow-wrap: anywhere; }
 .gateSub { color: #bdbdbd; font-size: 13.5px; line-height: 1.45; margin: 0 0 12px; }
 .gateEntrarBtn { width: 100%; padding: 13px; font-size: 16px; margin-top: 4px; }
@@ -624,7 +624,7 @@ button[hidden], .tela[hidden] { display: none !important; }
 .gateNome small { font-weight: 600; opacity: .8; font-size: 12.5px; }
 @media (max-height: 760px) {
   .gateCaixa { padding: 14px 16px 14px; }
-  .gateLogo { height: 68px; width: 68px; }
+  .gateLogo { width: min(208px, 72vw); height: auto; }
   .gateLogoCaixa { margin-bottom: 6px; }
   .gateCaixa h1 { font-size: 21px; }
   .gateSub { margin-bottom: 10px; }
