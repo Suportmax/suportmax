@@ -30,6 +30,59 @@
     return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   }
 
+
+  /* ---- Usuários e papéis de acesso ----
+     admin: tudo. caixa: balcão, mesas, fechar conta e relatório.
+     garcom: só lança no balcão e nas mesas. estoque: produtos/estoque.
+     consulta: só relatório. A mesma regra vale na tela e no banco. */
+  const PAPEIS = [
+    { id: 'admin', nome: 'Administrador', descricao: 'Tudo: vende, fecha, relatório, produtos, configurações e usuários.' },
+    { id: 'caixa', nome: 'Caixa', descricao: 'Balcão, mesas, fechar conta e relatório do dia. Não mexe em produtos nem configurações.' },
+    { id: 'garcom', nome: 'Garçom / Atendente', descricao: 'Só lança itens no balcão e nas mesas. Não fecha conta nem vê relatório.' },
+    { id: 'estoque', nome: 'Estoque', descricao: 'Produtos, preços e estoque. Não vende nem vê relatório.' },
+    { id: 'consulta', nome: 'Consulta', descricao: 'Só vê o relatório de vendas. Não altera nada.' },
+  ];
+  const PERMISSOES = {
+    admin: ['balcao','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia'],
+    caixa: ['balcao','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia'],
+    garcom: ['balcao','mesas','lancar'],
+    estoque: ['produtos','estoque'],
+    consulta: ['relatorio'],
+  };
+  function pode(papel, acao) {
+    return (PERMISSOES[papel] || []).includes(acao);
+  }
+  function nomePapel(papel) {
+    const p = PAPEIS.find(x => x.id === papel);
+    return p ? p.nome : (papel || '');
+  }
+  function abasDoPapel(papel) {
+    const abas = [];
+    if (pode(papel, 'balcao')) abas.push('balcao');
+    if (pode(papel, 'mesas')) abas.push('mesas');
+    if (pode(papel, 'produtos')) abas.push('produtos');
+    if (pode(papel, 'relatorio')) abas.push('caixa');
+    abas.push('config'); // conta própria sempre; conteúdo interno é filtrado
+    return abas;
+  }
+  /* Convite: código gerado pelo administrador, funcionário entra pendente
+     e só usa depois de aprovado. Estas regras espelham o banco. */
+  function validarNovoConvite({ email, papel }) {
+    if (!PAPEIS.some(p => p.id === papel)) return 'Escolha o acesso do funcionário.';
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+      return 'Esse e-mail não parece válido.';
+    }
+    return '';
+  }
+  function transicaoUsuarioValida(atual, novoPapel, novoStatus, ehDono) {
+    if (!PAPEIS.some(p => p.id === novoPapel)) return 'Acesso inválido.';
+    if (!['ativo','pendente','desativado'].includes(novoStatus)) return 'Situação inválida.';
+    if (ehDono && (novoPapel !== 'admin' || novoStatus !== 'ativo')) {
+      return 'O dono da empresa continua Administrador ativo.';
+    }
+    return '';
+  }
+
   const CATEGORIA_DESTILADOS = 'Destilados e vinhos';
 
   function ehDestilado(produtoOuCategoria) {
@@ -300,6 +353,46 @@
         percentual: anterior.total ? Math.round(diferenca / anterior.total * 1000) / 10 : null,
       },
     };
+  }
+
+
+  /* ---- Caixa do dia: abertura, sangria, suprimento e conferência ---- */
+  function resumoCaixaDia(vendas, caixaDias, dataISO) {
+    const rel = relatorioDia(vendas, dataISO);
+    const registro = (caixaDias || {})[dataISO] || {};
+    const movimentos = registro.movimentos || [];
+    const sangrias = movimentos.filter(m => m.tipo === 'sangria')
+      .reduce((soma, m) => soma + (m.valor || 0), 0);
+    const suprimentos = movimentos.filter(m => m.tipo === 'suprimento')
+      .reduce((soma, m) => soma + (m.valor || 0), 0);
+    const abertura = registro.abertura || 0;
+    const dinheiroVendas = rel.porMetodo.dinheiro || 0;
+    const esperado = abertura + dinheiroVendas + suprimentos - sangrias;
+    const contado = (registro.contado === null || registro.contado === undefined)
+      ? null : registro.contado;
+    return {
+      data: dataISO, abertura, dinheiroVendas, sangrias, suprimentos,
+      esperado, contado,
+      diferenca: contado === null ? null : contado - esperado,
+      fechadoEm: registro.fechadoEm || null,
+      movimentos,
+      totalVendido: rel.total,
+    };
+  }
+  /* Produtos mais vendidos (últimos 30 dias) para o atalho da grade. */
+  function maisVendidosIds(vendas, limite, agora) {
+    const corte = (agora ? new Date(agora) : new Date()).getTime() - 30 * 24 * 3600 * 1000;
+    const contagem = new Map();
+    for (const v of vendas || []) {
+      if (v.cancelada) continue;
+      if (new Date(v.fechadaEm).getTime() < corte) continue;
+      for (const i of v.itens || []) {
+        if (!i.produtoId) continue;
+        contagem.set(i.produtoId, (contagem.get(i.produtoId) || 0) + i.quantidade);
+      }
+    }
+    return [...contagem.entries()].sort((a, b) => b[1] - a[1])
+      .slice(0, limite || 12).map(([id]) => id);
   }
 
   function csvCelula(valor) {
@@ -965,6 +1058,16 @@
     };
     const mesas = mesclarContas(local.mesas, remoto.mesas, apagados.mesas);
     const balcoes = mesclarContas(local.balcoes, remoto.balcoes, apagados.balcoes);
+    // Caixa do dia por data: edição mais nova de cada dia vence.
+    const caixaDias = {};
+    for (const data of new Set([...Object.keys(local.caixaDias || {}),
+                                 ...Object.keys(remoto.caixaDias || {})])) {
+      const cl = (local.caixaDias || {})[data];
+      const cr = (remoto.caixaDias || {})[data];
+      const tl = cl ? tsDe(cl, ['atualizadoEm'], tsLocal) : -1;
+      const tr = cr ? tsDe(cr, ['atualizadoEm'], tsRemoto) : -1;
+      caixaDias[data] = tl >= tr ? cl : cr;
+    }
     const cfgLocalTs = tsDe(local, ['configAtualizadoEm'], tsLocal);
     const cfgRemotoTs = tsDe(remoto, ['configAtualizadoEm'], tsRemoto);
     const config = cfgLocalTs >= cfgRemotoTs ? (local.config || {}) : (remoto.config || {});
@@ -972,7 +1075,7 @@
       ...local,
       config,
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
-      produtos, mesas, balcoes, vendas, apagados, vendasLimpeza,
+      produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias,
       limpezaVendasInicialFeita: !!(local.limpezaVendasInicialFeita || remoto.limpezaVendasInicialFeita),
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
@@ -991,5 +1094,8 @@
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, aplicarDoseGarrafa,
     migrarItensDoseGarrafa, estadoVazio, mesclarEstados,
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
+    PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
+    validarNovoConvite, transicaoUsuarioValida,
+    resumoCaixaDia, maisVendidosIds,
   };
 });

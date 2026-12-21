@@ -11,7 +11,20 @@ const CHAVE_SYNC = 'distribuidora-bebidas-sync-v1';
 const NOME_PADRAO = 'Império das Bebidas';
 const LOGO_PADRAO = 'img/logo.svg';
 
-const SQL_SUPABASE = `-- Império das Bebidas: tabela de sincronização (referência; já criada no projeto próprio)
+const SQL_SUPABASE = `-- Império das Bebidas — usuários, papéis e sincronização da equipe
+-- Rodar UMA vez no SQL Editor do projeto Supabase "distribuidora-bebidas"
+-- (o projeto separado do CRM). É idempotente: pode rodar de novo sem apagar nada.
+--
+-- Modelo:
+--   bebidas_empresas       -> a empresa (uma por dono)
+--   bebidas_membros        -> quem usa o sistema e com qual papel
+--   bebidas_convites       -> convite por código que o administrador gera
+--   bebidas_empresa_state  -> os dados compartilhados da empresa (produtos,
+--                             mesas, comandas, vendas, configurações)
+-- Papéis: admin (tudo), caixa (balcão/mesas/fechar/relatório),
+--         garcom (só lança), estoque (produtos/estoque), consulta (só relatório).
+
+-- Tabela antiga (um dono só) continua existindo para não perder nada.
 create table if not exists public.bebidas_state (
   owner_id uuid primary key references auth.users(id) on delete cascade,
   data jsonb not null default '{}'::jsonb,
@@ -26,7 +39,412 @@ create policy "bebidas dono le" on public.bebidas_state
 create policy "bebidas dono insere" on public.bebidas_state
   for insert to authenticated with check (auth.uid() = owner_id);
 create policy "bebidas dono atualiza" on public.bebidas_state
-  for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);`;
+  for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+
+create table if not exists public.bebidas_empresas (
+  id uuid primary key default gen_random_uuid(),
+  dono_id uuid not null unique references auth.users(id) on delete cascade,
+  nome text not null default 'Império das Bebidas',
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists public.bebidas_membros (
+  empresa_id uuid not null references public.bebidas_empresas(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  email text not null default '',
+  nome text not null default '',
+  papel text not null default 'garcom'
+    check (papel in ('admin','caixa','garcom','estoque','consulta')),
+  status text not null default 'pendente'
+    check (status in ('ativo','pendente','desativado')),
+  ultimo_acesso timestamptz,
+  criado_em timestamptz not null default now(),
+  primary key (empresa_id, user_id)
+);
+
+create table if not exists public.bebidas_convites (
+  id uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.bebidas_empresas(id) on delete cascade,
+  email text not null default '',
+  nome text not null default '',
+  papel text not null default 'garcom'
+    check (papel in ('admin','caixa','garcom','estoque','consulta')),
+  codigo text not null unique,
+  status text not null default 'aberto' check (status in ('aberto','usado','cancelado')),
+  criado_por uuid references auth.users(id) on delete set null,
+  usado_por uuid references auth.users(id) on delete set null,
+  expira_em timestamptz not null default (now() + interval '7 days'),
+  criado_em timestamptz not null default now()
+);
+
+create table if not exists public.bebidas_empresa_state (
+  empresa_id uuid primary key references public.bebidas_empresas(id) on delete cascade,
+  data jsonb not null default '{}'::jsonb,
+  atualizado_por uuid references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.bebidas_empresas enable row level security;
+alter table public.bebidas_membros enable row level security;
+alter table public.bebidas_convites enable row level security;
+alter table public.bebidas_empresa_state enable row level security;
+
+-- Sem policies de escrita direta: tudo passa pelas funções abaixo, que
+-- conferem papel e status. Leitura direta só do próprio vínculo e, para
+-- membro ativo, do estado da empresa (para o Realtime avisar mudanças).
+drop policy if exists "membro le o proprio vinculo" on public.bebidas_membros;
+create policy "membro le o proprio vinculo" on public.bebidas_membros
+  for select to authenticated using (user_id = auth.uid());
+
+drop policy if exists "membro ativo le estado da empresa" on public.bebidas_empresa_state;
+create policy "membro ativo le estado da empresa" on public.bebidas_empresa_state
+  for select to authenticated using (
+    exists (
+      select 1 from public.bebidas_membros m
+      where m.empresa_id = bebidas_empresa_state.empresa_id
+        and m.user_id = auth.uid() and m.status = 'ativo'
+    )
+  );
+
+-- ---------- funções ----------
+create or replace function public.bebidas_meu_membro()
+returns public.bebidas_membros
+language sql stable security definer set search_path = public as $$
+  select m.* from public.bebidas_membros m
+  where m.user_id = auth.uid()
+  order by case m.status when 'ativo' then 0 when 'pendente' then 1 else 2 end
+  limit 1;
+$$;
+
+create or replace function public.bebidas_meu_acesso()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  e public.bebidas_empresas;
+begin
+  if auth.uid() is null then return null; end if;
+  m := public.bebidas_meu_membro();
+  if m is null then return jsonb_build_object('temEmpresa', false); end if;
+  select * into e from public.bebidas_empresas where id = m.empresa_id;
+  update public.bebidas_membros set ultimo_acesso = now()
+    where empresa_id = m.empresa_id and user_id = m.user_id;
+  return jsonb_build_object(
+    'temEmpresa', true,
+    'empresaId', m.empresa_id,
+    'empresaNome', coalesce(e.nome, ''),
+    'papel', m.papel,
+    'status', m.status,
+    'email', m.email,
+    'nome', m.nome
+  );
+end;
+$$;
+
+-- O dono cria a empresa uma vez e vira Administrador. Se já existir,
+-- devolve a existente. Os dados atuais do aparelho sobem logo depois,
+-- pelo próprio sistema (nada se perde).
+create or replace function public.bebidas_criar_empresa(p_nome text default 'Império das Bebidas')
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  e public.bebidas_empresas;
+  v_email text;
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta primeiro.'; end if;
+  select * into e from public.bebidas_empresas where dono_id = auth.uid();
+  if e is null then
+    if exists (select 1 from public.bebidas_membros
+               where user_id = auth.uid() and status = 'ativo') then
+      raise exception 'Você já faz parte de uma empresa neste sistema.';
+    end if;
+    insert into public.bebidas_empresas (dono_id, nome)
+    values (auth.uid(), coalesce(nullif(trim(p_nome), ''), 'Império das Bebidas'))
+    returning * into e;
+  end if;
+  select email into v_email from auth.users where id = auth.uid();
+  insert into public.bebidas_membros (empresa_id, user_id, email, nome, papel, status, ultimo_acesso)
+  values (e.id, auth.uid(), coalesce(v_email, ''), '', 'admin', 'ativo', now())
+  on conflict (empresa_id, user_id)
+  do update set papel = 'admin', status = 'ativo', ultimo_acesso = now();
+  insert into public.bebidas_empresa_state (empresa_id) values (e.id)
+  on conflict (empresa_id) do nothing;
+  return public.bebidas_meu_acesso();
+end;
+$$;
+
+create or replace function public.bebidas_ler_estado()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  s public.bebidas_empresa_state;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' then
+    raise exception 'Sem acesso ativo a uma empresa.';
+  end if;
+  select * into s from public.bebidas_empresa_state where empresa_id = m.empresa_id;
+  if s is null then return null; end if;
+  return jsonb_build_object('data', s.data, 'updated_at', s.updated_at);
+end;
+$$;
+
+
+-- Compara seções sem tropeçar na ordem das listas (produtos/vendas):
+-- o que importa é o conteúdo de cada item, não a posição no array.
+create or replace function public.bebidas_secao_igual(a jsonb, b jsonb)
+returns boolean
+language sql immutable as $$
+  select case
+    when jsonb_typeof(a) = 'array' and jsonb_typeof(b) = 'array' then
+      (select coalesce(jsonb_agg(x order by x->>'id'), '[]'::jsonb)
+         from jsonb_array_elements(a) x)
+      =
+      (select coalesce(jsonb_agg(x order by x->>'id'), '[]'::jsonb)
+         from jsonb_array_elements(b) x)
+    else a is not distinct from b
+  end;
+$$;
+
+-- Grava respeitando o papel, comparando o que mudou por seção:
+--   consulta: não grava nada
+--   garcom:   só mesas e comandas do balcão (lançar), sem vendas/produtos/config
+--   estoque:  só produtos
+--   caixa:    mesas, comandas, vendas e caixa do dia, sem produtos/config
+--   admin:    tudo
+create or replace function public.bebidas_gravar_estado(p_data jsonb)
+returns timestamptz
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  atual jsonb;
+  secao text;
+  permitidas text[];
+  agora timestamptz := now();
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' then
+    raise exception 'Sem acesso ativo a uma empresa.';
+  end if;
+  if m.papel = 'consulta' then
+    raise exception 'Seu acesso é só de consulta (relatório).';
+  end if;
+  select data into atual from public.bebidas_empresa_state where empresa_id = m.empresa_id;
+  atual := coalesce(atual, '{}'::jsonb);
+  if m.papel <> 'admin' and atual <> '{}'::jsonb then
+    permitidas := case m.papel
+      when 'garcom' then array['mesas','balcoes','apagados','atualizadoEm','catalogoVersao']
+      when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
+      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
+      else array[]::text[]
+    end;
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza'] loop
+      if secao = any(permitidas) then
+        if m.papel = 'caixa' and secao = 'produtos' then
+          if exists (
+            select 1
+            from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) novo
+            full join jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb)) velho
+              on velho->>'id' = novo->>'id'
+            where (novo - 'estoque' - 'updatedAt') is distinct from (velho - 'estoque' - 'updatedAt')
+          ) then
+            raise exception 'Caixa não altera cadastro de produto, só baixa o estoque na venda.';
+          end if;
+        end if;
+        continue;
+      end if;
+      if not public.bebidas_secao_igual(p_data -> secao, atual -> secao) then
+        raise exception 'Seu acesso (%) não pode alterar %.', m.papel, secao;
+      end if;
+    end loop;
+  end if;
+  insert into public.bebidas_empresa_state (empresa_id, data, atualizado_por, updated_at)
+  values (m.empresa_id, p_data, auth.uid(), agora)
+  on conflict (empresa_id)
+  do update set data = excluded.data, atualizado_por = auth.uid(), updated_at = agora;
+  update public.bebidas_membros set ultimo_acesso = agora
+    where empresa_id = m.empresa_id and user_id = m.user_id;
+  return agora;
+end;
+$$;
+
+create or replace function public.bebidas_criar_convite(
+  p_email text, p_nome text, p_papel text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  v_codigo text;
+  c public.bebidas_convites;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador cadastra usuários.';
+  end if;
+  if p_papel not in ('admin','caixa','garcom','estoque','consulta') then
+    raise exception 'Papel inválido.';
+  end if;
+  v_codigo := upper(substr(md5(random()::text || clock_timestamp()::text), 1, 4)
+              || '-' || substr(md5(random()::text || clock_timestamp()::text), 1, 4));
+  insert into public.bebidas_convites (empresa_id, email, nome, papel, codigo, criado_por)
+  values (m.empresa_id, lower(trim(coalesce(p_email, ''))), trim(coalesce(p_nome, '')),
+          p_papel, v_codigo, auth.uid())
+  returning * into c;
+  return jsonb_build_object('id', c.id, 'codigo', c.codigo, 'email', c.email,
+    'nome', c.nome, 'papel', c.papel, 'expiraEm', c.expira_em);
+end;
+$$;
+
+-- O funcionário cria a própria conta (e-mail e senha dele), entra e
+-- usa o código. Fica PENDENTE até o administrador aprovar.
+create or replace function public.bebidas_aceitar_convite(p_codigo text, p_nome text default '')
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  c public.bebidas_convites;
+  v_email text;
+begin
+  if auth.uid() is null then raise exception 'Crie sua conta e entre primeiro.'; end if;
+  select * into c from public.bebidas_convites
+    where upper(codigo) = upper(trim(p_codigo)) and status = 'aberto' and expira_em > now();
+  if c is null then
+    raise exception 'Código inválido, vencido ou já usado. Peça um novo ao administrador.';
+  end if;
+  select email into v_email from auth.users where id = auth.uid();
+  if c.email <> '' and lower(coalesce(v_email, '')) <> c.email then
+    raise exception 'Este convite é para o e-mail %. Entre com esse e-mail.', c.email;
+  end if;
+  insert into public.bebidas_membros (empresa_id, user_id, email, nome, papel, status)
+  values (c.empresa_id, auth.uid(), coalesce(v_email, ''),
+          coalesce(nullif(trim(p_nome), ''), c.nome), c.papel, 'pendente')
+  on conflict (empresa_id, user_id)
+  do update set papel = excluded.papel,
+                status = case when public.bebidas_membros.status = 'ativo'
+                              then 'ativo' else 'pendente' end,
+                nome = case when excluded.nome <> '' then excluded.nome
+                            else public.bebidas_membros.nome end;
+  update public.bebidas_convites
+    set status = 'usado', usado_por = auth.uid() where id = c.id;
+  return public.bebidas_meu_acesso();
+end;
+$$;
+
+create or replace function public.bebidas_listar_usuarios()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  resultado jsonb;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador vê a lista de usuários.';
+  end if;
+  select jsonb_build_object(
+    'membros', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'userId', u.user_id, 'email', u.email, 'nome', u.nome,
+        'papel', u.papel, 'status', u.status,
+        'ultimoAcesso', u.ultimo_acesso, 'criadoEm', u.criado_em)
+        order by case u.status when 'pendente' then 0 when 'ativo' then 1 else 2 end,
+                 u.criado_em)
+      from public.bebidas_membros u where u.empresa_id = m.empresa_id), '[]'::jsonb),
+    'convites', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', v.id, 'email', v.email, 'nome', v.nome, 'papel', v.papel,
+        'codigo', v.codigo, 'expiraEm', v.expira_em)
+        order by v.criado_em desc)
+      from public.bebidas_convites v
+      where v.empresa_id = m.empresa_id and v.status = 'aberto' and v.expira_em > now()),
+      '[]'::jsonb)
+  ) into resultado;
+  return resultado;
+end;
+$$;
+
+create or replace function public.bebidas_gerenciar_usuario(
+  p_user_id uuid, p_papel text, p_status text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+  e public.bebidas_empresas;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador gerencia usuários.';
+  end if;
+  if p_papel not in ('admin','caixa','garcom','estoque','consulta') then
+    raise exception 'Papel inválido.';
+  end if;
+  if p_status not in ('ativo','pendente','desativado') then
+    raise exception 'Situação inválida.';
+  end if;
+  select * into e from public.bebidas_empresas where id = m.empresa_id;
+  if e.dono_id = p_user_id and (p_papel <> 'admin' or p_status <> 'ativo') then
+    raise exception 'O dono da empresa continua Administrador ativo.';
+  end if;
+  update public.bebidas_membros
+    set papel = p_papel, status = p_status
+    where empresa_id = m.empresa_id and user_id = p_user_id;
+  if not found then raise exception 'Usuário não encontrado nesta empresa.'; end if;
+  return public.bebidas_listar_usuarios();
+end;
+$$;
+
+create or replace function public.bebidas_cancelar_convite(p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  m public.bebidas_membros;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador gerencia usuários.';
+  end if;
+  update public.bebidas_convites set status = 'cancelado'
+    where id = p_id and empresa_id = m.empresa_id and status = 'aberto';
+  return public.bebidas_listar_usuarios();
+end;
+$$;
+
+revoke all on function public.bebidas_meu_membro() from public, anon;
+revoke all on function public.bebidas_secao_igual(jsonb, jsonb) from public, anon;
+revoke all on function public.bebidas_meu_acesso() from public, anon;
+revoke all on function public.bebidas_criar_empresa(text) from public, anon;
+revoke all on function public.bebidas_ler_estado() from public, anon;
+revoke all on function public.bebidas_gravar_estado(jsonb) from public, anon;
+revoke all on function public.bebidas_criar_convite(text, text, text) from public, anon;
+revoke all on function public.bebidas_aceitar_convite(text, text) from public, anon;
+revoke all on function public.bebidas_listar_usuarios() from public, anon;
+revoke all on function public.bebidas_gerenciar_usuario(uuid, text, text) from public, anon;
+revoke all on function public.bebidas_cancelar_convite(uuid) from public, anon;
+grant execute on function public.bebidas_meu_acesso() to authenticated;
+grant execute on function public.bebidas_criar_empresa(text) to authenticated;
+grant execute on function public.bebidas_ler_estado() to authenticated;
+grant execute on function public.bebidas_gravar_estado(jsonb) to authenticated;
+grant execute on function public.bebidas_criar_convite(text, text, text) to authenticated;
+grant execute on function public.bebidas_aceitar_convite(text, text) to authenticated;
+grant execute on function public.bebidas_listar_usuarios() to authenticated;
+grant execute on function public.bebidas_gerenciar_usuario(uuid, text, text) to authenticated;
+grant execute on function public.bebidas_cancelar_convite(uuid) to authenticated;
+
+-- Realtime avisa os aparelhos quando o estado da empresa muda
+-- (se a publicação já incluir a tabela, o bloco abaixo não faz nada).
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'bebidas_empresa_state'
+  ) then
+    alter publication supabase_realtime add table public.bebidas_empresa_state;
+  end if;
+exception when others then
+  null; -- sem Realtime, o sistema sincroniza pelo relógio de 25s
+end;
+$$;`;
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -61,6 +479,7 @@ function estadoPadrao() {
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
+    caixaDias: {},   // 'AAAA-MM-DD' -> { abertura, movimentos:[{id,tipo,valor,obs,em}], contado, fechadoEm, atualizadoEm }
     atualizadoEm: new Date().toISOString(),
   };
 }
@@ -74,6 +493,7 @@ function migrarEstado(dados) {
   dados.mesas = dados.mesas || {};
   dados.balcoes = dados.balcoes || {};
   dados.vendas = dados.vendas || [];
+  dados.caixaDias = dados.caixaDias || {};
   dados.apagados = dados.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
@@ -138,6 +558,19 @@ function ligarAlternarVisao(raiz, atualizarGrade) {
   };
 }
 let usuario = null;           // usuário Supabase
+/* Acesso/papel: sem login é o dono neste aparelho (modo local, tudo liberado).
+   Logado sem o SQL novo rodado: modo antigo de um dono só (admin).
+   Com o SQL rodado: papel da empresa manda (admin/caixa/garcom/estoque/consulta). */
+let acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+let sqlEquipePendente = false; // true quando o banco ainda não tem usuários/papéis
+let usuariosEmpresa = null;    // lista carregada em Config (admin)
+function papelAtual() { return acesso.papel || 'admin'; }
+function pode(acao) { return L.pode(papelAtual(), acao); }
+function exigir(acao, mensagem) {
+  if (pode(acao)) return true;
+  toast(mensagem || ('Seu acesso (' + L.nomePapel(papelAtual()) + ') não permite isso.'));
+  return false;
+}
 let syncStatus = 'local';     // local | sincronizando | sincronizado | sem-tabela | erro
 let supabaseClient = null;
 let timerSync = null;
@@ -224,6 +657,13 @@ function carimbarAlteracoes() {
   for (const n of Object.keys(antesBalcoes)) {
     if (!estado.balcoes[n]) estado.apagados.balcoes[n] = agora;
   }
+  const antesCaixa = snapshotSalvo.caixaDias || {};
+  for (const [data, registro] of Object.entries(estado.caixaDias || {})) {
+    const antes = antesCaixa[data];
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(registro))) {
+      registro.atualizadoEm = agora;
+    }
+  }
   if (JSON.stringify(snapshotSalvo.config || {}) !== JSON.stringify(estado.config || {})) {
     estado.configAtualizadoEm = agora;
   }
@@ -246,19 +686,23 @@ function salvar(agendarSync = true) {
 function iniciarSupabase() {
   if (!window.supabase) { syncStatus = 'erro'; atualizarTopo(); return; }
   supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  supabaseClient.auth.getSession().then(({ data }) => {
+  supabaseClient.auth.getSession().then(async ({ data }) => {
     usuario = data.session ? data.session.user : null;
-    if (usuario) { assinarRealtime(); sincronizar('abertura'); } else atualizarTopo();
+    if (usuario) { await carregarAcesso(); sincronizar('abertura'); }
+    else atualizarTopo();
   });
-  supabaseClient.auth.onAuthStateChange((_evento, sessao) => {
+  supabaseClient.auth.onAuthStateChange(async (_evento, sessao) => {
     const novo = sessao ? sessao.user : null;
     if ((novo && novo.id) !== (usuario && usuario.id)) {
       usuario = novo;
-      if (usuario) { assinarRealtime(); sincronizar('login'); }
-      else { syncStatus = 'local'; atualizarTopo(); renderizarTudo(); }
+      usuariosEmpresa = null;
+      if (usuario) { await carregarAcesso(); sincronizar('login'); }
+      else {
+        acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+        syncStatus = 'local'; atualizarTopo(); renderizarTudo();
+      }
     }
   });
-  // Volta para o app, recupera internet ou passa o tempo: sincroniza de novo.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar('volta'); });
   window.addEventListener('focus', () => sincronizar('foco'));
   window.addEventListener('online', () => { atualizarTopo(); sincronizar('online'); });
@@ -266,34 +710,100 @@ function iniciarSupabase() {
   setInterval(() => { if (!document.hidden) sincronizar('periodico'); }, 25000);
 }
 
-function assinarRealtime() {
-  if (!supabaseClient || !usuario || canalRealtime) return;
+/* Descobre o papel de quem entrou. Se o banco ainda não tem as funções
+   de usuários (SQL novo não rodado), continua no modo antigo de um dono
+   só e avisa em Configurações — nada quebra. */
+async function carregarAcesso() {
+  if (!supabaseClient || !usuario) return;
   try {
-    canalRealtime = supabaseClient.channel('bebidas-' + usuario.id)
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'bebidas_state', filter: 'owner_id=eq.' + usuario.id },
-        () => sincronizar('realtime'))
+    const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
+    if (error) throw error;
+    sqlEquipePendente = false;
+    if (data && data.temEmpresa) {
+      acesso = {
+        modo: 'equipe', papel: data.papel, status: data.status,
+        empresaId: data.empresaId, empresaNome: data.empresaNome || '',
+      };
+      try { localStorage.setItem('bebidasEquipeAtiva', '1'); } catch (e) {}
+    } else {
+      acesso = { modo: 'sem-empresa', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+    }
+  } catch (e) {
+    const msg = String((e && e.message) || e || '');
+    if (/bebidas_meu_acesso|function|schema cache|404/i.test(msg)) {
+      sqlEquipePendente = true;
+      acesso = { modo: 'legado', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+    } else if (!navigator.onLine) {
+      // Sem internet na abertura: mantém o papel guardado neste aparelho.
+      try {
+        const salvo = JSON.parse(localStorage.getItem('bebidasAcesso') || 'null');
+        if (salvo && salvo.modo === 'equipe') acesso = salvo;
+      } catch (err) {}
+    }
+  }
+  try { localStorage.setItem('bebidasAcesso', JSON.stringify(acesso)); } catch (e) {}
+  assinarRealtime();
+  aplicarAcessoNasAbas();
+  renderizarTudo();
+}
+
+function assinarRealtime() {
+  if (!supabaseClient || !usuario) return;
+  if (canalRealtime) {
+    try { supabaseClient.removeChannel(canalRealtime); } catch (e) {}
+    canalRealtime = null;
+  }
+  try {
+    const filtro = acesso.modo === 'equipe' && acesso.empresaId
+      ? { event: '*', schema: 'public', table: 'bebidas_empresa_state', filter: 'empresa_id=eq.' + acesso.empresaId }
+      : { event: '*', schema: 'public', table: 'bebidas_state', filter: 'owner_id=eq.' + usuario.id };
+    canalRealtime = supabaseClient.channel('bebidas-' + usuario.id + '-' + (acesso.empresaId || 'dono'))
+      .on('postgres_changes', filtro, () => sincronizar('realtime'))
       .subscribe();
   } catch (e) { canalRealtime = null; /* polling de 25s cobre */ }
 }
 
+async function lerRemoto() {
+  if (acesso.modo === 'equipe') {
+    const { data, error } = await supabaseClient.rpc('bebidas_ler_estado');
+    if (error) throw error;
+    return data && data.data && Object.keys(data.data).length ? data.data : null;
+  }
+  const { data, error } = await supabaseClient
+    .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle();
+  if (error) throw error;
+  return data && data.data && Object.keys(data.data).length ? data.data : null;
+}
+async function gravarRemoto() {
+  if (acesso.modo === 'equipe') {
+    const { error } = await supabaseClient.rpc('bebidas_gravar_estado', { p_data: estado });
+    if (error) throw error;
+    return;
+  }
+  const { error } = await supabaseClient.from('bebidas_state').upsert({
+    owner_id: usuario.id, data: estado, updated_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+}
+
 async function sincronizar(motivo) {
   if (!supabaseClient || !usuario) { atualizarTopo(); return; }
+  if (acesso.modo === 'sem-empresa') { atualizarTopo(); return; }
+  if (acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
   if (sincronizandoAgora) { syncDeNovo = true; return; }
   if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return; }
   sincronizandoAgora = true;
   syncStatus = 'sincronizando'; atualizarTopo();
   try {
-    const { data, error } = await supabaseClient
-      .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle();
-    if (error) throw error;
-    const remoto = data && data.data && Object.keys(data.data).length ? data.data : null;
+    // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
+    if (motivo === 'periodico' || motivo === 'volta') await carregarAcessoLeve();
+    if (acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
+    const remoto = await lerRemoto();
     let mudouLocal = false;
     if (remoto && !L.estadoVazio(remoto)) {
       const mesclado = L.mesclarEstados(estado, remoto);
       migrarEstado(mesclado);
       if (JSON.stringify(mesclado) !== JSON.stringify(estado)) {
-        // Backup da versão anterior antes de aplicar o que veio da nuvem.
         try {
           localStorage.setItem(CHAVE_BACKUP, JSON.stringify({ quando: new Date().toISOString(), estado }));
         } catch (e) {}
@@ -302,13 +812,13 @@ async function sincronizar(motivo) {
       }
       if (JSON.stringify(mesclado) !== JSON.stringify(remoto)) pendenteSync = true;
     } else {
-      pendenteSync = true; // nuvem vazia: sobe o que está no aparelho, nunca apaga o local
+      pendenteSync = true; // nuvem vazia: sobe o aparelho, nunca apaga o local
     }
-    if (pendenteSync) {
-      const { error: erroEnvio } = await supabaseClient.from('bebidas_state').upsert({
-        owner_id: usuario.id, data: estado, updated_at: new Date().toISOString(),
-      });
-      if (erroEnvio) throw erroEnvio;
+    if (pendenteSync && pode('lancar') || pendenteSync && acesso.modo !== 'equipe') {
+      await gravarRemoto();
+      pendenteSync = false;
+    } else if (pendenteSync && acesso.papel === 'estoque') {
+      await gravarRemoto();
       pendenteSync = false;
     }
     ultimaSyncEm = new Date().toISOString();
@@ -320,11 +830,37 @@ async function sincronizar(motivo) {
   } catch (e) {
     syncStatus = !navigator.onLine ? 'offline' : 'erro';
     pendenteSync = true; gravarSyncLocal();
+    const msg = String((e && e.message) || '');
+    if (/não pode alterar|só de consulta|Sem acesso/i.test(msg) && motivo !== 'periodico') {
+      toast('⚠️ ' + msg);
+    }
   } finally {
     sincronizandoAgora = false;
     atualizarTopo();
     if (syncDeNovo) { syncDeNovo = false; setTimeout(() => sincronizar('fila'), 400); }
   }
+}
+
+/* Reconfere papel/status sem re-renderizar tudo à toa. */
+async function carregarAcessoLeve() {
+  if (acesso.modo !== 'equipe' && acesso.modo !== 'sem-empresa') return;
+  try {
+    const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
+    if (error || !data) return;
+    const antes = acesso.papel + '/' + acesso.status + '/' + acesso.modo;
+    if (data.temEmpresa) {
+      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
+        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
+    }
+    if (antes !== acesso.papel + '/' + acesso.status + '/' + acesso.modo) {
+      try { localStorage.setItem('bebidasAcesso', JSON.stringify(acesso)); } catch (e) {}
+      aplicarAcessoNasAbas();
+      renderizarTudo();
+      toast(acesso.status === 'ativo'
+        ? '✅ Seu acesso está ativo: ' + L.nomePapel(acesso.papel) + '.'
+        : '⚠️ Seu acesso está ' + acesso.status + '. Fale com o administrador.');
+    }
+  } catch (e) { /* offline: mantém o papel atual */ }
 }
 
 async function baixarDaNuvem() { return sincronizar('manual'); }
@@ -361,6 +897,23 @@ function atualizarTopo() {
     const be = document.getElementById('faixaEntrar');
     if (bc) bc.onclick = () => abrirAcesso('criar');
     if (be) be.onclick = () => abrirAcesso('entrar');
+  } else if (acesso.modo === 'sem-empresa') {
+    status.innerHTML = '👥 Falta ativar a equipe<br><span style="color:#ffc400;font-weight:800">Toque para ver ›</span>';
+    status.style.cursor = 'pointer';
+    status.onclick = () => trocarAba('config');
+    aviso.hidden = false;
+    aviso.innerHTML = '<div class="faixaAcesso"><div>👥 <strong>Quase lá:</strong> seu banco já tem usuários e papéis. ' +
+      'Se você é o dono, ative a equipe em <strong>Configurações → Usuários</strong> (seus dados sobem sem perder nada). ' +
+      'Se é funcionário, use o <strong>código de convite</strong> que o administrador gerou.</div>' +
+      '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaEquipe">👥 Ir para Usuários</button></div></div>';
+    const fe = document.getElementById('faixaEquipe');
+    if (fe) fe.onclick = () => trocarAba('config');
+  } else if (acesso.modo === 'equipe' && acesso.status !== 'ativo') {
+    status.textContent = acesso.status === 'pendente' ? '⏳ Aguardando aprovação' : '🔒 Acesso desativado';
+    aviso.hidden = false;
+    aviso.innerHTML = acesso.status === 'pendente'
+      ? '⏳ <strong>Pedido enviado.</strong> O administrador precisa aprovar seu acesso em Configurações → Usuários. Esta tela atualiza sozinha quando aprovar.'
+      : '🔒 <strong>Seu acesso foi desativado</strong> pelo administrador. Fale com ele para reativar.';
   } else if (!navigator.onLine || syncStatus === 'offline') {
     status.textContent = '📴 Sem internet — salvo no aparelho';
     aviso.hidden = false;
@@ -372,7 +925,9 @@ function atualizarTopo() {
   } else if (pendenteSync) {
     status.textContent = '☁️ Salvando…'; aviso.hidden = true;
   } else {
-    status.innerHTML = '✅ Sincronizado' + horaSync + (usuario && usuario.email ? '<br><span style="opacity:.8;font-size:11.5px">' + esc(usuario.email) + '</span>' : '');
+    status.innerHTML = '✅ Sincronizado' + horaSync + (usuario && usuario.email
+      ? '<br><span style="opacity:.8;font-size:11.5px">' + esc(usuario.email) +
+        (acesso.modo === 'equipe' ? ' · ' + esc(L.nomePapel(acesso.papel)) : '') + '</span>' : '');
     status.style.cursor = ''; status.onclick = null; aviso.hidden = true;
   }
 }
@@ -485,10 +1040,27 @@ function confirmar(titulo, texto, textoBotao) {
 document.querySelectorAll('#abas button').forEach(btn => {
   btn.addEventListener('click', () => trocarAba(btn.dataset.aba));
 });
+function aplicarAcessoNasAbas() {
+  const permitidas = L.abasDoPapel(papelAtual());
+  document.querySelectorAll('#abas button').forEach(b => {
+    b.hidden = !permitidas.includes(b.dataset.aba);
+  });
+  const ativa = document.querySelector('#abas button.ativa');
+  if (!ativa || ativa.hidden) trocarAba(permitidas[0] || 'config');
+}
 function trocarAba(aba) {
+  if (!L.abasDoPapel(papelAtual()).includes(aba)) {
+    toast('Seu acesso (' + L.nomePapel(papelAtual()) + ') não abre essa tela.');
+    aba = L.abasDoPapel(papelAtual())[0] || 'config';
+  }
   document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
   document.querySelectorAll('.tela').forEach(t => t.classList.toggle('ativa', t.id === 'tela-' + aba));
   renderizarTudo();
+}
+function telaSemAcesso(el, texto) {
+  el.innerHTML = '<div class="cartao"><h2>🔒 Sem acesso</h2><p class="muted">' +
+    esc(texto || ('Seu acesso é ' + L.nomePapel(papelAtual()) + ' e não abre esta tela.')) +
+    '</p></div>';
 }
 function renderizarTudo() {
   renderBalcao(); renderMesas(); renderProdutos(); renderCaixa(); renderConfig();
@@ -503,9 +1075,17 @@ function ordenarProdutos(lista) {
     String(a.categoria || '').localeCompare(String(b.categoria || ''), 'pt-BR') ||
     String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
 }
+const CATEGORIA_MAIS_VENDIDOS = '⭐ Mais vendidos';
 function filtrarProdutos(lista, busca, categoria) {
   let saida = lista;
-  if (categoria && categoria !== 'Todas') saida = saida.filter(p => (p.categoria || '') === categoria);
+  if (categoria === CATEGORIA_MAIS_VENDIDOS) {
+    const ids = L.maisVendidosIds(estado.vendas, 12);
+    const ordem = new Map(ids.map((id, i) => [id, i]));
+    saida = saida.filter(p => ordem.has(p.id))
+      .sort((a, b) => ordem.get(a.id) - ordem.get(b.id));
+  } else if (categoria && categoria !== 'Todas') {
+    saida = saida.filter(p => (p.categoria || '') === categoria);
+  }
   const termo = L.normalizarNome(busca || '');
   if (!termo) return saida;
   return saida.filter(p => L.normalizarNome(p.nome + ' ' + (p.categoria || '') + ' ' + (p.codigoBarras || '')).includes(termo));
@@ -513,7 +1093,8 @@ function filtrarProdutos(lista, busca, categoria) {
 function categoriasDisponiveis() {
   const presentes = [...new Set(produtosAtivos().map(p => p.categoria).filter(Boolean))];
   const ordenadas = L.CATEGORIAS_ORDEM.filter(c => presentes.includes(c));
-  return ['Todas', ...ordenadas, ...presentes.filter(c => !ordenadas.includes(c)).sort()];
+  const maisVendidos = L.maisVendidosIds(estado.vendas, 1).length ? [CATEGORIA_MAIS_VENDIDOS] : [];
+  return ['Todas', ...maisVendidos, ...ordenadas, ...presentes.filter(c => !ordenadas.includes(c)).sort()];
 }
 function htmlChipsCategorias(selecionada, contexto) {
   return '<div class="chipsCategorias" role="group" aria-label="Filtrar por categoria">' +
@@ -549,7 +1130,8 @@ function htmlPrecosProduto(p) {
 /* Grade de produtos: item já lançado fica MARCADO (fundo/borda amarela,
    selo ✓ com a quantidade e controles −/+ no próprio card). */
 function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
-  const lista = ordenarProdutos(filtrarProdutos(produtosAtivos(), busca, categoria));
+  const filtrados = filtrarProdutos(produtosAtivos(), busca, categoria);
+  const lista = categoria === CATEGORIA_MAIS_VENDIDOS ? filtrados : ordenarProdutos(filtrados);
   if (!lista.length) return '<p class="muted">Nenhum produto encontrado. Cadastre em 📦 Produtos.</p>';
   const lancadosDe = id => (itensLancados || []).filter(i => i.produtoId === id);
   return `<div class="gradeProdutos ${visaoGrade === 'foto' ? 'gradeFoto' : 'gradeCompacta'}">` + lista.map(p => {
@@ -664,11 +1246,12 @@ function adicionarItem(itens, produtoId, tipo) {
 /* Barra fixa de fechamento (celular): total + itens + botão, sempre visível.
    Tocar no total abre a conta em modal, sem perder o lugar na grade. */
 function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo) {
+  const fecha = pode('fechar');
   return `<div class="barraFinalizar">
     <button class="barraTotal" id="${idResumo}" aria-label="Ver a conta lançada">
       <small>${qtdItens} item(ns) · ver conta ›</small><strong>${reais(total)}</strong>
     </button>
-    <button class="btn verdeBtn" id="${idBotao}" ${qtdItens ? '' : 'disabled'}>${rotuloBotao}</button>
+    <button class="btn verdeBtn" id="${idBotao}" ${qtdItens && fecha ? '' : 'disabled'}>${fecha ? rotuloBotao : '🧾 Chamar o caixa'}</button>
   </div>`;
 }
 /* ---- Comandas do balcão: Balcão 1..4, cada cliente com conta separada,
@@ -774,6 +1357,7 @@ function abrirContaMesaModal(n) {
 /* ---------------- Balcão / Recepção ---------------- */
 function renderBalcao() {
   const el = document.getElementById('tela-balcao');
+  if (!pode('balcao')) { telaSemAcesso(el); return; }
   if (!numerosBalcoes().includes(balcaoSelecionado)) balcaoSelecionado = numerosBalcoes()[0];
   const n = balcaoSelecionado;
   const comanda = comandaBalcao(n);
@@ -786,6 +1370,8 @@ function renderBalcao() {
         <h2>🛎️ Recepção / Balcão</h2>
         <p class="muted introTela">Cada cliente tem sua comanda separada, igual às mesas. Toque no produto para lançar no <strong>Balcão ${n}</strong>.</p>
         ${htmlSeletorBalcoes()}
+        ${estado.config.controlarEstoque && produtosAtivos().some(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p))
+          ? `<p class="alertaEstoqueFaixa">⚠️ ${produtosAtivos().filter(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p)).length} produto(s) com estoque baixo ou zerado${pode('produtos') ? ' — veja em 📦 Produtos' : ''}.</p>` : ''}
         <div class="ferramentasProdutos">
           <div class="linhaBusca">
             <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código…" value="${esc(buscaBalcao)}">
@@ -855,6 +1441,7 @@ function numerosMesas() {
 
 function renderMesas() {
   const el = document.getElementById('tela-mesas');
+  if (!pode('mesas')) { telaSemAcesso(el); return; }
   if (mesaAbertaDetalhe !== null) { renderMesaDetalhe(el, mesaAbertaDetalhe); return; }
   const ocupadas = numerosMesas().filter(n => estado.mesas[n]);
   const totalAberto = ocupadas.reduce((soma, n) =>
@@ -990,6 +1577,7 @@ function ligarGradeMesa(n) {
 
 /* ---------------- Fechamento / pagamentos ---------------- */
 function abrirFechamento(opcoes) {
+  if (!exigir('fechar', 'Seu acesso (' + L.nomePapel(papelAtual()) + ') só lança itens. Quem fecha a conta é o Caixa.')) return;
   let desconto = 0;
   let pagamentos = [];
   let metodoSel = 'pix';
@@ -1111,6 +1699,7 @@ function abrirFechamento(opcoes) {
 }
 
 function concluirVenda(opcoes, conta, pagamentos, pessoas) {
+  if (!exigir('fechar')) return;
   if (estado.config.controlarEstoque) {
     const faltas = L.estoqueInsuficiente(estado.produtos, opcoes.itens);
     if (faltas.length) {
@@ -1128,6 +1717,7 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
     pagamentos: JSON.parse(JSON.stringify(pagamentos)),
     divisaoPessoas: pessoas > 1 ? pessoas : null,
     fechadaEm: new Date().toISOString(), cancelada: false,
+    vendidoPor: usuario ? (usuario.email || '') : '', papelVendedor: papelAtual(),
   };
   estado.vendas.unshift(venda);
   if (opcoes.aoConcluir) opcoes.aoConcluir();
@@ -1223,7 +1813,7 @@ function mostrarDetalheVenda(venda) {
   if (!venda) return;
   abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão' + (venda.balcao ? ' ' + venda.balcao : '')) + ' · ' + reais(venda.total), `
     <p class="muted">${new Date(venda.fechadaEm).toLocaleString('pt-BR')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
-      ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}</p>
+      ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}${venda.vendidoPor ? ' · vendido por ' + esc(venda.vendidoPor) : ''}</p>
     ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${L.rotuloTipoItem(i, true)})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
     <div class="totalLinha"><span>Subtotal</span><span>${reais(venda.subtotal)}</span></div>
     ${venda.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço</span><span>${reais(venda.taxaServico)}</span></div>` : ''}
@@ -1232,12 +1822,12 @@ function mostrarDetalheVenda(venda) {
     ${venda.pagamentos.map(pg => `<div class="totalLinha"><span>${esc(nomeMetodo(pg.metodo))}${pg.troco ? ` (recebido ${reais(pg.recebido)}, troco ${reais(pg.troco)})` : ''}</span><span>${reais(pg.valor)}</span></div>`).join('')}
     ${venda.observacao ? `<p class="muted">Obs.: ${esc(venda.observacao)}</p>` : ''}
     <button class="btn claro bloco" id="detalheCupom" style="margin-top:12px">🖨️ Imprimir cupom (80mm)</button>
-    ${venda.cancelada ? '' : '<button class="btn perigo bloco" id="detalheCancelar" style="margin-top:8px">Cancelar venda (estoque volta)</button>'}
+    ${venda.cancelada || !pode('cancelarVenda') ? '' : '<button class="btn perigo bloco" id="detalheCancelar" style="margin-top:8px">Cancelar venda (estoque volta)</button>'}
     <button class="btn verdeBtn bloco" id="detalheFechar" style="margin-top:8px">Fechar</button>`);
   document.getElementById('detalheCupom').onclick = () => imprimirCupom(venda);
   document.getElementById('detalheFechar').onclick = fecharModal;
   const cancelar = document.getElementById('detalheCancelar');
-  if (cancelar) cancelar.onclick = async () => {
+  if (cancelar && pode('cancelarVenda')) cancelar.onclick = async () => {
     if (await confirmar('Cancelar venda', `Cancelar a venda de ${reais(venda.total)}? O estoque volta e ela sai dos totais do relatório.`, 'Cancelar venda')) {
       venda.cancelada = true;
       venda.canceladaEm = new Date().toISOString();
@@ -1250,6 +1840,7 @@ function mostrarDetalheVenda(venda) {
 /* ---------------- Produtos ---------------- */
 function renderProdutos() {
   const el = document.getElementById('tela-produtos');
+  if (!pode('produtos')) { telaSemAcesso(el); return; }
   const lista = ordenarProdutos(filtrarProdutos(estado.produtos, buscaProdutos, categoriaProdutos));
   const baixos = estado.config.controlarEstoque
     ? estado.produtos.filter(p => p.ativo !== false && ((p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p))) : [];
@@ -1487,6 +2078,7 @@ function htmlRelatorioImpressao(rel) {
 }
 
 async function limparVendasComConfirmacao() {
+  if (!exigir('limparVendas', 'Só o Administrador limpa as vendas.')) return;
   const total = estado.vendas.length;
   if (!total) { toast('🧹 Já está sem vendas no histórico.'); return; }
   const ok = await confirmar('Limpar todas as vendas',
@@ -1501,8 +2093,96 @@ async function limparVendasComConfirmacao() {
   toast('🧹 ' + resultado.removidas + ' venda(s) apagada(s). Relatório zerado e estoque devolvido.');
 }
 
+
+/* ---- Caixa do dia: abertura, sangria, suprimento e conferência ---- */
+function registroCaixa(data) {
+  estado.caixaDias = estado.caixaDias || {};
+  if (!estado.caixaDias[data]) {
+    estado.caixaDias[data] = { abertura: 0, movimentos: [], contado: null, fechadoEm: null };
+  }
+  return estado.caixaDias[data];
+}
+function htmlCaixaDia(data) {
+  const cx = L.resumoCaixaDia(estado.vendas, estado.caixaDias, data);
+  const linha = (rotulo, valor, forte) =>
+    `<div class="totalLinha ${forte ? 'final' : ''}"><span>${rotulo}</span><span>${reais(valor)}</span></div>`;
+  return `<div class="cartao"><h3>💵 Caixa do dia (dinheiro)</h3>
+    <p class="muted">Conferência do dinheiro em espécie: abertura + vendas em dinheiro + suprimentos − sangrias = o que tem que ter na gaveta.</p>
+    ${linha('Abertura (fundo de caixa)', cx.abertura)}
+    ${linha('Vendas em dinheiro', cx.dinheiroVendas)}
+    ${linha('Suprimentos (entrou)', cx.suprimentos)}
+    ${linha('Sangrias (saiu)', -cx.sangrias)}
+    ${linha('Esperado na gaveta', cx.esperado, true)}
+    ${cx.contado !== null ? linha('Contado no fechamento', cx.contado) +
+      `<div class="totalLinha final"><span>Diferença</span>
+        <span class="${cx.diferenca === 0 ? 'verde' : 'vermelho'}">${cx.diferenca === 0 ? 'bateu ✓' : (cx.diferenca > 0 ? 'sobrou ' : 'faltou ') + reais(Math.abs(cx.diferenca))}</span></div>
+       <p class="muted">Caixa fechado${cx.fechadoEm ? ' às ' + horaDe(cx.fechadoEm) : ''}.</p>` : ''}
+    ${cx.movimentos.length ? '<h4 style="color:#ffc400;margin:12px 0 4px">Movimentos</h4>' +
+      cx.movimentos.map(m => `<div class="totalLinha"><span>${m.tipo === 'sangria' ? '⬆️ Sangria' : '⬇️ Suprimento'} ${horaDe(m.em)}${m.obs ? ' · ' + esc(m.obs) : ''}</span>
+        <span>${m.tipo === 'sangria' ? '-' : '+'}${reais(m.valor)}</span></div>`).join('') : ''}
+    <div class="linha-flex" style="margin-top:12px">
+      <button class="btn claro cresce" id="caixaAbertura">💵 Abertura</button>
+      <button class="btn claro cresce" id="caixaSangria">⬆️ Sangria</button>
+      <button class="btn claro cresce" id="caixaSuprimento">⬇️ Suprimento</button>
+      <button class="btn verdeBtn cresce" id="caixaFechar">🧮 Fechar e conferir</button>
+    </div>
+  </div>`;
+}
+function ligarCaixaDia(data) {
+  if (!pode('caixaDia')) return;
+  const pedirValor = (titulo, rotulo, aoConfirmar, valorInicial) => {
+    abrirModal(titulo, `
+      <div class="campo"><label>${rotulo} (R$)</label>
+        <input id="caixaValor" inputmode="decimal" value="${valorInicial ? (valorInicial / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></div>
+      <div class="campo"><label>Observação (opcional)</label><input id="caixaObs" placeholder="Ex.: troco, depósito, pagamento do gelo"></div>
+      <button class="btn verdeBtn bloco" id="caixaConfirmar">Confirmar</button>`);
+    document.getElementById('caixaConfirmar').onclick = () => {
+      const valor = L.paraCentavos(document.getElementById('caixaValor').value);
+      const obs = document.getElementById('caixaObs').value.trim();
+      aoConfirmar(valor, obs);
+      fecharModal(); salvar(); renderCaixa();
+    };
+    setTimeout(() => document.getElementById('caixaValor').focus(), 50);
+  };
+  const btnAbertura = document.getElementById('caixaAbertura');
+  if (btnAbertura) btnAbertura.onclick = () =>
+    pedirValor('💵 Abertura do caixa', 'Fundo de caixa (troco inicial)',
+      valor => { registroCaixa(data).abertura = valor; toast('💵 Abertura registrada: ' + reais(valor)); },
+      registroCaixa(data).abertura);
+  const btnSangria = document.getElementById('caixaSangria');
+  if (btnSangria) btnSangria.onclick = () =>
+    pedirValor('⬆️ Sangria', 'Valor que saiu da gaveta', (valor, obs) => {
+      if (valor <= 0) { toast('Informe o valor da sangria.'); return; }
+      registroCaixa(data).movimentos.push({ id: uid(), tipo: 'sangria', valor, obs, em: new Date().toISOString() });
+      toast('⬆️ Sangria registrada: ' + reais(valor));
+    });
+  const btnSuprimento = document.getElementById('caixaSuprimento');
+  if (btnSuprimento) btnSuprimento.onclick = () =>
+    pedirValor('⬇️ Suprimento', 'Valor que entrou na gaveta', (valor, obs) => {
+      if (valor <= 0) { toast('Informe o valor do suprimento.'); return; }
+      registroCaixa(data).movimentos.push({ id: uid(), tipo: 'suprimento', valor, obs, em: new Date().toISOString() });
+      toast('⬇️ Suprimento registrado: ' + reais(valor));
+    });
+  const btnFechar = document.getElementById('caixaFechar');
+  if (btnFechar) btnFechar.onclick = () => {
+    const cx = L.resumoCaixaDia(estado.vendas, estado.caixaDias, data);
+    pedirValor('🧮 Fechar e conferir o caixa',
+      'Quanto tem na gaveta agora? (esperado: ' + reais(cx.esperado) + ')',
+      valor => {
+        const registro = registroCaixa(data);
+        registro.contado = valor;
+        registro.fechadoEm = new Date().toISOString();
+        const diferenca = valor - cx.esperado;
+        toast(diferenca === 0 ? '✅ Caixa bateu certinho!'
+          : diferenca > 0 ? 'Sobrou ' + reais(diferenca) + ' na gaveta.'
+          : '⚠️ Faltou ' + reais(Math.abs(diferenca)) + ' na gaveta.');
+      }, registroCaixa(data).contado);
+  };
+}
+
 function renderCaixa() {
   const el = document.getElementById('tela-caixa');
+  if (!pode('relatorio')) { telaSemAcesso(el); return; }
   const data = dataRelatorio();
   const rel = L.relatorioDia(estado.vendas, data);
   const maiorMetodo = Math.max(0, ...L.METODOS.map(m => rel.porMetodo[m.id] || 0));
@@ -1534,7 +2214,7 @@ function renderCaixa() {
         <button class="btn claro cresce" id="relExportarCsv">⬇️ Exportar CSV</button>
         <button class="btn claro cresce" id="relImprimir">🖨️ Imprimir relatório</button>
       </div>
-      <button class="btn perigo bloco" id="relLimparVendas" style="margin-top:8px">🧹 Limpar vendas</button>
+      ${pode('limparVendas') ? '<button class="btn perigo bloco" id="relLimparVendas" style="margin-top:8px">🧹 Limpar vendas</button>' : ''}
     </div>
 
     <div class="duasColunas relatorioColunas">
@@ -1583,10 +2263,18 @@ function renderCaixa() {
           <span class="muted">›</span>
         </button>`).join('')
       : '<p class="muted">Nenhuma venda neste dia. Faça a primeira no Balcão ou numa Mesa.</p>'}
-      ${rel.canceladas.quantidade ? `<p class="muted" style="margin-top:10px">Canceladas neste dia: ${rel.canceladas.quantidade} (${reais(rel.canceladas.total)}), fora dos totais acima.</p>` : ''}
-    </div>`;
+      ${rel.canceladas.quantidade ? `<h3 style="margin-top:16px">🚫 Canceladas neste dia (fora dos totais)</h3>` +
+        estado.vendas.filter(v => v.cancelada && L.dataLocalISO(v.fechadaEm) === data).map(v => `
+        <button class="vendaBotao canceladaLinha" data-detalhe-venda="${v.id}">
+          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão' + (v.balcao ? ' ' + v.balcao : '')}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
+            <br><span class="muted">vendida ${horaDe(v.fechadaEm)}${v.canceladaEm ? ' · cancelada ' + horaDe(v.canceladaEm) : ''}${v.vendidoPor ? ' · ' + esc(v.vendidoPor) : ''}</span></span>
+          <strong>${reais(v.total)}</strong><span class="muted">›</span>
+        </button>`).join('') : ''}
+    </div>
+    ${pode('caixaDia') ? htmlCaixaDia(data) : ''}`;
 
-  document.getElementById('relLimparVendas').onclick = limparVendasComConfirmacao;
+  const btnRelLimpar = document.getElementById('relLimparVendas');
+  if (btnRelLimpar) btnRelLimpar.onclick = limparVendasComConfirmacao;
   document.getElementById('relHoje').onclick = () => { relatorioData = hojeISO(); renderCaixa(); };
   document.getElementById('relOntem').onclick = () => { relatorioData = deslocarDia(hojeISO(), -1); renderCaixa(); };
   document.getElementById('relDiaAnterior').onclick = () => { relatorioData = deslocarDia(data, -1); renderCaixa(); };
@@ -1615,6 +2303,282 @@ function renderCaixa() {
   el.querySelectorAll('[data-detalhe-venda]').forEach(btn => btn.onclick = () => {
     mostrarDetalheVenda(estado.vendas.find(v => v.id === btn.dataset.detalheVenda));
   });
+  ligarCaixaDia(data);
+}
+
+
+/* ---------------- Usuários e acessos (Configurações) ---------------- */
+function opcoesPapel(selecionado) {
+  return L.PAPEIS.map(p =>
+    `<option value="${p.id}" ${p.id === selecionado ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
+}
+function htmlPapeisExplicacao() {
+  return '<ul class="listaPapeis">' + L.PAPEIS.map(p =>
+    `<li><strong>${esc(p.nome)}:</strong> ${esc(p.descricao)}</li>`).join('') + '</ul>';
+}
+function htmlUsuarios() {
+  if (!usuario) {
+    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
+      <p class="muted">Entre na sua conta (acima) para cadastrar funcionários e escolher o acesso de cada um:
+      quem só lança, quem fecha conta, quem vê relatório e quem mexe no estoque.</p>
+      ${htmlPapeisExplicacao()}</div>`;
+  }
+  if (sqlEquipePendente) {
+    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos — falta 1 passo no banco</h3>
+      <p>Para cadastrar funcionários com acesso escolhido por você, falta rodar o código novo
+      <strong>uma vez</strong> no seu Supabase. Enquanto isso, o sistema continua funcionando como hoje,
+      só com a sua conta, sem perder nada.</p>
+      <ol class="passosEquipe">
+        <li>Toque em <strong>Copiar código</strong> abaixo.</li>
+        <li>Abra o Supabase, projeto <strong>distribuidora-bebidas</strong> (o separado do CRM).</li>
+        <li>Menu <strong>SQL Editor → New query</strong>, cole o código e toque em <strong>Run</strong>.</li>
+        <li>Volte aqui e toque em <strong>Já rodei, verificar</strong>.</li>
+      </ol>
+      <div class="linha-flex">
+        <button class="btn primario cresce" id="copiarSqlEquipe">📋 Copiar código</button>
+        <button class="btn verdeBtn cresce" id="verificarEquipe">✅ Já rodei, verificar</button>
+      </div>
+      ${htmlPapeisExplicacao()}</div>`;
+  }
+  if (acesso.modo === 'sem-empresa') {
+    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
+      <p><strong>Você é o dono?</strong> Ative a equipe: você vira Administrador, seus produtos, mesas,
+      comandas e vendas sobem para a empresa sem perder nada, e aí você cadastra os funcionários.</p>
+      <button class="btn verdeBtn bloco" id="ativarEquipe">👑 Ativar equipe (sou o dono)</button>
+      <hr class="separador">
+      <p><strong>Você é funcionário?</strong> Peça o código de convite ao administrador, digite aqui e
+      aguarde ele aprovar. Sua senha é só sua: ninguém precisa saber.</p>
+      <div class="grade2">
+        <div class="campo"><label>Seu nome</label><input id="conviteNome" placeholder="Ex.: Maria"></div>
+        <div class="campo"><label>Código de convite</label><input id="conviteCodigo" placeholder="Ex.: AB12-CD34" style="text-transform:uppercase"></div>
+      </div>
+      <button class="btn primario bloco" id="aceitarConvite">Entrar com o código</button>
+      <p class="muted" id="conviteAviso" style="margin-top:8px"></p>
+      ${htmlPapeisExplicacao()}</div>`;
+  }
+  if (acesso.modo === 'equipe' && acesso.status !== 'ativo') {
+    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
+      <p>${acesso.status === 'pendente'
+        ? '⏳ <strong>Pedido enviado.</strong> O administrador aprova em Configurações → Usuários no aparelho dele. Quando aprovar, esta tela libera sozinha.'
+        : '🔒 <strong>Seu acesso foi desativado</strong> pelo administrador.'}</p>
+      <p class="muted">Conta: ${esc(usuario.email || '')} · Acesso pedido: ${esc(L.nomePapel(acesso.papel))}</p></div>`;
+  }
+  if (acesso.modo === 'equipe' && acesso.papel !== 'admin') {
+    return `<div class="cartao"><h3>👥 Meu acesso</h3>
+      <p>Você está como <strong>${esc(L.nomePapel(acesso.papel))}</strong> (${esc(usuario.email || '')}).</p>
+      <p class="muted">${esc((L.PAPEIS.find(p => p.id === acesso.papel) || {}).descricao || '')}</p>
+      <p class="muted">Quem cadastra usuários e troca acessos é o Administrador.</p></div>`;
+  }
+  if (acesso.modo === 'equipe' && acesso.papel === 'admin') {
+    const dados = usuariosEmpresa || { membros: [], convites: [] };
+    const pendentes = dados.membros.filter(m => m.status === 'pendente');
+    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
+      ${pendentes.length ? `<p class="alertaPendentes">⏳ ${pendentes.length} pessoa(s) esperando aprovação abaixo.</p>` : ''}
+      <h4 style="color:#ffc400;margin:10px 0 4px">Cadastrar funcionário</h4>
+      <p class="muted">Preencha nome, e-mail e o acesso. O sistema gera um <strong>código</strong>:
+      o funcionário cria a conta dele com e-mail e senha próprios, digita o código e você aprova aqui.
+      Você nunca sabe a senha dele.</p>
+      <div class="grade2">
+        <div class="campo"><label>Nome</label><input id="novoUsuarioNome" placeholder="Ex.: Maria"></div>
+        <div class="campo"><label>E-mail do funcionário</label><input id="novoUsuarioEmail" type="email" placeholder="maria@email.com"></div>
+        <div class="campo"><label>Acesso</label><select id="novoUsuarioPapel">${opcoesPapel('garcom')}</select></div>
+      </div>
+      <p class="muted" id="novoUsuarioPapelDescricao"></p>
+      <button class="btn verdeBtn bloco" id="gerarConvite">➕ Gerar código de convite</button>
+      <div id="conviteGerado"></div>
+      ${dados.convites.length ? `<h4 style="color:#ffc400;margin:16px 0 4px">Convites esperando uso</h4>` +
+        dados.convites.map(c => `<div class="usuarioLinha">
+          <div class="cresce"><strong>${esc(c.nome || c.email || 'Funcionário')}</strong>
+            <span class="selo papel">${esc(L.nomePapel(c.papel))}</span><br>
+            <span class="muted">Código <strong class="codigoConvite">${esc(c.codigo)}</strong>${c.email ? ' · ' + esc(c.email) : ''} · vale até ${new Date(c.expiraEm).toLocaleDateString('pt-BR')}</span></div>
+          <button class="btn claro" data-copiar-convite="${esc(c.codigo)}" data-convite-nome="${esc(c.nome || '')}">Copiar</button>
+          <button class="btn perigo" data-cancelar-convite="${c.id}">Cancelar</button>
+        </div>`).join('') : ''}
+      <h4 style="color:#ffc400;margin:16px 0 4px">Quem usa o sistema</h4>
+      ${dados.membros.length ? dados.membros.map(m => `<div class="usuarioLinha ${m.status === 'pendente' ? 'pendente' : ''}">
+        <div class="cresce"><strong>${esc(m.nome || m.email || 'Usuário')}</strong>
+          <span class="selo ${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'pendenteSelo' : 'cancelada'}">${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'aguardando aprovação' : 'desativado'}</span><br>
+          <span class="muted">${esc(m.email)}${m.ultimoAcesso ? ' · último acesso ' + new Date(m.ultimoAcesso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
+        <select data-usuario-papel="${m.userId}" aria-label="Acesso de ${esc(m.nome || m.email)}">${opcoesPapel(m.papel)}</select>
+        ${m.status !== 'ativo'
+          ? `<button class="btn verdeBtn" data-usuario-aprovar="${m.userId}">✅ Aprovar</button>`
+          : `<button class="btn perigo" data-usuario-desativar="${m.userId}">Desativar</button>`}
+      </div>`).join('') : '<p class="muted">Carregando usuários…</p>'}
+      ${htmlPapeisExplicacao()}
+    </div>`;
+  }
+  return '';
+}
+
+async function carregarUsuariosEmpresa() {
+  if (!supabaseClient || acesso.modo !== 'equipe' || acesso.papel !== 'admin') return;
+  try {
+    const { data, error } = await supabaseClient.rpc('bebidas_listar_usuarios');
+    if (error) throw error;
+    usuariosEmpresa = data;
+    if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
+  } catch (e) { /* mantém a lista anterior */ }
+}
+
+function ligarUsuarios() {
+  const copiarSql = document.getElementById('copiarSqlEquipe');
+  if (copiarSql) copiarSql.onclick = async () => {
+    try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 Código copiado. Cole no SQL Editor do projeto distribuidora-bebidas e toque em Run.'); }
+    catch (e) { toast('Não consegui copiar. Use o botão Baixar supabase.sql no fim desta tela.'); }
+  };
+  const verificar = document.getElementById('verificarEquipe');
+  if (verificar) verificar.onclick = async () => {
+    verificar.disabled = true; verificar.textContent = 'Verificando…';
+    await carregarAcesso();
+    toast(sqlEquipePendente
+      ? 'Ainda não encontrei as tabelas novas. Confira se rodou no projeto distribuidora-bebidas e tente de novo.'
+      : '✅ Banco pronto para usuários e papéis!');
+    renderizarTudo();
+  };
+  const ativar = document.getElementById('ativarEquipe');
+  if (ativar) ativar.onclick = async () => {
+    ativar.disabled = true; ativar.textContent = 'Ativando…';
+    try {
+      // Garante os dados atuais do dono antes de subir para a empresa.
+      const legado = await (async () => {
+        try {
+          const { data } = await supabaseClient.from('bebidas_state')
+            .select('data').eq('owner_id', usuario.id).maybeSingle();
+          return data && data.data && Object.keys(data.data).length ? data.data : null;
+        } catch (e) { return null; }
+      })();
+      if (legado && !L.estadoVazio(legado)) {
+        estado = L.mesclarEstados(estado, legado);
+        migrarEstado(estado);
+      }
+      const { data, error } = await supabaseClient.rpc('bebidas_criar_empresa',
+        { p_nome: estado.config.nomeEmpresa || NOME_PADRAO });
+      if (error) throw error;
+      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
+        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
+      try {
+        localStorage.setItem('bebidasEquipeAtiva', '1');
+        localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
+      } catch (e) {}
+      pendenteSync = true; gravarSyncLocal();
+      snapshotSalvo = null;
+      salvar();
+      assinarRealtime();
+      aplicarAcessoNasAbas();
+      await sincronizar('ativar-equipe');
+      usuariosEmpresa = null;
+      renderizarTudo();
+      toast('👑 Equipe ativada! Você é o Administrador. Agora cadastre os funcionários abaixo.');
+    } catch (e) {
+      ativar.disabled = false; ativar.textContent = '👑 Ativar equipe (sou o dono)';
+      toast('Não consegui ativar: ' + (e.message || e));
+    }
+  };
+  const aceitar = document.getElementById('aceitarConvite');
+  if (aceitar) aceitar.onclick = async () => {
+    const codigo = document.getElementById('conviteCodigo').value.trim();
+    const nome = document.getElementById('conviteNome').value.trim();
+    const aviso = document.getElementById('conviteAviso');
+    if (!codigo) { aviso.textContent = 'Digite o código que o administrador gerou.'; return; }
+    aceitar.disabled = true; aceitar.textContent = 'Enviando pedido…';
+    try {
+      const { data, error } = await supabaseClient.rpc('bebidas_aceitar_convite',
+        { p_codigo: codigo, p_nome: nome });
+      if (error) throw error;
+      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
+        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
+      try {
+        localStorage.setItem('bebidasEquipeAtiva', '1');
+        localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
+      } catch (e) {}
+      aplicarAcessoNasAbas();
+      renderizarTudo();
+      toast('⏳ Pedido enviado! Aguarde o administrador aprovar.');
+    } catch (e) {
+      aceitar.disabled = false; aceitar.textContent = 'Entrar com o código';
+      aviso.textContent = e.message || String(e);
+      toast(aviso.textContent);
+    }
+  };
+  const papelSel = document.getElementById('novoUsuarioPapel');
+  const papelDescricao = document.getElementById('novoUsuarioPapelDescricao');
+  if (papelSel && papelDescricao) {
+    const mostrar = () => {
+      const p = L.PAPEIS.find(x => x.id === papelSel.value);
+      papelDescricao.textContent = p ? p.nome + ': ' + p.descricao : '';
+    };
+    papelSel.onchange = mostrar; mostrar();
+  }
+  const gerar = document.getElementById('gerarConvite');
+  if (gerar) gerar.onclick = async () => {
+    const nome = document.getElementById('novoUsuarioNome').value.trim();
+    const email = document.getElementById('novoUsuarioEmail').value.trim();
+    const papel = document.getElementById('novoUsuarioPapel').value;
+    const erro = L.validarNovoConvite({ email, papel });
+    if (erro) { toast(erro); return; }
+    gerar.disabled = true; gerar.textContent = 'Gerando…';
+    try {
+      const { data, error } = await supabaseClient.rpc('bebidas_criar_convite',
+        { p_email: email, p_nome: nome, p_papel: papel });
+      if (error) throw error;
+      const texto = 'Olá' + (nome ? ' ' + nome : '') + '! Para usar o sistema da Império das Bebidas: ' +
+        'abra ' + window.location.href.split('#')[0] + ', crie sua conta com seu e-mail e senha, ' +
+        'confirme o e-mail, entre e digite o código ' + data.codigo + ' em Configurações → Usuários. ' +
+        'Depois é só aguardar a aprovação.';
+      document.getElementById('conviteGerado').innerHTML =
+        `<div class="conviteGeradoBox">Código para <strong>${esc(nome || email || 'o funcionário')}</strong>
+          (${esc(L.nomePapel(papel))}): <strong class="codigoConvite">${esc(data.codigo)}</strong><br>
+          <span class="muted">Vale por 7 dias. Envie pelo WhatsApp:</span><br>
+          <button class="btn claro" id="copiarTextoConvite" style="margin-top:8px">📋 Copiar mensagem pronta</button></div>`;
+      document.getElementById('copiarTextoConvite').onclick = async () => {
+        try { await navigator.clipboard.writeText(texto); toast('📋 Mensagem copiada. Cole no WhatsApp do funcionário.'); }
+        catch (e) { toast('Código: ' + data.codigo); }
+      };
+      usuariosEmpresa = null;
+      await carregarUsuariosEmpresa();
+    } catch (e) {
+      gerar.disabled = false; gerar.textContent = '➕ Gerar código de convite';
+      toast('Não consegui gerar o convite: ' + (e.message || e));
+    }
+  };
+  document.querySelectorAll('[data-copiar-convite]').forEach(btn => btn.onclick = async () => {
+    try { await navigator.clipboard.writeText(btn.dataset.copiarConvite); toast('📋 Código copiado: ' + btn.dataset.copiarConvite); }
+    catch (e) { toast('Código: ' + btn.dataset.copiarConvite); }
+  });
+  document.querySelectorAll('[data-cancelar-convite]').forEach(btn => btn.onclick = async () => {
+    if (!(await confirmar('Cancelar convite', 'Cancelar este código? Ele para de funcionar na hora.', 'Cancelar código'))) return;
+    const { data, error } = await supabaseClient.rpc('bebidas_cancelar_convite', { p_id: btn.dataset.cancelarConvite });
+    if (error) { toast('Não consegui cancelar: ' + error.message); return; }
+    usuariosEmpresa = data; renderConfig(); toast('Convite cancelado.');
+  });
+  const gerenciar = async (userId, papel, status, mensagem) => {
+    const { data, error } = await supabaseClient.rpc('bebidas_gerenciar_usuario',
+      { p_user_id: userId, p_papel: papel, p_status: status });
+    if (error) { toast('Não consegui: ' + error.message); renderConfig(); return; }
+    usuariosEmpresa = data; renderConfig(); toast(mensagem);
+  };
+  document.querySelectorAll('[data-usuario-papel]').forEach(sel => sel.onchange = () => {
+    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === sel.dataset.usuarioPapel);
+    if (membro) gerenciar(membro.userId, sel.value, membro.status,
+      'Acesso de ' + (membro.nome || membro.email) + ' agora é ' + L.nomePapel(sel.value) + '.');
+  });
+  document.querySelectorAll('[data-usuario-aprovar]').forEach(btn => btn.onclick = () => {
+    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === btn.dataset.usuarioAprovar);
+    if (membro) gerenciar(membro.userId, membro.papel, 'ativo',
+      '✅ ' + (membro.nome || membro.email) + ' aprovado como ' + L.nomePapel(membro.papel) + '.');
+  });
+  document.querySelectorAll('[data-usuario-desativar]').forEach(btn => btn.onclick = async () => {
+    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === btn.dataset.usuarioDesativar);
+    if (!membro) return;
+    if (!(await confirmar('Desativar acesso',
+      'Desativar ' + (membro.nome || membro.email) + '? A pessoa perde o acesso aos dados da empresa na hora. Dá para reativar depois.',
+      'Desativar'))) return;
+    gerenciar(membro.userId, membro.papel, 'desativado',
+      '🔒 Acesso de ' + (membro.nome || membro.email) + ' desativado.');
+  });
+  if (acesso.modo === 'equipe' && acesso.papel === 'admin' && !usuariosEmpresa) {
+    carregarUsuariosEmpresa();
+  }
 }
 
 /* ---------------- Configurações ---------------- */
@@ -1643,7 +2607,9 @@ function renderConfig() {
         <div class="campo"><label>Taxa de serviço nas mesas (%)</label><input id="cfgTaxa" type="number" min="0" step="0.5" value="${c.taxaServicoPercentual}"></div>
       </div>
       <label class="check"><input type="checkbox" id="cfgEstoque" ${c.controlarEstoque ? 'checked' : ''}> Controlar estoque (baixa automática na venda)</label>
-      <button class="btn verdeBtn bloco" id="salvarConfig">💾 Salvar configurações</button>
+      ${pode('config')
+        ? '<button class="btn verdeBtn bloco" id="salvarConfig">💾 Salvar configurações</button>'
+        : '<p class="muted">🔒 Só o Administrador altera as configurações da empresa.</p>'}
     </div>
 
     <div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
@@ -1667,7 +2633,9 @@ function renderConfig() {
         <p class="muted" id="avisoConta" style="margin-top:8px"></p>`}
     </div>
 
-    <div class="cartao"><h3>💾 Backup de segurança</h3>
+    ${htmlUsuarios()}
+
+    ${pode('backup') ? `<div class="cartao"><h3>💾 Backup de segurança</h3>
       <p class="muted">Baixe uma cópia de tudo (produtos, mesas, comandas do balcão, vendas e configurações) ou restaure de um arquivo de backup. Antes de aplicar dados vindos da nuvem, o sistema guarda sozinho a versão anterior neste aparelho.</p>
       <div class="linha-flex">
         <button class="btn claro cresce" id="baixarBackup">⬇️ Baixar backup</button>
@@ -1675,12 +2643,14 @@ function renderConfig() {
           <input type="file" id="restaurarBackup" accept="application/json,.json" hidden>
         </label>
       </div>
-      <button class="btn perigo bloco" id="cfgLimparVendas" style="margin-top:8px">🧹 Limpar vendas (zerar histórico e relatório)</button>
-    </div>
+      ${pode('limparVendas') ? '<button class="btn perigo bloco" id="cfgLimparVendas" style="margin-top:8px">🧹 Limpar vendas (zerar histórico e relatório)</button>' : ''}
+    </div>` : ''}
 
     <div class="cartao"><details>
       <summary style="font-weight:800;color:#ffc400;cursor:pointer;min-height:44px">🗄️ Banco de dados (referência)</summary>
-      <p class="muted">O projeto Supabase da distribuidora já está criado, separado do CRM, com a tabela pronta. O SQL abaixo fica só como referência/backup — não precisa rodar nada.</p>
+      <p class="muted">${sqlEquipePendente
+        ? 'Falta rodar este código uma vez no SQL Editor do projeto <strong>distribuidora-bebidas</strong> para liberar usuários e papéis. Depois toque em “Já rodei, verificar” na área de Usuários acima.'
+        : 'O projeto Supabase da distribuidora já está com usuários, papéis e sincronização da equipe. O código abaixo fica como referência/backup.'}</p>
       <textarea class="sql" id="sqlTexto" readonly>${esc(SQL_SUPABASE)}</textarea>
       <div class="linha-flex" style="margin-top:10px">
         <button class="btn claro cresce" id="copiarSql">📋 Copiar SQL</button>
@@ -1688,7 +2658,9 @@ function renderConfig() {
       </div>
     </details></div>`;
 
-  document.getElementById('salvarConfig').onclick = () => {
+  const btnSalvarConfig = document.getElementById('salvarConfig');
+  if (btnSalvarConfig) btnSalvarConfig.onclick = () => {
+    if (!exigir('config')) return;
     c.nomeEmpresa = document.getElementById('cfgNome').value.trim() || 'Distribuidora de Bebidas';
     c.telefone = document.getElementById('cfgTelefone').value.trim();
     c.endereco = document.getElementById('cfgEndereco').value.trim();
@@ -1701,7 +2673,12 @@ function renderConfig() {
     salvar(); renderizarTudo(); toast('⚙️ Configurações salvas.');
   };
   const inputLogo = document.getElementById('cfgLogo');
+  if (!pode('config')) {
+    el.querySelectorAll('#cfgNome,#cfgTelefone,#cfgEndereco,#cfgPix,#cfgCidade,#cfgMesas,#cfgBalcoes,#cfgTaxa,#cfgEstoque,#cfgLogo')
+      .forEach(campo => { campo.disabled = true; });
+  }
   inputLogo.onchange = () => {
+    if (!exigir('config')) return;
     const arquivo = inputLogo.files && inputLogo.files[0];
     if (!arquivo) return;
     const img = new Image();
@@ -1720,7 +2697,7 @@ function renderConfig() {
     img.src = URL.createObjectURL(arquivo);
   };
   const removerLogo = document.getElementById('removerLogo');
-  if (removerLogo) removerLogo.onclick = () => { c.logo = ''; salvar(); renderizarTudo(); };
+  if (removerLogo) removerLogo.onclick = () => { if (!exigir('config')) return; c.logo = ''; salvar(); renderizarTudo(); };
 
   ligarBotoesConta(
     { email: 'loginEmail', senha: 'loginSenha', entrar: 'entrarConta', criar: 'criarConta', reenviar: 'reenviarConfirmacao', aviso: 'avisoConta' },
@@ -1735,7 +2712,8 @@ function renderConfig() {
     renderConfig();
   };
 
-  document.getElementById('cfgLimparVendas').onclick = limparVendasComConfirmacao;
+  const btnCfgLimpar = document.getElementById('cfgLimparVendas');
+  if (btnCfgLimpar) btnCfgLimpar.onclick = limparVendasComConfirmacao;
   const baixarBackup = document.getElementById('baixarBackup');
   if (baixarBackup) baixarBackup.onclick = () => {
     const a = document.createElement('a');
@@ -1768,6 +2746,7 @@ function renderConfig() {
     }
   };
 
+  ligarUsuarios();
   document.getElementById('copiarSql').onclick = async () => {
     try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado (referência).'); }
     catch (e) { document.getElementById('sqlTexto').select(); toast('Selecione o texto e copie.'); }
@@ -1780,7 +2759,22 @@ function renderConfig() {
   };
 }
 
+/* Atalhos no computador: 1–5 trocam de tela, / busca, Esc fecha. */
+document.addEventListener('keydown', e => {
+  const alvo = e.target;
+  const digitando = alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.tagName === 'SELECT');
+  if (e.key === 'Escape') { fecharModal(); return; }
+  if (digitando || e.ctrlKey || e.metaKey || e.altKey) return;
+  const abasTecla = { 1: 'balcao', 2: 'mesas', 3: 'produtos', 4: 'caixa', 5: 'config' };
+  if (abasTecla[e.key]) { trocarAba(abasTecla[e.key]); return; }
+  if (e.key === '/') {
+    const busca = document.querySelector('.tela.ativa .busca');
+    if (busca) { e.preventDefault(); busca.focus(); }
+  }
+});
+
 /* ---------------- Início ---------------- */
+aplicarAcessoNasAbas();
 renderizarTudo();
 iniciarSupabase();
 setInterval(() => { if (document.getElementById('tela-mesas').classList.contains('ativa') && mesaAbertaDetalhe === null) renderMesas(); }, 60000);

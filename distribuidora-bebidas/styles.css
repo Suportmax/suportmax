@@ -483,3 +483,39 @@ html, body { overflow-x: clip; }
 @media (max-width: 560px) {
   .doseGarrafaBotoes button { font-size: 10.5px; border-width: 1.5px; }
 }
+
+/* ---- Usuários e acessos ---- */
+.listaPapeis { margin: 12px 0 0; padding-left: 18px; color: #d8d8d8; line-height: 1.55; font-size: 14px; }
+.passosEquipe { margin: 10px 0 14px; padding-left: 20px; line-height: 1.6; }
+.destaqueEquipe { border: 2px solid #ffc400; }
+.separador { border: none; border-top: 1px solid #3a3a3a; margin: 16px 0; }
+.usuarioLinha {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 0; border-bottom: 1px solid #2c2c2c;
+}
+.usuarioLinha.pendente { background: rgba(255, 196, 0, .08); border-radius: 10px; padding: 10px; }
+.usuarioLinha select {
+  min-height: 44px; border-radius: 10px; border: 1px solid #4a4a4a;
+  background: #1b1b1b; color: #fff; padding: 0 10px; font-size: 15px;
+}
+.selo.papel { background: #333; color: #ffc400; }
+.selo.ativo { background: #14532d; color: #86efac; }
+.selo.pendenteSelo { background: #713f12; color: #fde68a; }
+.alertaPendentes {
+  background: rgba(255, 196, 0, .14); border: 1px solid #ffc400; color: #ffe082;
+  border-radius: 10px; padding: 10px 12px; font-weight: 700;
+}
+.codigoConvite {
+  font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px;
+  background: #000; border: 1px dashed #ffc400; border-radius: 8px; padding: 2px 8px; color: #ffc400;
+}
+.conviteGeradoBox {
+  margin-top: 12px; border: 1px solid #ffc400; border-radius: 12px;
+  padding: 12px; background: rgba(255, 196, 0, .07); line-height: 1.6;
+}
+.alertaEstoqueFaixa {
+  background: rgba(255, 122, 0, .14); border: 1px solid #ff7a00; color: #ffcc80;
+  border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 14px;
+}
+.canceladaLinha { opacity: .75; }
+button[hidden], .tela[hidden] { display: none !important; }

@@ -25,7 +25,7 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos
   parciais/mistos até zerar o saldo.
-- **📦 Produtos:** catálogo inicial com 65 produtos do que uma
+- **📦 Produtos:** catálogo inicial com 60 produtos (duplicados limpos) do que uma
   distribuidora em Lauro de Freitas vende — cervejas (lata, long neck,
   garrafa 600ml, litrão, latão), refrigerantes, água e sucos, energéticos,
   destilados e vinhos, gelo e churrasco (carvão, acendedor, sal grosso,
@@ -44,6 +44,30 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   logo (padrão: emblema recriado a partir da foto da fachada; trocável por
   upload), telefone/WhatsApp, endereço, chave Pix, quantidade de mesas,
   taxa de serviço, ligar/desligar controle de estoque e backup.
+
+- **👥 Usuários e acessos (Configurações):** o dono cadastra funcionários
+  por código de convite e escolhe o acesso de cada um —
+  **Administrador** (tudo), **Caixa** (balcão, mesas, fechar conta e
+  relatório), **Garçom/Atendente** (só lança itens), **Estoque**
+  (produtos/estoque) e **Consulta** (só relatório). O funcionário cria a
+  própria conta, digita o código, fica aguardando aprovação e só usa
+  depois que o administrador aprova. Trocar acesso ou desativar vale na
+  hora, na tela e no banco. Todos compartilham os mesmos dados.
+- **💵 Caixa do dia (no Relatório):** abertura/fundo, sangria, suprimento
+  e conferência da gaveta (esperado × contado, diferença na hora).
+  Atalho **⭐ Mais vendidos** na grade, alerta de estoque baixo no balcão,
+  canceladas listadas no relatório e atalhos de teclado no computador
+  (1–5 trocam de tela, `/` busca, Esc fecha).
+
+## Usuários e papéis: passo único no banco
+
+Para liberar o cadastro de funcionários, rode `supabase.sql` **uma vez**
+no SQL Editor do projeto `distribuidora-bebidas` (o sistema mostra o
+passo a passo com botão de copiar em Configurações → Usuários enquanto
+isso não for feito; até lá continua funcionando só com a conta do dono).
+Depois: dono entra, toca em **Ativar equipe** (vira Administrador sem
+perder dados), gera o código de cada funcionário escolhendo o acesso,
+o funcionário cria a conta dele, digita o código e o dono aprova.
 
 ## Conta e sincronização (celular + computador)
 

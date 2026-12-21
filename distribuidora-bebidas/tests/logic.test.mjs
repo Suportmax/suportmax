@@ -539,4 +539,84 @@ teste('relatório e merge com dose/garrafa: detalhe claro e campo não se perde'
   assert.equal(mesclado.produtos[0].dosesPorGarrafa, 20);
 });
 
+
+teste('papéis: quem pode o quê (fechar, relatório, produto, usuários)', () => {
+  assert.equal(L.pode('admin', 'usuarios'), true);
+  assert.equal(L.pode('admin', 'limparVendas'), true);
+  assert.equal(L.pode('caixa', 'fechar'), true);
+  assert.equal(L.pode('caixa', 'relatorio'), true);
+  assert.equal(L.pode('caixa', 'produtos'), false);
+  assert.equal(L.pode('caixa', 'config'), false);
+  assert.equal(L.pode('garcom', 'lancar'), true);
+  assert.equal(L.pode('garcom', 'fechar'), false);
+  assert.equal(L.pode('garcom', 'relatorio'), false);
+  assert.equal(L.pode('estoque', 'produtos'), true);
+  assert.equal(L.pode('estoque', 'fechar'), false);
+  assert.equal(L.pode('consulta', 'relatorio'), true);
+  assert.equal(L.pode('consulta', 'lancar'), false);
+  assert.deepEqual(L.abasDoPapel('garcom'), ['balcao', 'mesas', 'config']);
+  assert.deepEqual(L.abasDoPapel('consulta'), ['caixa', 'config']);
+  assert.deepEqual(L.abasDoPapel('estoque'), ['produtos', 'config']);
+  assert.equal(L.nomePapel('garcom'), 'Garçom / Atendente');
+});
+
+teste('convite e gestão de usuário: validações espelham o banco', () => {
+  assert.equal(L.validarNovoConvite({ email: 'maria@email.com', papel: 'caixa' }), '');
+  assert.ok(L.validarNovoConvite({ email: 'maria', papel: 'caixa' }));
+  assert.ok(L.validarNovoConvite({ email: '', papel: 'dono' }));
+  assert.equal(L.validarNovoConvite({ email: '', papel: 'garcom' }), '');
+  assert.ok(L.transicaoUsuarioValida({}, 'caixa', 'ativo', true)); // dono não sai de admin
+  assert.equal(L.transicaoUsuarioValida({}, 'admin', 'ativo', true), '');
+  assert.equal(L.transicaoUsuarioValida({}, 'garcom', 'desativado', false), '');
+  assert.ok(L.transicaoUsuarioValida({}, 'garcom', 'sumido', false));
+});
+
+teste('caixa do dia: abertura, sangria, suprimento e conferência', () => {
+  const vendas = [
+    { id: 'v1', origem: 'balcao', total: 5000, fechadaEm: '2026-12-20T10:00:00', cancelada: false,
+      itens: [], pagamentos: [{ metodo: 'dinheiro', valor: 5000 }] },
+    { id: 'v2', origem: 'mesa', total: 3000, fechadaEm: '2026-12-20T11:00:00', cancelada: false,
+      itens: [], pagamentos: [{ metodo: 'pix', valor: 3000 }] },
+    { id: 'v3', origem: 'balcao', total: 2000, fechadaEm: '2026-12-20T12:00:00', cancelada: true,
+      itens: [], pagamentos: [{ metodo: 'dinheiro', valor: 2000 }] },
+  ];
+  const caixaDias = { '2026-12-20': {
+    abertura: 10000, contado: 13500, fechadoEm: '2026-12-20T23:00:00',
+    movimentos: [
+      { id: 'm1', tipo: 'sangria', valor: 2000, obs: 'depósito', em: '2026-12-20T15:00:00' },
+      { id: 'm2', tipo: 'suprimento', valor: 1000, obs: 'troco', em: '2026-12-20T16:00:00' },
+    ],
+  } };
+  const cx = L.resumoCaixaDia(vendas, caixaDias, '2026-12-20');
+  assert.equal(cx.dinheiroVendas, 5000); // cancelada fora, Pix fora
+  assert.equal(cx.esperado, 10000 + 5000 + 1000 - 2000);
+  assert.equal(cx.diferenca, 13500 - 14000);
+  const vazio = L.resumoCaixaDia([], {}, '2026-12-20');
+  assert.equal(vazio.esperado, 0);
+  assert.equal(vazio.diferenca, null);
+});
+
+teste('mais vendidos e merge do caixa do dia entre aparelhos', () => {
+  const agora = '2026-12-20T20:00:00';
+  const vendas = [
+    { id: 'v1', fechadaEm: '2026-12-19T10:00:00', cancelada: false,
+      itens: [{ produtoId: 'a', quantidade: 5 }, { produtoId: 'b', quantidade: 2 }] },
+    { id: 'v2', fechadaEm: '2026-12-20T10:00:00', cancelada: false,
+      itens: [{ produtoId: 'b', quantidade: 4 }] },
+    { id: 'v3', fechadaEm: '2026-10-01T10:00:00', cancelada: false,
+      itens: [{ produtoId: 'c', quantidade: 99 }] },
+  ];
+  assert.deepEqual(L.maisVendidosIds(vendas, 12, agora), ['b', 'a']);
+  const local = { produtos: [{ id: 'p1', nome: 'X' }], mesas: {}, balcoes: {}, vendas: [],
+    caixaDias: { '2026-12-20': { abertura: 1000, movimentos: [], atualizadoEm: '2026-12-20T08:00:00Z' } },
+    atualizadoEm: '2026-12-20T08:00:00Z' };
+  const remoto = { produtos: [{ id: 'p1', nome: 'X' }], mesas: {}, balcoes: {}, vendas: [],
+    caixaDias: { '2026-12-20': { abertura: 2000, movimentos: [], atualizadoEm: '2026-12-20T09:00:00Z' },
+                 '2026-12-19': { abertura: 500, movimentos: [], atualizadoEm: '2026-12-19T08:00:00Z' } },
+    atualizadoEm: '2026-12-20T09:00:00Z' };
+  const mesclado = L.mesclarEstados(local, remoto);
+  assert.equal(mesclado.caixaDias['2026-12-20'].abertura, 2000);
+  assert.equal(mesclado.caixaDias['2026-12-19'].abertura, 500);
+});
+
 console.log(`\n${passaram} testes passaram.`);
