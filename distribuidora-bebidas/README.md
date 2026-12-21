@@ -44,8 +44,11 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   distribuidora em Lauro de Freitas vende — cervejas (lata, long neck,
   garrafa 600ml, litrão, latão), refrigerantes, água e sucos, energéticos,
   destilados e vinhos, gelo e churrasco (carvão, acendedor, sal grosso,
-  descartáveis, limão) e petiscos — todos com foto real e preços iniciais
-  para ajustar (unidade/caixa; em destilados e vinhos, preço da dose, preço
+  descartáveis, limão) e petiscos — todos com foto real, **estoque inicial
+  zerado** e **preços aproximados de Lauro de Freitas/BA** (pesquisa de
+  21/12/2026, fontes em `precos-reais-lauro.md`; a migração roda uma vez e
+  fica registrada, sem zerar de novo o estoque cadastrado depois nem
+  sobrescrever preço ajustado) para ajustar (unidade/caixa; em destilados e vinhos, preço da dose, preço
   da garrafa e doses por garrafa editáveis). Foto por câmera/galeria do
   celular (reduzida para no máximo 512px) ou URL de imagem; a foto aparece
   grande na grade do Balcão e das Mesas e em miniatura na lista de Produtos.

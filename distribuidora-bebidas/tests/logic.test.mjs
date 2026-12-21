@@ -211,7 +211,7 @@ teste('catálogo tem 65 produtos em 7 categorias, todos com foto e preço', () =
     assert.ok(p.foto && p.foto.startsWith('exemplo:'), p.nome);
     assert.ok(!/\(exemplo\)/i.test(p.nome), 'nome sem sufixo: ' + p.nome);
     assert.ok(p.precoUnidade > 0, p.nome);
-    assert.ok(p.estoque > 0, p.nome);
+    assert.equal(p.estoque, 0, p.nome); // estoque inicial zerado (21/12/2026)
     if (p.precoCaixa) assert.ok(p.precoCaixa < p.precoUnidade * p.unidadesPorCaixa, p.nome);
   }
   assert.deepEqual(cats, {
@@ -532,8 +532,8 @@ teste('migração dose/garrafa: 8 produtos ganham dose sem sobrescrever garrafa 
   const porChave = Object.fromEntries(r.produtos.map(p => [p.chaveExemplo, p]));
   assert.deepEqual(
     Object.fromEntries(r.produtos.map(p => [p.chaveExemplo, [p.precoDose, p.dosesPorGarrafa]])),
-    { cachaca: [500, 20], vodka: [1000, 20], whisky: [1500, 20], gin: [1500, 15],
-      campari: [1200, 20], aperol: [1200, 15], vinho: [1200, 5], espumante: [1500, 5] });
+    { cachaca: [600, 20], vodka: [1200, 20], whisky: [1800, 20], gin: [2000, 15],
+      campari: [1500, 20], aperol: [1500, 15], vinho: [1200, 5], espumante: [1500, 5] });
   assert.equal(porChave.whisky.precoGarrafa, 12345); // preço editado mantido
   assert.equal(porChave.cachaca.precoGarrafa, 2500);
   assert.equal(L.aplicarDoseGarrafa(r.produtos).alterados, 0); // idempotente
@@ -1065,5 +1065,80 @@ teste('trocar senha: valida atual, nova, confirmação e diferença', () => {
   assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'sha256:' + 'c'.repeat(64)).ok, true);
 });
 
+
+/* ---- Preços reais de Lauro + estoque zerado (21/12/2026) ---- */
+teste('migração zera estoque de tudo e põe preço real, sem apagar nada', () => {
+  const estado = {
+    config: { nomeEmpresa: 'Império das Bebidas', chavePix: '123' },
+    produtos: [
+      { id: 'p1', chaveExemplo: 'brahma-lata', nome: 'Brahma lata 350ml', categoria: 'Cervejas', exemplo: true, precoUnidade: 550, precoCaixa: 11400, unidadesPorCaixa: 24, estoque: 240 },
+      { id: 'p2', chaveExemplo: 'gin', nome: 'Gin Tanqueray 750ml', categoria: 'Destilados e vinhos', exemplo: true, precoUnidade: 5500, precoCaixa: 0, unidadesPorCaixa: 1, precoDose: 1500, precoGarrafa: 5500, dosesPorGarrafa: 15, estoque: 18 },
+      { id: 'p3', nome: 'Produto do dono', categoria: 'Petiscos', precoUnidade: 999, precoCaixa: 0, unidadesPorCaixa: 1, estoque: 33 },
+    ],
+    vendas: [{ id: 'v1', fechadaEm: '2026-12-20T20:00:00Z', total: 5000, itens: [] }],
+    mesas: { 1: { nome: 'João', itens: [{ produtoId: 'p1', quantidade: 2 }] } },
+    balcoes: { 2: { nome: 'Maria', itens: [] } },
+    usuariosLocais: [{ id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true }],
+    atualizadoEm: '2026-12-21T18:00:00Z',
+  };
+  const r = L.aplicarPrecosReaisEstoqueZero(estado, '2026-12-21T19:00:00Z');
+  assert.equal(r.jaAplicada, false);
+  assert.ok(r.estado.produtos.every(p => p.estoque === 0), 'estoque todo zerado');
+  const brahma = r.estado.produtos.find(p => p.id === 'p1');
+  assert.equal(brahma.precoUnidade, 500); // R$ 5,00
+  assert.equal(brahma.precoCaixa, 8800); // caixa c/ 24 R$ 88,00
+  const gin = r.estado.produtos.find(p => p.id === 'p2');
+  assert.equal(gin.precoGarrafa, 12000);
+  assert.equal(gin.precoDose, 2000);
+  assert.equal(gin.precoUnidade, 12000); // espelha a garrafa
+  const dono = r.estado.produtos.find(p => p.id === 'p3');
+  assert.equal(dono.precoUnidade, 999); // produto do dono mantém o preço
+  assert.equal(r.estado.vendas.length, 1);
+  assert.equal(r.estado.mesas[1].nome, 'João');
+  assert.equal(r.estado.balcoes[2].nome, 'Maria');
+  assert.equal(r.estado.usuariosLocais.length, 1);
+  assert.equal(r.estado.config.chavePix, '123');
+  assert.equal(r.estado.precosReaisLauro.versao, 1);
+  assert.ok(r.estado.produtos.every(p => p.migracaoPrecosEm === '2026-12-21T19:00:00Z'));
+});
+
+teste('migração de preços roda uma vez: estoque novo e preço ajustado ficam', () => {
+  const migrado = L.aplicarPrecosReaisEstoqueZero({
+    produtos: [{ id: 'p1', chaveExemplo: 'gelo-5kg', nome: 'Gelo 5kg', categoria: 'Gelo e churrasco', exemplo: true, precoUnidade: 1500, precoCaixa: 0, unidadesPorCaixa: 1, estoque: 30 }],
+  }, '2026-12-21T19:00:00Z').estado;
+  assert.equal(migrado.produtos[0].precoUnidade, 1200);
+  migrado.produtos[0].estoque = 40; // dono cadastrou estoque depois
+  migrado.produtos[0].precoUnidade = 1400; // e ajustou o preço
+  const deNovo = L.aplicarPrecosReaisEstoqueZero(migrado, '2026-12-22T19:00:00Z');
+  assert.equal(deNovo.jaAplicada, true);
+  assert.equal(deNovo.estado.produtos[0].estoque, 40);
+  assert.equal(deNovo.estado.produtos[0].precoUnidade, 1400);
+});
+
+teste('merge com aparelho desatualizado não ressuscita estoque nem preço antigo', () => {
+  const base = {
+    config: {}, vendas: [], mesas: {}, balcoes: {}, clientes: [], limpezasContas: [],
+    usuariosLocais: [], caixaDias: {}, apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {}, usuariosLocais: {} },
+    catalogoVersao: 3,
+  };
+  const produtoAntigo = { id: 'p1', chaveExemplo: 'skol-lata', nome: 'Skol lata 350ml', categoria: 'Cervejas', exemplo: true, precoUnidade: 550, precoCaixa: 11400, unidadesPorCaixa: 24, estoque: 240, updatedAt: '2026-12-21T20:00:00Z' };
+  const migrado = L.aplicarPrecosReaisEstoqueZero(
+    { ...base, produtos: [{ ...produtoAntigo, updatedAt: '2026-12-20T10:00:00Z' }], atualizadoEm: '2026-12-21T19:00:00Z' },
+    '2026-12-21T19:00:00Z').estado;
+  // Aparelho velho editou depois (updatedAt maior) mas sem o marco:
+  const desatualizado = { ...base, produtos: [produtoAntigo], atualizadoEm: '2026-12-21T20:00:00Z' };
+  const mesclado = L.mesclarEstados(migrado, desatualizado);
+  assert.equal(mesclado.produtos[0].estoque, 0);
+  assert.equal(mesclado.produtos[0].precoUnidade, 500);
+  assert.equal(mesclado.produtos[0].precoCaixa, 8800);
+  assert.ok(mesclado.precosReaisLauro);
+  // Os dois lados migrados: estoque cadastrado depois é mantido.
+  const comEstoque = JSON.parse(JSON.stringify(migrado));
+  comEstoque.produtos[0].estoque = 96;
+  comEstoque.produtos[0].updatedAt = '2026-12-22T10:00:00Z';
+  comEstoque.atualizadoEm = '2026-12-22T10:00:00Z';
+  const mesclado2 = L.mesclarEstados(comEstoque, migrado);
+  assert.equal(mesclado2.produtos[0].estoque, 96);
+});
 
 console.log(`\n${passaram} testes passaram.`);

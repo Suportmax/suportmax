@@ -746,6 +746,7 @@ function tempoAberta(iso) {
 }
 
 function estadoPadrao() {
+  const agora = new Date().toISOString();
   return {
     config: {
       nomeEmpresa: NOME_PADRAO, logo: LOGO_PADRAO, telefone: '', endereco: '',
@@ -756,12 +757,16 @@ function estadoPadrao() {
     catalogoVersao: L.VERSAO_CATALOGO,
     apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {}, usuariosLocais: {} },
     limpezaVendasInicialFeita: true,
+    // Instalação nova já nasce com preços de Lauro e estoque zerado:
+    // o marco impede a migração de zerar de novo o que for cadastrado.
+    precosReaisLauro: { versao: 1, em: agora, fonte: 'Preços aproximados de Lauro de Freitas/BA, pesquisa de 21/12/2026 (precos-reais-lauro.md)' },
     produtos: L.CATALOGO_EXEMPLOS.filter(item => !L.DUPLICADOS_CATALOGO[item.chave]).map(item => ({
       id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
       precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
       ...(item.precoDose ? { precoDose: item.precoDose, precoGarrafa: item.precoGarrafa, dosesPorGarrafa: item.dosesPorGarrafa } : {}),
-      unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque,
+      unidadesPorCaixa: item.unidadesPorCaixa, estoque: 0,
       codigoBarras: '', ativo: true, exemplo: true, foto: item.foto,
+      migracaoPrecosEm: agora, updatedAt: agora,
     })),
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
@@ -815,6 +820,13 @@ function migrarEstado(dados) {
   // devolve o estoque e marca para venda antiga não voltar na sincronização.
   if (!dados.limpezaVendasInicialFeita) {
     Object.assign(dados, L.limparVendas(dados).estado);
+    alterou = true;
+  }
+  // Preços reais de Lauro + estoque zerado (pedido de 21/12/2026): roda
+  // uma vez, depois da limpeza de vendas (que devolve estoque e não pode
+  // desfazer o zeramento), e fica registrada no marco precosReaisLauro.
+  if (!dados.precosReaisLauro) {
+    Object.assign(dados, L.aplicarPrecosReaisEstoqueZero(dados).estado);
     alterou = true;
   }
   const itensDose = L.migrarItensDoseGarrafa(dados);
@@ -1027,7 +1039,14 @@ function carimbarAlteracoes() {
   const antesProd = new Map((snapshotSalvo.produtos || []).map(p => [p.id, p]));
   for (const p of estado.produtos || []) {
     const antes = antesProd.get(p.id);
-    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(p))) p.updatedAt = agora;
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(p))) {
+      p.updatedAt = agora;
+      // Produto criado/editado depois da migração de preços ganha o
+      // carimbo dela, para o merge não zerar o estoque dele de novo.
+      if (estado.precosReaisLauro && !p.migracaoPrecosEm) {
+        p.migracaoPrecosEm = estado.precosReaisLauro.em;
+      }
+    }
     antesProd.delete(p.id);
   }
   for (const id of antesProd.keys()) estado.apagados.produtos[id] = agora;

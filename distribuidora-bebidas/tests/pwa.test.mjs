@@ -231,4 +231,16 @@ teste('logo oficial completo (caneca + nome) e ícone só da caneca', () => {
   assert.ok(!css.includes('.gateLogo { height: 92px; width: 92px'), 'sem moldura redonda cortando o nome');
 });
 
+teste('preços reais de Lauro e estoque zerado: migração ligada no app', () => {
+  const app = ler('app.js');
+  assert.ok(app.includes('L.aplicarPrecosReaisEstoqueZero(dados)'), 'migração roda ao abrir');
+  assert.ok(app.includes('precosReaisLauro'), 'marco da migração no estado');
+  assert.ok(app.includes('estoque: 0,'), 'instalação nova nasce com estoque zerado');
+  const logic = ler('logic.js');
+  assert.ok(logic.includes('function aplicarPrecosReaisEstoqueZero'), 'migração na lógica');
+  const fontes = ler('precos-reais-lauro.md');
+  assert.ok(fontes.includes('21/12/2026') && fontes.includes('Lauro de Freitas'),
+    'fontes e data da pesquisa registradas');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

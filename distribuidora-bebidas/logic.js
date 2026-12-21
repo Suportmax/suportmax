@@ -930,85 +930,87 @@
     return { produtos: novos, resumo };
   }
 
-  /* ---- Catálogo inicial (preços/estoque iniciais, editáveis) ---- */
+  /* ---- Catálogo inicial (preços aproximados de Lauro de Freitas/BA,
+     pesquisa de 21/12/2026 — fontes em precos-reais-lauro.md;
+     estoque inicial zerado, editável) ---- */
   // [chave, nome, categoria, preço unidade, preço caixa, un/caixa, estoque, foto, novoNaVersao2]
   const CATALOGO_BRUTO = [
-    ['cerveja-lata', 'Cerveja lata 350ml', 'Cervejas', 600, 6600, 12, 240, 'exemplo:cerveja-lata', 0],
-    ['cerveja-long-neck', 'Cerveja long neck', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 0],
-    ['brahma-lata', 'Brahma lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:brahma-lata', 1],
-    ['skol-lata', 'Skol lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:skol-lata', 1],
-    ['itaipava-lata', 'Itaipava lata 350ml', 'Cervejas', 500, 10200, 24, 240, 'exemplo:itaipava-lata', 1],
-    ['devassa-lata', 'Devassa lata 350ml', 'Cervejas', 550, 11400, 24, 180, 'exemplo:devassa-lata', 1],
-    ['amstel-lata', 'Amstel lata 350ml', 'Cervejas', 600, 12600, 24, 180, 'exemplo:amstel-lata', 1],
-    ['glacial-latao', 'Glacial latão 473ml', 'Cervejas', 650, 7200, 12, 180, 'exemplo:glacial-latao', 1],
-    ['heineken-long-neck', 'Heineken long neck 330ml', 'Cervejas', 1100, 11400, 12, 120, 'exemplo:heineken-long-neck', 1],
-    ['budweiser-long-neck', 'Budweiser long neck 330ml', 'Cervejas', 900, 9600, 12, 120, 'exemplo:budweiser-long-neck', 1],
-    ['corona-long-neck', 'Corona long neck 355ml', 'Cervejas', 1200, 12600, 12, 72, 'exemplo:corona-long-neck', 1],
-    ['original-600', 'Original garrafa 600ml', 'Cervejas', 1300, 28800, 24, 96, 'exemplo:original-600', 1],
-    ['antarctica-litrao', 'Antarctica litrão 1L', 'Cervejas', 1400, 15000, 12, 60, 'exemplo:antarctica-litrao', 1],
-    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml', 'Cervejas', 700, 7200, 12, 60, 'exemplo:cerveja-sem-alcool', 1],
-    ['refrigerante-lata', 'Refrigerante lata 350ml', 'Refrigerantes', 500, 5400, 12, 120, 'exemplo:refrigerante-lata', 0],
-    ['refrigerante-2l', 'Refrigerante 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l', 0],
-    ['coca-lata', 'Coca-Cola lata 350ml', 'Refrigerantes', 600, 6600, 12, 180, 'exemplo:coca-lata', 1],
-    ['coca-2l', 'Coca-Cola 2L', 'Refrigerantes', 1400, 7800, 6, 60, 'exemplo:coca-2l', 1],
-    ['guarana-lata', 'Guaraná Antarctica lata 350ml', 'Refrigerantes', 550, 6000, 12, 180, 'exemplo:guarana-lata', 1],
-    ['guarana-2l', 'Guaraná Antarctica 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:guarana-2l', 1],
-    ['fanta-2l', 'Fanta Laranja 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:fanta-2l', 1],
-    ['sprite-2l', 'Sprite 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:sprite-2l', 1],
-    ['pepsi-2l', 'Pepsi 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:pepsi-2l', 1],
-    ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-500', 0],
-    ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-15l', 1],
-    ['agua-com-gas', 'Água com gás 500ml', 'Água e sucos', 400, 4200, 12, 72, 'exemplo:agua-com-gas', 1],
-    ['agua-coco', 'Kero Coco 1L', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
-    ['h2oh', 'H2OH 500ml', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:h2oh', 1],
-    ['suco-caixinha', 'Del Valle caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco-caixinha', 1],
-    ['suco-lata', 'Del Valle lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco-lata', 1],
-    ['energetico', 'Energético lata', 'Energéticos', 1000, 10800, 12, 60, 'exemplo:energetico', 0],
-    ['monster', 'Monster 473ml', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:monster', 1],
-    ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:red-bull', 1],
-    ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 60, 'exemplo:tnt', 1],
-    ['isotonico', 'Gatorade 500ml', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
-    ['cachaca', 'Cachaça 51 1L', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
-    ['vodka', 'Vodka Smirnoff 998ml', 'Destilados e vinhos', 4500, 50400, 12, 24, 'exemplo:vodka', 1],
-    ['whisky', 'Whisky Johnnie Walker 1L', 'Destilados e vinhos', 9000, 0, 1, 12, 'exemplo:whisky', 1],
-    ['gin', 'Gin Tanqueray 750ml', 'Destilados e vinhos', 5500, 0, 1, 18, 'exemplo:gin', 1],
-    ['campari', 'Campari 998ml', 'Destilados e vinhos', 6500, 0, 1, 12, 'exemplo:campari', 1],
-    ['aperol', 'Aperol 750ml', 'Destilados e vinhos', 7000, 0, 1, 12, 'exemplo:aperol', 1],
-    ['vinho', 'Vinho Pérgola tinto suave 750ml', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
-    ['espumante', 'Espumante Salton 750ml', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
-    ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo-5kg', 0],
-    ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo-barra', 1],
-    ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo-saborizado', 1],
-    ['carvao-3kg', 'Carvão 3kg', 'Gelo e churrasco', 2000, 0, 1, 40, 'exemplo:carvao-3kg', 1],
-    ['carvao-5kg', 'Carvão 5kg', 'Gelo e churrasco', 3000, 0, 1, 30, 'exemplo:carvao-5kg', 1],
-    ['acendedor', 'Acendedor de churrasqueira', 'Gelo e churrasco', 1000, 0, 1, 30, 'exemplo:acendedor', 1],
-    ['sal-grosso', 'Sal grosso 1kg', 'Gelo e churrasco', 600, 0, 1, 30, 'exemplo:sal-grosso', 1],
-    ['espeto-bambu', 'Espeto de bambu pacote', 'Gelo e churrasco', 800, 0, 1, 30, 'exemplo:espeto-bambu', 1],
-    ['copo-descartavel', 'Copo descartável pacote c/ 100', 'Gelo e churrasco', 1200, 0, 1, 25, 'exemplo:copo-descartavel', 1],
-    ['guardanapo', 'Guardanapo pacote', 'Gelo e churrasco', 500, 0, 1, 30, 'exemplo:guardanapo', 1],
-    ['limao', 'Limão 1kg', 'Gelo e churrasco', 800, 0, 1, 20, 'exemplo:limao', 1],
-    ['amendoim-japones', 'Amendoim japonês pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:amendoim-japones', 1],
-    ['amendoim-torrado', 'Amendoim torrado pacote', 'Petiscos', 700, 7200, 12, 60, 'exemplo:amendoim-torrado', 1],
-    ['castanha-caju', 'Castanha de caju pacote', 'Petiscos', 2000, 0, 1, 30, 'exemplo:castanha-caju', 1],
-    ['torresmo', 'Torresmo pacote', 'Petiscos', 1200, 0, 1, 30, 'exemplo:torresmo', 1],
-    ['pipoca', 'Pipoca de micro-ondas', 'Petiscos', 600, 6000, 12, 48, 'exemplo:pipoca', 1],
-    ['batata-chips', 'Batata chips pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:batata-chips', 1],
-    ['azeitona', 'Azeitona pote', 'Petiscos', 1500, 0, 1, 24, 'exemplo:azeitona', 1],
-    ['palmito', 'Palmito pote', 'Petiscos', 2200, 0, 1, 18, 'exemplo:palmito', 1],
-    ['queijo-coalho', 'Queijo coalho pacote', 'Petiscos', 2800, 0, 1, 20, 'exemplo:queijo-coalho', 1],
-    ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica-calabresa', 1],
-    ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho-congelado', 1],
+    ['cerveja-lata', 'Cerveja lata 350ml', 'Cervejas', 500, 5400, 12, 0, 'exemplo:cerveja-lata', 0],
+    ['cerveja-long-neck', 'Cerveja long neck', 'Cervejas', 900, 9600, 12, 0, 'exemplo:cerveja-long-neck', 0],
+    ['brahma-lata', 'Brahma lata 350ml', 'Cervejas', 500, 8800, 24, 0, 'exemplo:brahma-lata', 1],
+    ['skol-lata', 'Skol lata 350ml', 'Cervejas', 500, 8800, 24, 0, 'exemplo:skol-lata', 1],
+    ['itaipava-lata', 'Itaipava lata 350ml', 'Cervejas', 450, 7600, 24, 0, 'exemplo:itaipava-lata', 1],
+    ['devassa-lata', 'Devassa lata 350ml', 'Cervejas', 500, 8200, 24, 0, 'exemplo:devassa-lata', 1],
+    ['amstel-lata', 'Amstel lata 350ml', 'Cervejas', 550, 9200, 24, 0, 'exemplo:amstel-lata', 1],
+    ['glacial-latao', 'Glacial latão 473ml', 'Cervejas', 550, 6000, 12, 0, 'exemplo:glacial-latao', 1],
+    ['heineken-long-neck', 'Heineken long neck 330ml', 'Cervejas', 900, 9800, 12, 0, 'exemplo:heineken-long-neck', 1],
+    ['budweiser-long-neck', 'Budweiser long neck 330ml', 'Cervejas', 800, 8000, 12, 0, 'exemplo:budweiser-long-neck', 1],
+    ['corona-long-neck', 'Corona long neck 355ml', 'Cervejas', 1100, 10800, 12, 0, 'exemplo:corona-long-neck', 1],
+    ['original-600', 'Original garrafa 600ml', 'Cervejas', 1200, 25200, 24, 0, 'exemplo:original-600', 1],
+    ['antarctica-litrao', 'Antarctica litrão 1L', 'Cervejas', 1200, 12600, 12, 0, 'exemplo:antarctica-litrao', 1],
+    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml', 'Cervejas', 600, 5800, 12, 0, 'exemplo:cerveja-sem-alcool', 1],
+    ['refrigerante-lata', 'Refrigerante lata 350ml', 'Refrigerantes', 550, 5400, 12, 0, 'exemplo:refrigerante-lata', 0],
+    ['refrigerante-2l', 'Refrigerante 2L', 'Refrigerantes', 1300, 7000, 6, 0, 'exemplo:refrigerante-2l', 0],
+    ['coca-lata', 'Coca-Cola lata 350ml', 'Refrigerantes', 550, 5400, 12, 0, 'exemplo:coca-lata', 1],
+    ['coca-2l', 'Coca-Cola 2L', 'Refrigerantes', 1400, 7200, 6, 0, 'exemplo:coca-2l', 1],
+    ['guarana-lata', 'Guaraná Antarctica lata 350ml', 'Refrigerantes', 500, 4800, 12, 0, 'exemplo:guarana-lata', 1],
+    ['guarana-2l', 'Guaraná Antarctica 2L', 'Refrigerantes', 1300, 6600, 6, 0, 'exemplo:guarana-2l', 1],
+    ['fanta-2l', 'Fanta Laranja 2L', 'Refrigerantes', 1300, 6600, 6, 0, 'exemplo:fanta-2l', 1],
+    ['sprite-2l', 'Sprite 2L', 'Refrigerantes', 1200, 6000, 6, 0, 'exemplo:sprite-2l', 1],
+    ['pepsi-2l', 'Pepsi 2L', 'Refrigerantes', 1300, 6600, 6, 0, 'exemplo:pepsi-2l', 1],
+    ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 1800, 12, 0, 'exemplo:agua-500', 0],
+    ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2400, 6, 0, 'exemplo:agua-15l', 1],
+    ['agua-com-gas', 'Água com gás 500ml', 'Água e sucos', 400, 3600, 12, 0, 'exemplo:agua-com-gas', 1],
+    ['agua-coco', 'Kero Coco 1L', 'Água e sucos', 1800, 9600, 6, 0, 'exemplo:agua-coco', 1],
+    ['h2oh', 'H2OH 500ml', 'Água e sucos', 700, 6600, 12, 0, 'exemplo:h2oh', 1],
+    ['suco-caixinha', 'Del Valle caixinha 1L', 'Água e sucos', 1200, 12000, 12, 0, 'exemplo:suco-caixinha', 1],
+    ['suco-lata', 'Del Valle lata 290ml', 'Água e sucos', 600, 6000, 12, 0, 'exemplo:suco-lata', 1],
+    ['energetico', 'Energético lata', 'Energéticos', 800, 8400, 12, 0, 'exemplo:energetico', 0],
+    ['monster', 'Monster 473ml', 'Energéticos', 1400, 7800, 6, 0, 'exemplo:monster', 1],
+    ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 26400, 24, 0, 'exemplo:red-bull', 1],
+    ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 0, 'exemplo:tnt', 1],
+    ['isotonico', 'Gatorade 500ml', 'Energéticos', 800, 8400, 12, 0, 'exemplo:isotonico', 1],
+    ['cachaca', 'Cachaça 51 1L', 'Destilados e vinhos', 2500, 27000, 12, 0, 'exemplo:cachaca', 1],
+    ['vodka', 'Vodka Smirnoff 998ml', 'Destilados e vinhos', 5000, 54000, 12, 0, 'exemplo:vodka', 1],
+    ['whisky', 'Whisky Johnnie Walker 1L', 'Destilados e vinhos', 11500, 0, 1, 0, 'exemplo:whisky', 1],
+    ['gin', 'Gin Tanqueray 750ml', 'Destilados e vinhos', 12000, 0, 1, 0, 'exemplo:gin', 1],
+    ['campari', 'Campari 998ml', 'Destilados e vinhos', 7000, 0, 1, 0, 'exemplo:campari', 1],
+    ['aperol', 'Aperol 750ml', 'Destilados e vinhos', 7000, 0, 1, 0, 'exemplo:aperol', 1],
+    ['vinho', 'Vinho Pérgola tinto suave 750ml', 'Destilados e vinhos', 3500, 38400, 12, 0, 'exemplo:vinho', 1],
+    ['espumante', 'Espumante Salton 750ml', 'Destilados e vinhos', 5000, 54000, 12, 0, 'exemplo:espumante', 1],
+    ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1200, 0, 1, 0, 'exemplo:gelo-5kg', 0],
+    ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 0, 'exemplo:gelo-barra', 1],
+    ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 600, 5000, 10, 0, 'exemplo:gelo-saborizado', 1],
+    ['carvao-3kg', 'Carvão 3kg', 'Gelo e churrasco', 2000, 0, 1, 0, 'exemplo:carvao-3kg', 1],
+    ['carvao-5kg', 'Carvão 5kg', 'Gelo e churrasco', 3200, 0, 1, 0, 'exemplo:carvao-5kg', 1],
+    ['acendedor', 'Acendedor de churrasqueira', 'Gelo e churrasco', 1500, 0, 1, 0, 'exemplo:acendedor', 1],
+    ['sal-grosso', 'Sal grosso 1kg', 'Gelo e churrasco', 500, 0, 1, 0, 'exemplo:sal-grosso', 1],
+    ['espeto-bambu', 'Espeto de bambu pacote', 'Gelo e churrasco', 600, 0, 1, 0, 'exemplo:espeto-bambu', 1],
+    ['copo-descartavel', 'Copo descartável pacote c/ 100', 'Gelo e churrasco', 800, 0, 1, 0, 'exemplo:copo-descartavel', 1],
+    ['guardanapo', 'Guardanapo pacote', 'Gelo e churrasco', 400, 0, 1, 0, 'exemplo:guardanapo', 1],
+    ['limao', 'Limão 1kg', 'Gelo e churrasco', 1000, 0, 1, 0, 'exemplo:limao', 1],
+    ['amendoim-japones', 'Amendoim japonês pacote', 'Petiscos', 800, 8400, 12, 0, 'exemplo:amendoim-japones', 1],
+    ['amendoim-torrado', 'Amendoim torrado pacote', 'Petiscos', 800, 8400, 12, 0, 'exemplo:amendoim-torrado', 1],
+    ['castanha-caju', 'Castanha de caju pacote', 'Petiscos', 2000, 0, 1, 0, 'exemplo:castanha-caju', 1],
+    ['torresmo', 'Torresmo pacote', 'Petiscos', 1200, 0, 1, 0, 'exemplo:torresmo', 1],
+    ['pipoca', 'Pipoca de micro-ondas', 'Petiscos', 700, 7200, 12, 0, 'exemplo:pipoca', 1],
+    ['batata-chips', 'Batata chips pacote', 'Petiscos', 1200, 12000, 12, 0, 'exemplo:batata-chips', 1],
+    ['azeitona', 'Azeitona pote', 'Petiscos', 1500, 0, 1, 0, 'exemplo:azeitona', 1],
+    ['palmito', 'Palmito pote', 'Petiscos', 2000, 0, 1, 0, 'exemplo:palmito', 1],
+    ['queijo-coalho', 'Queijo coalho pacote', 'Petiscos', 3000, 0, 1, 0, 'exemplo:queijo-coalho', 1],
+    ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3000, 0, 1, 0, 'exemplo:linguica-calabresa', 1],
+    ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 5000, 0, 1, 0, 'exemplo:espetinho-congelado', 1],
   ];
   /* Destilados e vinhos vendem por DOSE ou GARRAFA (não unidade/caixa).
      Valores iniciais editáveis: [preço da dose, doses por garrafa].
      Dose de destilado = 50ml; taça de vinho/espumante = 150ml. */
   const DOSES_CATALOGO = {
-    'cachaca': [500, 20],    // Cachaça 51 1L — dose R$ 5,00
-    'vodka': [1000, 20],     // Vodka Smirnoff 998ml — dose R$ 10,00
-    'whisky': [1500, 20],    // Whisky Johnnie Walker 1L — dose R$ 15,00
-    'gin': [1500, 15],       // Gin Tanqueray 750ml — dose R$ 15,00
-    'campari': [1200, 20],   // Campari 998ml — dose R$ 12,00
-    'aperol': [1200, 15],    // Aperol 750ml — dose R$ 12,00
+    'cachaca': [600, 20],    // Cachaça 51 1L — dose R$ 5,00
+    'vodka': [1200, 20],     // Vodka Smirnoff 998ml — dose R$ 10,00
+    'whisky': [1800, 20],    // Whisky Johnnie Walker 1L — dose R$ 15,00
+    'gin': [2000, 15],       // Gin Tanqueray 750ml — dose R$ 15,00
+    'campari': [1500, 20],   // Campari 998ml — dose R$ 12,00
+    'aperol': [1500, 15],    // Aperol 750ml — dose R$ 12,00
     'vinho': [1200, 5],      // Vinho Pérgola 750ml — taça R$ 12,00
     'espumante': [1500, 5],  // Espumante Salton 750ml — taça R$ 15,00
   };
@@ -1288,6 +1290,72 @@
   }
 
 
+  /* ---- Preços reais de Lauro + estoque zerado (migração única) ----
+     Pedido do dono em 21/12/2026: zerar o estoque de tudo e trocar os
+     preços iniciais pelos preços aproximados praticados em Lauro de
+     Freitas/BA (fontes em precos-reais-lauro.md). Roda uma vez e grava
+     o marco precosReaisLauro: depois disso, estoque que o dono cadastrar
+     e preço que ele ajustar não são mais tocados. Produto criado pelo
+     dono mantém o preço dele — só o estoque zera. Vendas, contas
+     abertas, usuários e configurações não são tocados. Cada produto
+     ganha migracaoPrecosEm para o merge não deixar aparelho desatualizado
+     ressuscitar estoque/preço antigo. */
+  function itemCatalogoDoProduto(produto) {
+    if (!produto) return null;
+    if (produto.chaveExemplo) {
+      return CATALOGO_EXEMPLOS.find(i => i.chave === produto.chaveExemplo) || null;
+    }
+    if (produto.exemplo === true) {
+      const nome = normalizarNome(produto.nome);
+      return CATALOGO_EXEMPLOS.find(i => normalizarNome(i.nome) === nome) || null;
+    }
+    return null;
+  }
+  function aplicarPrecoRealProduto(produto, agora) {
+    const item = itemCatalogoDoProduto(produto);
+    const novo = { ...produto, estoque: 0, migracaoPrecosEm: agora, updatedAt: agora };
+    if (!item) return novo;
+    novo.precoUnidade = item.precoUnidade;
+    novo.precoCaixa = item.precoCaixa;
+    novo.unidadesPorCaixa = item.unidadesPorCaixa;
+    if (item.precoDose) {
+      novo.precoDose = item.precoDose;
+      novo.precoGarrafa = item.precoGarrafa;
+      novo.dosesPorGarrafa = item.dosesPorGarrafa;
+      novo.precoUnidade = item.precoGarrafa;
+    }
+    return novo;
+  }
+  function aplicarPrecosReaisEstoqueZero(estado, agoraISO) {
+    if (estado.precosReaisLauro && estado.precosReaisLauro.versao >= 1) {
+      return { estado, alterados: 0, precosAlterados: 0, jaAplicada: true };
+    }
+    const agora = agoraISO || new Date().toISOString();
+    let precosAlterados = 0;
+    const produtos = (estado.produtos || []).map(p => {
+      const novo = aplicarPrecoRealProduto(p, agora);
+      if (itemCatalogoDoProduto(p)
+        && (novo.precoUnidade !== p.precoUnidade || novo.precoCaixa !== p.precoCaixa
+          || novo.precoDose !== p.precoDose || novo.precoGarrafa !== p.precoGarrafa)) {
+        precosAlterados++;
+      }
+      return novo;
+    });
+    return {
+      estado: {
+        ...estado,
+        produtos,
+        precosReaisLauro: {
+          versao: 1, em: agora,
+          fonte: 'Preços aproximados de Lauro de Freitas/BA, pesquisa de 21/12/2026 (precos-reais-lauro.md)',
+        },
+      },
+      alterados: produtos.length,
+      precosAlterados,
+      jaAplicada: false,
+    };
+  }
+
   /* ---- Limpar conta aberta (balcão/mesa) com log de quem limpou ----
      Limpar apaga os itens lançados e libera o balcão/mesa, sem gerar
      venda. Estoque NÃO muda: ele só baixa quando a venda fecha
@@ -1421,7 +1489,7 @@
     const temClientes = Array.isArray(estado.clientes) && estado.clientes.length > 0;
     const temLimpezas = Array.isArray(estado.limpezasContas) && estado.limpezasContas.length > 0;
     const temUsuariosLocais = Array.isArray(estado.usuariosLocais) && estado.usuariosLocais.length > 0;
-    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temLimpezas && !temUsuariosLocais && !temApagados && !estado.vendasLimpeza;
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temLimpezas && !temUsuariosLocais && !temApagados && !estado.vendasLimpeza && !estado.precosReaisLauro;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -1459,6 +1527,20 @@
       if (!completo.dosesPorGarrafa && outra.dosesPorGarrafa) completo.dosesPorGarrafa = outra.dosesPorGarrafa;
       return completo;
     });
+    // Marco dos preços reais/estoque zerado: o mais novo dos dois lados.
+    // Se só um lado já migrou, produto sem o carimbo veio de aparelho
+    // desatualizado: força estoque zero e preço real para o estoque e o
+    // preço antigo não ressuscitarem. Com os dois lados migrados, edição
+    // posterior do dono (estoque cadastrado, preço ajustado) é mantida.
+    const marcoLocal = local.precosReaisLauro || null;
+    const marcoRemoto = remoto.precosReaisLauro || null;
+    const precosReaisLauro = !marcoLocal ? marcoRemoto
+      : !marcoRemoto ? marcoLocal
+        : (String(marcoLocal.em || '') >= String(marcoRemoto.em || '') ? marcoLocal : marcoRemoto);
+    if (precosReaisLauro && (!marcoLocal || !marcoRemoto)) {
+      produtos = produtos.map(p => p.migracaoPrecosEm
+        ? p : aplicarPrecoRealProduto(p, precosReaisLauro.em));
+    }
     let vendas = mesclarLista(local.vendas, remoto.vendas, tsLocal, tsRemoto, apagados.vendas,
       ['updatedAt', 'canceladaEm', 'fechadaEm'],
       (novo, atual) => !!novo.cancelada && !atual.cancelada);
@@ -1503,7 +1585,7 @@
       ...local,
       config,
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
-      produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias,
+      produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias, precosReaisLauro,
       clientes: mesclarClientes(local.clientes, remoto.clientes),
       limpezasContas: mesclarLimpezas(local.limpezasContas, remoto.limpezasContas),
       usuariosLocais: mesclarUsuariosLocais(local.usuariosLocais, remoto.usuariosLocais, apagados.usuariosLocais, tsLocal, tsRemoto),
@@ -1524,7 +1606,7 @@
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, aplicarDoseGarrafa,
     migrarItensDoseGarrafa, estadoVazio, mesclarEstados,
-    DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
+    DUPLICADOS_CATALOGO, limparDuplicados, limparVendas, aplicarPrecosReaisEstoqueZero,
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
     PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
