@@ -72,7 +72,15 @@ teste('cadastro de funcionário só com nome e senha, sem convite por e-mail', (
   assert.ok(!tela.includes('novoUsuarioEmail'), 'sem cadastro de funcionário por e-mail');
   assert.ok(tela.includes('Usuários com senha'), 'cadastro com nome e senha continua');
   assert.ok(tela.includes('Trocar senha'), 'botão trocar senha continua');
-  assert.ok(app.includes('Entrar como Administrador (e-mail)'), 'login do dono por e-mail continua');
+  assert.ok(app.includes('Administrador: entrar com e-mail'), 'login do dono por e-mail continua');
+});
+
+teste('tela de login com logo, cartão central e nada atrás', () => {
+  const app = ler('app.js'); const css = ler('styles.css');
+  assert.ok(app.includes("c.logo || 'img/logo.svg'"), 'logo sempre visível no login');
+  assert.ok(app.includes('gateLogoCaixa') && app.includes('gateAdminLink'));
+  assert.ok(css.includes('#gateAcesso') && css.includes('z-index: 900'), 'login cobre o sistema todo');
+  assert.ok(css.includes('max-width: 390px'), 'cartão central estilo CRM');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

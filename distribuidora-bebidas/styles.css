@@ -580,17 +580,28 @@ button[hidden], .tela[hidden] { display: none !important; }
 
 /* Tela de acesso (usuário local com senha): cobre tudo ao abrir */
 #gateAcesso {
-  position: fixed; inset: 0; z-index: 60; overflow-y: auto;
+  position: fixed; inset: 0; z-index: 900; overflow-y: auto;
   background: linear-gradient(160deg, #000000, #1d1d1d);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 24px 14px calc(24px + env(safe-area-inset-bottom));
 }
+#gateAcesso[hidden] { display: none; }
 .gateCaixa {
-  width: 100%; max-width: 440px; background: #1c1c1c; border: 2px solid #ffc400;
-  border-radius: 16px; padding: 20px 16px; text-align: center;
+  width: 100%; max-width: 390px; margin: auto; background: #1c1c1c;
+  border: 2px solid #ffc400; border-radius: 16px;
+  padding: 28px 24px 22px; text-align: center;
+  box-shadow: 0 18px 50px rgba(0,0,0,.65);
 }
-.gateLogo { height: 84px; width: 84px; object-fit: contain; background: #000; border-radius: 50%; padding: 4px; }
-.gateCaixa h1 { color: #ffc400; font-size: 24px; margin: 8px 0 4px; overflow-wrap: anywhere; }
+.gateLogoCaixa { display: flex; justify-content: center; margin-bottom: 12px; }
+.gateLogo { height: 118px; width: 118px; object-fit: contain; background: #000; border-radius: 50%; padding: 4px; }
+.gateCaixa h1 { color: #ffc400; font-size: 25px; margin: 0 0 4px; overflow-wrap: anywhere; }
+.gateSub { color: #bdbdbd; font-size: 13.5px; line-height: 1.5; margin: 0 0 16px; }
+.gateEntrarBtn { width: 100%; padding: 13px; font-size: 16px; margin-top: 4px; }
+.gateRodape { margin-top: 16px; padding-top: 13px; border-top: 1px solid #3a3a3a; text-align: center; }
+.gateAdminLink {
+  background: none; border: none; color: #ffc400; font: inherit; font-size: 13.5px;
+  font-weight: 700; cursor: pointer; padding: 8px; min-height: 44px;
+}
 .gateCaixa .campo { text-align: left; }
 .gateNomes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0; }
 .gateNome { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 120px; flex: 1 1 120px; }

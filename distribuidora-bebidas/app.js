@@ -3105,18 +3105,19 @@ function htmlGateAcesso() {
     .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
   const c = estado.config;
   return `<div class="gateCaixa">
-    ${c.logo ? `<img class="gateLogo" src="${esc(c.logo)}" alt="">` : ''}
+    <div class="gateLogoCaixa"><img class="gateLogo" src="${esc(c.logo || 'img/logo.svg')}" alt="Logo ${esc(c.nomeEmpresa || NOME_PADRAO)}"></div>
     <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
-    <p class="muted">Quem vai usar o sistema? Toque no seu nome e digite sua senha.</p>
+    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>Toque no seu nome e digite sua senha para entrar.</p>
     <div class="gateNomes">
       ${ativos.map(u => `<button class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
     <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username"></div>
     <div class="campo"><label>Senha</label><input id="gateSenha" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
     ${gateErro ? `<p class="gateErro">⚠️ ${esc(gateErro)}</p>` : ''}
-    <button class="btn verdeBtn bloco" id="gateEntrar">Entrar</button>
-    <hr class="separador">
-    <button class="btn claro bloco" id="gateAdmin">👑 Entrar como Administrador (e-mail)</button>
+    <button class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
+    <div class="gateRodape">
+      <button class="gateAdminLink" id="gateAdmin">👑 Administrador: entrar com e-mail</button>
+    </div>
     <div id="gateAdminForm" hidden>
       <p class="muted" style="margin-top:10px">Administrador entra com o e-mail e a senha já cadastrados.</p>
       <div class="campo"><label>E-mail</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
