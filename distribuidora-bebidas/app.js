@@ -903,6 +903,15 @@ function toast(msg) {
   toast._t = setTimeout(() => { el.hidden = true; }, 3400);
 }
 
+/* Status com espaço fixo de 2 linhas: alternar salvando/sincronizado/
+   offline não muda a altura do cabeçalho nem empurra a tela. */
+function definirStatusSync(linha1, linha2, aoClicar) {
+  status.innerHTML = '<span class="statusLinha">' + linha1 + '</span>' +
+    '<span class="statusLinha statusSub">' + (linha2 || '&nbsp;') + '</span>';
+  status.style.cursor = aoClicar ? 'pointer' : '';
+  status.onclick = aoClicar || null;
+}
+
 function atualizarTopo() {
   const c = estado.config;
   document.getElementById('nomeEmpresa').textContent = c.nomeEmpresa || NOME_PADRAO;
@@ -911,13 +920,10 @@ function atualizarTopo() {
   if (sub) sub.textContent = 'Distribuidora e Depósito de Bebidas';
   const logo = document.getElementById('logoTopo');
   if (c.logo) { logo.src = c.logo; logo.hidden = false; } else logo.hidden = true;
-  const status = document.getElementById('statusSync');
   const aviso = document.getElementById('avisoLocal');
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (!usuario) {
-    status.innerHTML = '📱 Modo local<br><span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>';
-    status.style.cursor = 'pointer';
-    status.onclick = () => abrirAcesso('entrar');
+    definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie sua conta ou entre para sincronizar no seu Supabase (celular + computador, sem perder nada).</div>' +
       '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaCriarConta">✉️ Criar conta</button>' +
@@ -927,9 +933,7 @@ function atualizarTopo() {
     if (bc) bc.onclick = () => abrirAcesso('criar');
     if (be) be.onclick = () => abrirAcesso('entrar');
   } else if (acesso.modo === 'sem-empresa') {
-    status.innerHTML = '👥 Falta ativar a equipe<br><span style="color:#ffc400;font-weight:800">Toque para ver ›</span>';
-    status.style.cursor = 'pointer';
-    status.onclick = () => trocarAba('config');
+    definirStatusSync('👥 Falta ativar a equipe', '<span style="color:#ffc400;font-weight:800">Toque para ver ›</span>', () => trocarAba('config'));
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👥 <strong>Quase lá:</strong> seu banco já tem usuários e papéis. ' +
       'Se você é o dono, ative a equipe em <strong>Configurações → Usuários</strong> (seus dados sobem sem perder nada). ' +
@@ -938,26 +942,25 @@ function atualizarTopo() {
     const fe = document.getElementById('faixaEquipe');
     if (fe) fe.onclick = () => trocarAba('config');
   } else if (acesso.modo === 'equipe' && acesso.status !== 'ativo') {
-    status.textContent = acesso.status === 'pendente' ? '⏳ Aguardando aprovação' : '🔒 Acesso desativado';
+    definirStatusSync(acesso.status === 'pendente' ? '⏳ Aguardando aprovação' : '🔒 Acesso desativado', esc(usuario.email || ''));
     aviso.hidden = false;
     aviso.innerHTML = acesso.status === 'pendente'
       ? '⏳ <strong>Pedido enviado.</strong> O administrador precisa aprovar seu acesso em Configurações → Usuários. Esta tela atualiza sozinha quando aprovar.'
       : '🔒 <strong>Seu acesso foi desativado</strong> pelo administrador. Fale com ele para reativar.';
   } else if (!navigator.onLine || syncStatus === 'offline') {
-    status.textContent = '📴 Sem internet — salvo no aparelho';
+    definirStatusSync('📴 Sem internet', 'salvo no aparelho');
     aviso.hidden = false;
     aviso.innerHTML = '📴 <strong>Sem internet:</strong> pode continuar vendendo, está tudo salvo neste aparelho e sincroniza sozinho quando a internet voltar.';
   } else if (syncStatus === 'sincronizando') {
-    status.textContent = '☁️ Salvando…'; aviso.hidden = true;
+    definirStatusSync('☁️ Salvando…', esc(usuario.email || '')); aviso.hidden = true;
   } else if (syncStatus === 'erro') {
-    status.textContent = '⚠️ Não sincronizou — salvo no aparelho'; aviso.hidden = true;
+    definirStatusSync('⚠️ Não sincronizou', 'salvo no aparelho'); aviso.hidden = true;
   } else if (pendenteSync) {
-    status.textContent = '☁️ Salvando…'; aviso.hidden = true;
+    definirStatusSync('☁️ Salvando…', esc(usuario.email || '')); aviso.hidden = true;
   } else {
-    status.innerHTML = '✅ Sincronizado' + horaSync + (usuario && usuario.email
-      ? '<br><span style="opacity:.8;font-size:11.5px">' + esc(usuario.email) +
-        (acesso.modo === 'equipe' ? ' · ' + esc(L.nomePapel(acesso.papel)) : '') + '</span>' : '');
-    status.style.cursor = ''; status.onclick = null; aviso.hidden = true;
+    definirStatusSync('✅ Sincronizado' + horaSync,
+      usuario && usuario.email ? esc(usuario.email) + (acesso.modo === 'equipe' ? ' · ' + esc(L.nomePapel(acesso.papel)) : '') : '');
+    aviso.hidden = true;
   }
 }
 
