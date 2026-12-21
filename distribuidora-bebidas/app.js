@@ -44,12 +44,12 @@ function estadoPadrao() {
   return {
     config: {
       nomeEmpresa: NOME_PADRAO, logo: LOGO_PADRAO, telefone: '', endereco: '',
-      chavePix: '', cidadePix: 'Lauro de Freitas', quantidadeMesas: 4,
+      chavePix: '', cidadePix: 'Lauro de Freitas', quantidadeMesas: 4, quantidadeBalcoes: 4,
       taxaServicoPercentual: 0, controlarEstoque: true,
     },
     configAtualizadoEm: new Date().toISOString(),
     catalogoVersao: L.VERSAO_CATALOGO,
-    apagados: { produtos: {}, mesas: {} },
+    apagados: { produtos: {}, mesas: {}, balcoes: {} },
     produtos: L.CATALOGO_EXEMPLOS.map(item => ({
       id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
       precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
@@ -57,6 +57,7 @@ function estadoPadrao() {
       codigoBarras: '', ativo: true, exemplo: true, foto: item.foto,
     })),
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
+    balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
     atualizadoEm: new Date().toISOString(),
   };
@@ -69,10 +70,12 @@ function migrarEstado(dados) {
   dados.config = { ...padrao.config, ...(dados.config || {}) };
   dados.produtos = dados.produtos || [];
   dados.mesas = dados.mesas || {};
+  dados.balcoes = dados.balcoes || {};
   dados.vendas = dados.vendas || [];
-  dados.apagados = dados.apagados || { produtos: {}, mesas: {} };
+  dados.apagados = dados.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
+  dados.apagados.balcoes = dados.apagados.balcoes || {};
   let alterou = false;
   if (!dados.config.nomeEmpresa || dados.config.nomeEmpresa === 'Distribuidora de Bebidas') {
     dados.config.nomeEmpresa = NOME_PADRAO; alterou = true;
@@ -85,12 +88,19 @@ function migrarEstado(dados) {
   if (dados.catalogoVersao !== catalogo.versao) { dados.catalogoVersao = catalogo.versao; alterou = true; }
   const fotos = L.aplicarFotosExemplos(dados.produtos);
   if (fotos.alterados) { dados.produtos = fotos.produtos; alterou = true; }
+  // Carrinho único antigo (se algum aparelho tiver guardado) vira Balcão 1.
+  if (Array.isArray(dados.carrinhoBalcao) && dados.carrinhoBalcao.length && !dados.balcoes[1]) {
+    dados.balcoes[1] = { nome: dados.clienteBalcao || '', abertaEm: new Date().toISOString(), itens: dados.carrinhoBalcao };
+    alterou = true;
+  }
+  if ('carrinhoBalcao' in dados || 'clienteBalcao' in dados) {
+    delete dados.carrinhoBalcao; delete dados.clienteBalcao; alterou = true;
+  }
   return alterou;
 }
 
 let estado = carregarLocal();
-let carrinhoBalcao = [];
-let clienteBalcao = '';
+let balcaoSelecionado = 1; // comanda do balcão em atendimento (Balcão 1..4)
 let buscaBalcao = '', buscaProdutos = '';
 let categoriaBalcao = 'Todas', categoriaMesa = 'Todas', categoriaProdutos = 'Todas';
 let mesaAbertaDetalhe = null; // número da mesa em atendimento
@@ -160,9 +170,10 @@ function semCarimbo(item) {
    para o merge saber qual edição é mais nova e o que foi apagado. */
 function carimbarAlteracoes() {
   const agora = new Date().toISOString();
-  estado.apagados = estado.apagados || { produtos: {}, mesas: {} };
+  estado.apagados = estado.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   estado.apagados.produtos = estado.apagados.produtos || {};
   estado.apagados.mesas = estado.apagados.mesas || {};
+  estado.apagados.balcoes = estado.apagados.balcoes || {};
   if (!snapshotSalvo) { snapshotSalvo = cloneEstado(estado); return; }
   const antesProd = new Map((snapshotSalvo.produtos || []).map(p => [p.id, p]));
   for (const p of estado.produtos || []) {
@@ -186,6 +197,14 @@ function carimbarAlteracoes() {
   }
   for (const n of Object.keys(antesMesas)) {
     if (!estado.mesas[n]) estado.apagados.mesas[n] = agora;
+  }
+  const antesBalcoes = snapshotSalvo.balcoes || {};
+  for (const [n, comanda] of Object.entries(estado.balcoes || {})) {
+    const antes = antesBalcoes[n];
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(comanda))) comanda.atualizadoEm = agora;
+  }
+  for (const n of Object.keys(antesBalcoes)) {
+    if (!estado.balcoes[n]) estado.apagados.balcoes[n] = agora;
   }
   if (JSON.stringify(snapshotSalvo.config || {}) !== JSON.stringify(estado.config || {})) {
     estado.configAtualizadoEm = agora;
@@ -609,27 +628,58 @@ function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo) {
     <button class="btn verdeBtn" id="${idBotao}" ${qtdItens ? '' : 'disabled'}>${rotuloBotao}</button>
   </div>`;
 }
+/* ---- Comandas do balcão: Balcão 1..4, cada cliente com conta separada,
+   igual às mesas. Trocar de comanda não perde o que foi lançado nas outras. ---- */
+function numerosBalcoes() {
+  const qtd = Math.max(1, Math.min(12, estado.config.quantidadeBalcoes || 4));
+  const ocupadas = Object.keys(estado.balcoes || {}).map(Number).filter(n => n > qtd);
+  return [...Array.from({ length: qtd }, (_, i) => i + 1), ...ocupadas.sort((a, b) => a - b)];
+}
+function comandaBalcao(n) {
+  if (!estado.balcoes[n]) {
+    estado.balcoes[n] = { nome: '', abertaEm: new Date().toISOString(), itens: [] };
+  }
+  return estado.balcoes[n];
+}
+function itensBalcaoAtual() { return comandaBalcao(balcaoSelecionado).itens; }
+function htmlSeletorBalcoes() {
+  return `<div class="seletorBalcoes" role="group" aria-label="Comandas do balcão">` +
+    numerosBalcoes().map(n => {
+      const comanda = estado.balcoes[n];
+      const itens = comanda ? comanda.itens : [];
+      const total = L.calcularConta(itens, {}).total;
+      const qtd = itens.reduce((soma, i) => soma + i.quantidade, 0);
+      const ocupada = qtd > 0;
+      return `<button class="comandaBalcao ${n === balcaoSelecionado ? 'sel' : ''} ${ocupada ? 'ocupada' : ''}" data-comanda-balcao="${n}"
+        aria-label="Balcão ${n}${ocupada ? ', ' + qtd + ' item(ns), ' + reais(total) : ', livre'}">
+        <strong>Balcão ${n}</strong>
+        <small>${ocupada ? '● ' + qtd + ' item(ns) · ' + reais(total) : '○ livre'}${comanda && comanda.nome ? '<br>' + esc(comanda.nome) : ''}</small>
+      </button>`;
+    }).join('') + '</div>';
+}
 function abrirContaBalcaoModal() {
-  const conta = L.calcularConta(carrinhoBalcao, {});
-  abrirModal('🧺 Conta do balcão', `
+  const n = balcaoSelecionado;
+  const comanda = comandaBalcao(n);
+  const conta = L.calcularConta(comanda.itens, {});
+  abrirModal('🧺 Conta do Balcão ' + n, `
     <div class="campo"><label>Nome do cliente (opcional)</label>
-      <input id="clienteBalcaoModal" value="${esc(clienteBalcao)}" placeholder="Ex.: João"></div>
-    <div id="itensBalcaoModal">${htmlItens(carrinhoBalcao, 'balcaoModal')}</div>
+      <input id="clienteBalcaoModal" value="${esc(comanda.nome || '')}" placeholder="Ex.: João"></div>
+    <div id="itensBalcaoModal">${htmlItens(comanda.itens, 'balcaoModal')}</div>
     <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
-    <button class="btn verdeBtn bloco" id="finalizarBalcaoModal" ${carrinhoBalcao.length ? '' : 'disabled'}>💰 Finalizar venda</button>
-    ${carrinhoBalcao.length ? '<button class="btn claro bloco" id="limparBalcaoModal" style="margin-top:8px">Limpar conta</button>' : ''}`);
-  document.getElementById('clienteBalcaoModal').oninput = e => { clienteBalcao = e.target.value; };
-  ligarItens(document.getElementById('itensBalcaoModal'), () => carrinhoBalcao,
-    () => { renderBalcao(); abrirContaBalcaoModal(); });
+    <button class="btn verdeBtn bloco" id="finalizarBalcaoModal" ${comanda.itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
+    ${comanda.itens.length ? '<button class="btn claro bloco" id="limparBalcaoModal" style="margin-top:8px">Limpar comanda</button>' : ''}`);
+  document.getElementById('clienteBalcaoModal').oninput = e => { comanda.nome = e.target.value; salvar(); };
+  ligarItens(document.getElementById('itensBalcaoModal'), () => comanda.itens,
+    () => { salvar(); renderBalcao(); abrirContaBalcaoModal(); });
   document.getElementById('finalizarBalcaoModal').onclick = () => abrirFechamento({
-    titulo: 'Finalizar venda do balcão', origem: 'balcao', cliente: clienteBalcao.trim(),
-    itens: carrinhoBalcao, taxaServicoPercentual: 0,
-    aoConcluir: () => { carrinhoBalcao = []; clienteBalcao = ''; },
+    titulo: 'Finalizar venda — Balcão ' + n, origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
+    itens: comanda.itens, taxaServicoPercentual: 0,
+    aoConcluir: () => { delete estado.balcoes[n]; },
   });
   const limpar = document.getElementById('limparBalcaoModal');
   if (limpar) limpar.onclick = async () => {
-    if (await confirmar('Limpar conta', 'Apagar os itens lançados no balcão?', 'Limpar')) {
-      carrinhoBalcao = []; clienteBalcao = ''; fecharModal(); renderBalcao();
+    if (await confirmar('Limpar Balcão ' + n, 'Apagar os itens lançados nesta comanda? As outras comandas não são afetadas.', 'Limpar')) {
+      delete estado.balcoes[n]; salvar(); fecharModal(); renderBalcao();
     }
   };
 }
@@ -681,12 +731,18 @@ function abrirContaMesaModal(n) {
 /* ---------------- Balcão / Recepção ---------------- */
 function renderBalcao() {
   const el = document.getElementById('tela-balcao');
-  const conta = L.calcularConta(carrinhoBalcao, {});
+  if (!numerosBalcoes().includes(balcaoSelecionado)) balcaoSelecionado = numerosBalcoes()[0];
+  const n = balcaoSelecionado;
+  const comanda = comandaBalcao(n);
+  const itens = comanda.itens;
+  const conta = L.calcularConta(itens, {});
+  const qtdItens = itens.reduce((soma, i) => soma + i.quantidade, 0);
   el.innerHTML = `
     <div class="duasColunas">
       <div class="cartao">
         <h2>🛎️ Recepção / Balcão</h2>
-        <p class="muted introTela">Toque no produto para lançar. Na conta você muda <strong>Unidade/Caixa</strong> e a quantidade.</p>
+        <p class="muted introTela">Cada cliente tem sua comanda separada, igual às mesas. Toque no produto para lançar no <strong>Balcão ${n}</strong>.</p>
+        ${htmlSeletorBalcoes()}
         <div class="ferramentasProdutos">
           <div class="linhaBusca">
             <input class="busca" id="buscaBalcao" type="search" placeholder="🔎 Buscar produto ou código…" value="${esc(buscaBalcao)}">
@@ -694,22 +750,26 @@ function renderBalcao() {
           </div>
           <div id="chipsBalcao">${htmlChipsCategorias(categoriaBalcao, 'balcao')}</div>
         </div>
-        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao)}</div>
+        <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, itens)}</div>
       </div>
       <div class="cartao contaBox" id="contaBalcaoBox">
-        <h3>🧺 Conta do balcão${carrinhoBalcao.length ? ` · ${carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)` : ''}</h3>
+        <h3>🧺 Conta do Balcão ${n}${qtdItens ? ` · ${qtdItens} item(ns)` : ''}</h3>
         <div class="campo"><label>Nome do cliente (opcional)</label>
-          <input id="clienteBalcao" value="${esc(clienteBalcao)}" placeholder="Ex.: João"></div>
-        <div id="itensBalcao">${htmlItens(carrinhoBalcao, 'balcao')}</div>
+          <input id="clienteBalcao" value="${esc(comanda.nome || '')}" placeholder="Ex.: João"></div>
+        <div id="itensBalcao">${htmlItens(itens, 'balcao')}</div>
         <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
-        <button class="btn verdeBtn bloco" id="finalizarBalcao" ${carrinhoBalcao.length ? '' : 'disabled'}>💰 Finalizar venda</button>
-        ${carrinhoBalcao.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar conta</button>' : ''}
+        <button class="btn verdeBtn bloco" id="finalizarBalcao" ${itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
+        ${itens.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar comanda</button>' : ''}
       </div>
     </div>
-    ${htmlBarraConta(conta.total, carrinhoBalcao.reduce((soma, i) => soma + i.quantidade, 0), '💰 Finalizar venda', 'finalizarBalcaoBarra', 'resumoBalcaoBarra')}`;
+    ${htmlBarraConta(conta.total, qtdItens, '💰 Finalizar Balcão ' + n, 'finalizarBalcaoBarra', 'resumoBalcaoBarra')}`;
+  el.querySelectorAll('[data-comanda-balcao]').forEach(btn => btn.onclick = () => {
+    balcaoSelecionado = Number(btn.dataset.comandaBalcao);
+    renderBalcao();
+  });
   const busca = document.getElementById('buscaBalcao');
   const atualizarGradeBalcao = () => {
-    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, carrinhoBalcao);
+    document.getElementById('gradeBalcao').innerHTML = htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, itensBalcaoAtual());
     document.getElementById('chipsBalcao').innerHTML = htmlChipsCategorias(categoriaBalcao, 'balcao');
     ligarGradeBalcao(); ligarChipsBalcao();
   };
@@ -717,13 +777,14 @@ function renderBalcao() {
     btn.onclick = () => { categoriaBalcao = btn.dataset.categoria; atualizarGradeBalcao(); });
   busca.oninput = () => { buscaBalcao = busca.value; if (buscaBalcao.trim()) categoriaBalcao = 'Todas'; atualizarGradeBalcao(); };
   ligarChipsBalcao();
-  document.getElementById('clienteBalcao').oninput = e => { clienteBalcao = e.target.value; };
+  document.getElementById('clienteBalcao').oninput = e => { comanda.nome = e.target.value; salvar(); };
   ligarGradeBalcao();
-  ligarItens(document.getElementById('itensBalcao'), () => carrinhoBalcao, renderBalcao);
+  ligarItens(document.getElementById('itensBalcao'), () => itensBalcaoAtual(),
+    () => { salvar(); renderBalcao(); });
   const abrirFinalizarBalcao = () => abrirFechamento({
-    titulo: 'Finalizar venda do balcão', origem: 'balcao', cliente: clienteBalcao.trim(),
-    itens: carrinhoBalcao, taxaServicoPercentual: 0,
-    aoConcluir: () => { carrinhoBalcao = []; clienteBalcao = ''; },
+    titulo: 'Finalizar venda — Balcão ' + n, origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
+    itens: comanda.itens, taxaServicoPercentual: 0,
+    aoConcluir: () => { delete estado.balcoes[n]; },
   });
   const fin = document.getElementById('finalizarBalcao');
   if (fin) fin.onclick = abrirFinalizarBalcao;
@@ -733,13 +794,14 @@ function renderBalcao() {
   ligarAlternarVisao(el, atualizarGradeBalcao);
   const limpar = document.getElementById('limparBalcao');
   if (limpar) limpar.onclick = async () => {
-    if (await confirmar('Limpar conta', 'Apagar os itens lançados no balcão?', 'Limpar')) {
-      carrinhoBalcao = []; clienteBalcao = ''; renderBalcao();
+    if (await confirmar('Limpar Balcão ' + n, 'Apagar os itens lançados nesta comanda? As outras comandas não são afetadas.', 'Limpar')) {
+      delete estado.balcoes[n]; salvar(); renderBalcao();
     }
   };
 }
 function ligarGradeBalcao() {
-  ligarControlesGrade('gradeBalcao', 'balcao', () => carrinhoBalcao, renderBalcao);
+  ligarControlesGrade('gradeBalcao', 'balcao', () => itensBalcaoAtual(),
+    () => { salvar(); renderBalcao(); });
 }
 
 /* ---------------- Mesas ---------------- */
@@ -1015,7 +1077,7 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
     estado.produtos = L.movimentarEstoque(estado.produtos, opcoes.itens, -1);
   }
   const venda = {
-    id: uid(), origem: opcoes.origem, mesa: opcoes.mesa || null,
+    id: uid(), origem: opcoes.origem, mesa: opcoes.mesa || null, balcao: opcoes.balcao || null,
     cliente: opcoes.cliente || '', observacao: opcoes.observacao || '',
     itens: JSON.parse(JSON.stringify(opcoes.itens)),
     subtotal: conta.subtotal, taxaServico: conta.taxaServico,
@@ -1047,7 +1109,7 @@ function mostrarConfirmacaoVenda(venda) {
   abrirModal('✅ Venda registrada', `
     <div class="confirmacaoVenda">
       <div class="confirmacaoTotal">${reais(venda.total)}</div>
-      <p class="muted">${venda.origem === 'mesa' ? 'Mesa ' + venda.mesa : 'Balcão'}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
+      <p class="muted">${venda.origem === 'mesa' ? 'Mesa ' + venda.mesa : 'Balcão' + (venda.balcao ? ' ' + venda.balcao : '')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
         · ${venda.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)<br>${esc(resumoPagamentos(venda))}</p>
     </div>
     <button class="btn verdeBtn bloco" id="confirmacaoNova">🛎️ Nova venda</button>
@@ -1069,7 +1131,7 @@ function htmlCupom(venda) {
       ${c.endereco ? `<div>${esc(c.endereco)}</div>` : ''}
       ${c.telefone ? `<div>${esc(c.telefone)}</div>` : ''}
       <div>${new Date(venda.fechadaEm).toLocaleString('pt-BR')}</div>
-      <div><strong>${venda.origem === 'mesa' ? 'MESA ' + venda.mesa : 'BALCÃO'}</strong>${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
+      <div><strong>${venda.origem === 'mesa' ? 'MESA ' + venda.mesa : 'BALCÃO' + (venda.balcao ? ' ' + venda.balcao : '')}</strong>${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
     </div>
     <hr>
     <table>
@@ -1116,7 +1178,7 @@ function imprimirCupom(venda) {
    imprimir cupom 80mm se quiser, ou cancelar devolvendo o estoque. */
 function mostrarDetalheVenda(venda) {
   if (!venda) return;
-  abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão') + ' · ' + reais(venda.total), `
+  abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão' + (venda.balcao ? ' ' + venda.balcao : '')) + ' · ' + reais(venda.total), `
     <p class="muted">${new Date(venda.fechadaEm).toLocaleString('pt-BR')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
       ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}</p>
     ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'un.'})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
@@ -1429,7 +1491,7 @@ function renderCaixa() {
       <h3>🧾 Vendas de ${esc(rotuloDia(data).toLowerCase())}</h3>
       ${rel.vendas.length ? rel.vendas.map(v => `
         <button class="vendaBotao" data-detalhe-venda="${v.id}">
-          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão'}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
+          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão' + (v.balcao ? ' ' + v.balcao : '')}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
             <br><span class="muted">${horaDe(v.fechadaEm)} · ${v.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns) · ${esc(resumoPagamentos(v))}</span></span>
           <strong>${reais(v.total)}</strong>
           <span class="muted">›</span>
@@ -1490,6 +1552,7 @@ function renderConfig() {
       <h3 style="margin-top:6px">🍻 Operação</h3>
       <div class="grade2">
         <div class="campo"><label>Quantidade de mesas</label><input id="cfgMesas" type="number" min="1" max="30" value="${c.quantidadeMesas}"></div>
+        <div class="campo"><label>Espaços no balcão (comandas)</label><input id="cfgBalcoes" type="number" min="1" max="12" value="${c.quantidadeBalcoes || 4}"></div>
         <div class="campo"><label>Taxa de serviço nas mesas (%)</label><input id="cfgTaxa" type="number" min="0" step="0.5" value="${c.taxaServicoPercentual}"></div>
       </div>
       <label class="check"><input type="checkbox" id="cfgEstoque" ${c.controlarEstoque ? 'checked' : ''}> Controlar estoque (baixa automática na venda)</label>
@@ -1497,7 +1560,7 @@ function renderConfig() {
     </div>
 
     <div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
-      <p class="muted">Entrando com a <strong>mesma conta</strong> no celular e no computador, tudo sincroniza sozinho: vendas, mesas, produtos e configurações. Sem internet, continua salvando no aparelho e envia quando a internet voltar — nada se perde.</p>
+      <p class="muted">Entrando com a <strong>mesma conta</strong> no celular e no computador, tudo sincroniza sozinho: vendas, mesas, comandas do balcão, produtos e configurações. Sem internet, continua salvando no aparelho e envia quando a internet voltar — nada se perde.</p>
       ${usuario ? `
         <p>Conectado como <strong>${esc(usuario.email || '')}</strong>.</p>
         <p class="muted">${syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.' :
@@ -1518,7 +1581,7 @@ function renderConfig() {
     </div>
 
     <div class="cartao"><h3>💾 Backup de segurança</h3>
-      <p class="muted">Baixe uma cópia de tudo (produtos, mesas, vendas e configurações) ou restaure de um arquivo de backup. Antes de aplicar dados vindos da nuvem, o sistema guarda sozinho a versão anterior neste aparelho.</p>
+      <p class="muted">Baixe uma cópia de tudo (produtos, mesas, comandas do balcão, vendas e configurações) ou restaure de um arquivo de backup. Antes de aplicar dados vindos da nuvem, o sistema guarda sozinho a versão anterior neste aparelho.</p>
       <div class="linha-flex">
         <button class="btn claro cresce" id="baixarBackup">⬇️ Baixar backup</button>
         <label class="btn claro cresce" style="text-align:center">⬆️ Restaurar backup
@@ -1544,6 +1607,7 @@ function renderConfig() {
     c.chavePix = document.getElementById('cfgPix').value.trim();
     c.cidadePix = document.getElementById('cfgCidade').value.trim() || 'Lauro de Freitas';
     c.quantidadeMesas = Math.max(1, Math.min(30, parseInt(document.getElementById('cfgMesas').value, 10) || 4));
+    c.quantidadeBalcoes = Math.max(1, Math.min(12, parseInt(document.getElementById('cfgBalcoes').value, 10) || 4));
     c.taxaServicoPercentual = Math.max(0, parseFloat(document.getElementById('cfgTaxa').value) || 0);
     c.controlarEstoque = document.getElementById('cfgEstoque').checked;
     salvar(); renderizarTudo(); toast('⚙️ Configurações salvas.');

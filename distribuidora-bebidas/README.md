@@ -6,8 +6,11 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
 
 ## O que faz
 
-- **🛎️ Balcão (recepção):** venda rápida para levar ou consumir no balcão,
-  por unidade ou caixa, com busca, filtro por categoria, quantidade,
+- **🛎️ Balcão (recepção):** 4 espaços/comandas de cliente (Balcão 1–4,
+  quantidade configurável), cada um com a conta separada igual às mesas:
+  seletor no topo mostrando livre/ocupado com total, trocar de cliente sem
+  perder o lançado, fechar/pagar só aquela comanda. Venda por unidade ou
+  caixa, com busca, filtro por categoria, quantidade,
   desconto e pagamento Pix / débito / crédito / dinheiro (com troco) ou misto
   (QR Pix no fechamento quando há chave configurada). Item lançado fica
   **marcado em amarelo no card** (✓ com a quantidade e botões −/+ no próprio
@@ -75,43 +78,23 @@ aparelho; em Config dá para baixar e restaurar backup em JSON.
 - `img/logo.svg` — emblema da Império das Bebidas (recriação fiel do
   emblema circular da fachada: caneca dourada com espuma em círculo
   vermelho/preto; o recorte da foto ficava distorcido em tamanho pequeno)
-- `img/fotos.js` — fotos reais dos produtos de exemplo (Wikimedia
-  Commons, reduzidas e embutidas como dataURL para não depender de
-  link externo; fontes abaixo)
+- `img/fotos.js` — foto real da embalagem de cada um dos 65 produtos
+  do catálogo (Brahma lata é Brahma, Heineken long neck é Heineken,
+  Coca-Cola 2L é Coca-Cola 2L, saco de carvão, saco de gelo etc.),
+  reduzidas e embutidas como dataURL para não depender de link externo
 - `tests/logic.test.mjs` — testes da lógica, do catálogo e do merge
   (`node tests/logic.test.mjs`)
 
-## Créditos das fotos de exemplo (Wikimedia Commons)
+## Fontes das fotos dos produtos
 
-Originais: `cerveja-lata` “Bavaria pilsener beer can” CC BY-SA 4.0 ·
-`cerveja-long-neck` “A33” CC BY-SA 3.0 · `refrigerante-lata`
-“Coca-cola 50cl can - Italia” CC BY-SA 3.0 · `refrigerante-2l`
-“Coca Light 2L Bottle” CC BY 3.0 · `agua-mineral` “Evian Bottle”
-CC BY-SA 4.0 · `energetico` “Red Bull in Israel” (recorte) CC0 ·
-`gelo` “Ice cube bag 02” CC BY-SA 4.0.
-
-Novas: `cerveja-garrafa` “Beer bottles 2018 G1” domínio público ·
-`cerveja-latas` “Beer cans” CC0 · `refrigerante-latas` “Soda Cans
-Pexels Breakingpic 3008” CC0 · `guarana-lata` “Lata de Guaraná
-Antarctica” CC BY-SA 4.0 · `fanta` “Fanta Orange Bottle” CC BY-SA 4.0 ·
-`sprite` “Sprite bottle Shenzhen China” CC0 · `pepsi` garrafa de Pepsi
-CC BY-SA 4.0 · `agua-com-gas` “San Pellegrino bottle for sparkling
-water” CC BY-SA 4.0 · `agua-coco` “Coconut water at restaurant in Ko
-Samui” CC BY-SA 4.0 · `suco` “Orange juice 1 edit1” domínio público ·
-`isotonico` “Gatorade Thirst Quencher” CC BY-SA 3.0 · `cachaca`
-“Cachaças BH MG” CC BY-SA 4.0 · `vodka` “Smirnoff Vodka bottle rear”
-CC BY-SA 4.0 · `whisky` “Bottle of whisky from the Scotch Malt Whisky
-Society” CC BY 2.0 · `gin` “Gin and tonic cocktail with wedge of lime”
-CC BY-SA 4.0 · `campari` “Bottle of Campari (United States)”
-CC BY-SA 4.0 · `aperol` “Aperol Spritz 2014a” CC BY-SA 4.0 · `vinho`
-“Bottle and glass of red wine” CC0 · `espumante` “Champagne flute and
-bottle” CC BY 2.0 · `carvao` “Wood charcoal” CC BY-SA 4.0 ·
-`sal-grosso` “Kosher Salt” CC BY-SA 3.0 · `descartavel` “Disposable
-plastic cup” CC BY-SA 4.0 · `limao` “Lemon - whole and split”
-CC BY-SA 4.0 · `amendoim` “Roasted peanuts in a bowl” CC0 · `castanha`
-“CASHEW NUTS” CC0 · `torresmo` “Torresmo a pururuca” CC BY-SA 4.0 ·
-`pipoca` “Popcorn 1” CC BY-SA 4.0 · `chips` “Chips in a bowl at a
-party” CC0 · `azeitona` “Jar of olives” CC BY 2.0 · `palmito` “Heart
-of palm” CC BY-SA 3.0 · `queijo-coalho` “Grilled Halloumi” CC BY 3.0
-(queijo grelhado, foto de categoria) · `linguica` “Sausages on a Grill”
-CC BY-SA 2.0 · `espetinho` espetinhos de carne na brasa CC BY-SA 4.0.
+Fotos de embalagem buscadas em catálogos de fabricantes, distribuidoras,
+mercados e lojas brasileiras (entre outros: Delivery Direto, Carrefour,
+Tenda Atacado, Arena Atacado, GoodBom, Bartender Store, Cesta Nobre,
+Cosmos/Bluesoft, Rappi, Pedra D'Água, Carbrica), conferidas visualmente
+uma a uma quanto a marca e formato, recortadas com fundo branco e
+reduzidas para no máximo 400px. Produtos genéricos sem marca no nome
+(cerveja lata, refrigerante lata/2L, energético, água, suco, cachaça,
+whisky, gin, vinho, espumante, gelo, carvão, petiscos) mostram uma
+embalagem real típica da categoria. O dono pode trocar qualquer foto
+pela câmera/galeria no cadastro do produto; a migração de fotos nunca
+sobrescreve foto colocada por ele.

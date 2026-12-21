@@ -246,7 +246,7 @@
         const m = METODOS.find(x => x.id === pg.metodo);
         return (m ? m.nome : pg.metodo) + ' ' + csvValor(pg.valor);
       }).join(' + ');
-      linhas.push([hora, csvCelula(v.cliente || ''), v.origem === 'mesa' ? 'Mesa ' + (v.mesa || '') : 'Balcão',
+      linhas.push([hora, csvCelula(v.cliente || ''), v.origem === 'mesa' ? 'Mesa ' + (v.mesa || '') : 'Balcão' + (v.balcao ? ' ' + v.balcao : ''),
         csvCelula(itens), csvCelula(pags), csvValor(v.total)].join(';'));
     }
     return linhas.join('\n');
@@ -295,47 +295,77 @@
   }
 
   /* ---- Fotos dos produtos ---- */
-  // Fotos reais (Wikimedia Commons) embutidas em img/fotos.js; a chave 'exemplo:<nome>' resolve para a dataURL.
+  // Foto real da embalagem de cada produto do catálogo, embutida em
+  // img/fotos.js; a chave 'exemplo:<chave-do-produto>' resolve para a dataURL.
+  // Os padrões abaixo servem para produto cadastrado pelo dono com nome
+  // parecido ganhar a foto da marca/formato certo.
   const FOTOS_EXEMPLOS = [
+    { padrao: /brahma.*(0[,.]0|sem\s*[aá]lcool|zero)/i, foto: 'exemplo:cerveja-sem-alcool' },
+    { padrao: /sem\s*[aá]lcool|0[,.]0%/i, foto: 'exemplo:cerveja-sem-alcool' },
+    { padrao: /brahma/i, foto: 'exemplo:brahma-lata' },
+    { padrao: /skol/i, foto: 'exemplo:skol-lata' },
+    { padrao: /itaipava/i, foto: 'exemplo:itaipava-lata' },
+    { padrao: /devassa/i, foto: 'exemplo:devassa-lata' },
+    { padrao: /amstel/i, foto: 'exemplo:amstel-lata' },
+    { padrao: /glacial/i, foto: 'exemplo:glacial-latao' },
+    { padrao: /heineken/i, foto: 'exemplo:heineken-long-neck' },
+    { padrao: /budweiser/i, foto: 'exemplo:budweiser-long-neck' },
+    { padrao: /corona/i, foto: 'exemplo:corona-long-neck' },
+    { padrao: /original.*600|600.*original/i, foto: 'exemplo:original-600' },
+    { padrao: /antarctica.*(litr|1\s*l)|litr[aã]o/i, foto: 'exemplo:antarctica-litrao' },
     { padrao: /long\s*neck/i, foto: 'exemplo:cerveja-long-neck' },
-    { padrao: /^cerveja lata/i, foto: 'exemplo:cerveja-lata' },
-    { padrao: /garrafa|litr[aã]o/i, foto: 'exemplo:cerveja-garrafa' },
-    { padrao: /cerveja|brahma|skol|itaipava|devassa|amstel|glacial|heineken|budweiser|corona/i, foto: 'exemplo:cerveja-latas' },
+    { padrao: /cerveja/i, foto: 'exemplo:cerveja-lata' },
+    { padrao: /coca.*2\s*l/i, foto: 'exemplo:coca-2l' },
+    { padrao: /coca/i, foto: 'exemplo:coca-lata' },
+    { padrao: /guaran[aá].*2\s*l/i, foto: 'exemplo:guarana-2l' },
     { padrao: /guaran[aá]/i, foto: 'exemplo:guarana-lata' },
-    { padrao: /fanta/i, foto: 'exemplo:fanta' },
-    { padrao: /sprite/i, foto: 'exemplo:sprite' },
-    { padrao: /pepsi/i, foto: 'exemplo:pepsi' },
-    { padrao: /coca|refrigerante.*2\s*l/i, foto: 'exemplo:refrigerante-2l' },
-    { padrao: /refrigerante/i, foto: 'exemplo:refrigerante-latas' },
-    { padrao: /coco/i, foto: 'exemplo:agua-coco' },
-    { padrao: /com\s*g[aá]s|h2oh/i, foto: 'exemplo:agua-com-gas' },
-    { padrao: /[aá]gua/i, foto: 'exemplo:agua-mineral' },
-    { padrao: /suco/i, foto: 'exemplo:suco' },
+    { padrao: /fanta/i, foto: 'exemplo:fanta-2l' },
+    { padrao: /sprite/i, foto: 'exemplo:sprite-2l' },
+    { padrao: /pepsi/i, foto: 'exemplo:pepsi-2l' },
+    { padrao: /refrigerante.*2\s*l/i, foto: 'exemplo:refrigerante-2l' },
+    { padrao: /refrigerante/i, foto: 'exemplo:refrigerante-lata' },
+    { padrao: /h2oh/i, foto: 'exemplo:h2oh' },
+    { padrao: /[aá]gua.*coco|coco/i, foto: 'exemplo:agua-coco' },
+    { padrao: /[aá]gua.*com\s*g[aá]s/i, foto: 'exemplo:agua-com-gas' },
+    { padrao: /[aá]gua.*1[,.]5/i, foto: 'exemplo:agua-15l' },
+    { padrao: /[aá]gua/i, foto: 'exemplo:agua-500' },
+    { padrao: /suco.*lata/i, foto: 'exemplo:suco-lata' },
+    { padrao: /suco/i, foto: 'exemplo:suco-caixinha' },
+    { padrao: /monster/i, foto: 'exemplo:monster' },
+    { padrao: /red\s*bull/i, foto: 'exemplo:red-bull' },
+    { padrao: /\btnt\b/i, foto: 'exemplo:tnt' },
     { padrao: /isot/i, foto: 'exemplo:isotonico' },
-    { padrao: /energ|monster|red\s*bull|tnt/i, foto: 'exemplo:energetico' },
+    { padrao: /energ/i, foto: 'exemplo:energetico' },
     { padrao: /cacha/i, foto: 'exemplo:cachaca' },
-    { padrao: /vodka/i, foto: 'exemplo:vodka' },
+    { padrao: /vodka|smirnoff/i, foto: 'exemplo:vodka' },
     { padrao: /whisky|whiskey/i, foto: 'exemplo:whisky' },
     { padrao: /\bgin\b/i, foto: 'exemplo:gin' },
     { padrao: /campari/i, foto: 'exemplo:campari' },
     { padrao: /aperol/i, foto: 'exemplo:aperol' },
     { padrao: /espumante|champagne/i, foto: 'exemplo:espumante' },
     { padrao: /vinho/i, foto: 'exemplo:vinho' },
-    { padrao: /carv[aã]o|acendedor/i, foto: 'exemplo:carvao' },
-    { padrao: /gelo/i, foto: 'exemplo:gelo' },
+    { padrao: /carv[aã]o.*5\s*kg/i, foto: 'exemplo:carvao-5kg' },
+    { padrao: /carv[aã]o/i, foto: 'exemplo:carvao-3kg' },
+    { padrao: /acendedor/i, foto: 'exemplo:acendedor' },
+    { padrao: /gelo.*barra/i, foto: 'exemplo:gelo-barra' },
+    { padrao: /gelo.*(sabor|coco|drink)/i, foto: 'exemplo:gelo-saborizado' },
+    { padrao: /gelo/i, foto: 'exemplo:gelo-5kg' },
     { padrao: /sal\s*grosso/i, foto: 'exemplo:sal-grosso' },
-    { padrao: /copo|guardanapo|descart/i, foto: 'exemplo:descartavel' },
+    { padrao: /espeto.*bambu|bambu/i, foto: 'exemplo:espeto-bambu' },
+    { padrao: /copo/i, foto: 'exemplo:copo-descartavel' },
+    { padrao: /guardanapo/i, foto: 'exemplo:guardanapo' },
     { padrao: /lim[aã]o/i, foto: 'exemplo:limao' },
-    { padrao: /amendoim/i, foto: 'exemplo:amendoim' },
-    { padrao: /castanha/i, foto: 'exemplo:castanha' },
+    { padrao: /amendoim.*japon/i, foto: 'exemplo:amendoim-japones' },
+    { padrao: /amendoim/i, foto: 'exemplo:amendoim-torrado' },
+    { padrao: /castanha/i, foto: 'exemplo:castanha-caju' },
     { padrao: /torresmo/i, foto: 'exemplo:torresmo' },
     { padrao: /pipoca/i, foto: 'exemplo:pipoca' },
-    { padrao: /chips|salgadinho|batata/i, foto: 'exemplo:chips' },
+    { padrao: /chips|salgadinho|batata/i, foto: 'exemplo:batata-chips' },
     { padrao: /azeitona/i, foto: 'exemplo:azeitona' },
     { padrao: /palmito/i, foto: 'exemplo:palmito' },
     { padrao: /queijo\s*coalho/i, foto: 'exemplo:queijo-coalho' },
-    { padrao: /lingui/i, foto: 'exemplo:linguica' },
-    { padrao: /espet/i, foto: 'exemplo:espetinho' },
+    { padrao: /lingui/i, foto: 'exemplo:linguica-calabresa' },
+    { padrao: /espet/i, foto: 'exemplo:espetinho-congelado' },
   ];
 
   function fotoDoExemplo(nome) {
@@ -353,18 +383,25 @@
       || /^exemplo:[\w-]+$/i.test(f);
   }
 
-  /* Migração: produtos de exemplo ainda sem foto ganham a foto da categoria.
-     Não sobrescreve foto colocada pelo dono, não mexe em preço/estoque/nome,
-     não ressuscita exemplo apagado (só altera quem já está na lista) e respeita
-     quem removeu a foto de propósito (fotoRemovida). Retorna { produtos, alterados }. */
+  /* Migração das fotos: produto do catálogo ganha a foto real da própria
+     embalagem (exemplo:<chave>), trocando a foto genérica de categoria das
+     versões anteriores. Não sobrescreve foto colocada pelo dono (dataURL ou
+     URL), respeita foto removida de propósito (fotoRemovida), não mexe em
+     preço/estoque/nome e não ressuscita apagado (só altera quem já está na
+     lista). Retorna { produtos, alterados }. */
   function aplicarFotosExemplos(produtos) {
+    const fotoPorChave = new Map(CATALOGO_EXEMPLOS.map(i => [i.chave, i.foto]));
+    const fotoPorNome = new Map(CATALOGO_EXEMPLOS.map(i => [normalizarNome(i.nome), i.foto]));
     let alterados = 0;
     const novos = (produtos || []).map(p => {
-      if (!p || p.foto || p.fotoRemovida) return p;
-      const ehExemplo = p.exemplo === true || /\(exemplo\)\s*$/i.test(p.nome || '');
+      if (!p || p.fotoRemovida) return p;
+      const ehExemplo = p.exemplo === true || p.chaveExemplo || /\(exemplo\)\s*$/i.test(p.nome || '');
       if (!ehExemplo) return p;
-      const foto = fotoDoExemplo(p.nome);
-      if (!foto) return p;
+      if (p.foto && !/^exemplo:/i.test(p.foto)) return p; // foto do dono: não toca
+      const foto = (p.chaveExemplo && fotoPorChave.get(p.chaveExemplo))
+        || fotoPorNome.get(normalizarNome(p.nome))
+        || fotoDoExemplo(p.nome);
+      if (!foto || foto === p.foto) return p;
       alterados++;
       return { ...p, foto };
     });
@@ -376,38 +413,38 @@
   const CATALOGO_BRUTO = [
     ['cerveja-lata', 'Cerveja lata 350ml', 'Cervejas', 600, 6600, 12, 240, 'exemplo:cerveja-lata', 0],
     ['cerveja-long-neck', 'Cerveja long neck', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 0],
-    ['brahma-lata', 'Brahma lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['skol-lata', 'Skol lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['itaipava-lata', 'Itaipava lata 350ml', 'Cervejas', 500, 10200, 24, 240, 'exemplo:cerveja-latas', 1],
-    ['devassa-lata', 'Devassa lata 350ml', 'Cervejas', 550, 11400, 24, 180, 'exemplo:cerveja-latas', 1],
-    ['amstel-lata', 'Amstel lata 350ml', 'Cervejas', 600, 12600, 24, 180, 'exemplo:cerveja-latas', 1],
-    ['glacial-latao', 'Glacial latão 473ml', 'Cervejas', 650, 7200, 12, 180, 'exemplo:cerveja-latas', 1],
-    ['heineken-long-neck', 'Heineken long neck 330ml', 'Cervejas', 1100, 11400, 12, 120, 'exemplo:cerveja-long-neck', 1],
-    ['budweiser-long-neck', 'Budweiser long neck 330ml', 'Cervejas', 900, 9600, 12, 120, 'exemplo:cerveja-long-neck', 1],
-    ['corona-long-neck', 'Corona long neck 355ml', 'Cervejas', 1200, 12600, 12, 72, 'exemplo:cerveja-long-neck', 1],
-    ['original-600', 'Original garrafa 600ml', 'Cervejas', 1300, 28800, 24, 96, 'exemplo:cerveja-garrafa', 1],
-    ['antarctica-litrao', 'Antarctica litrão 1L', 'Cervejas', 1400, 15000, 12, 60, 'exemplo:cerveja-garrafa', 1],
-    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml', 'Cervejas', 700, 7200, 12, 60, 'exemplo:cerveja-latas', 1],
+    ['brahma-lata', 'Brahma lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:brahma-lata', 1],
+    ['skol-lata', 'Skol lata 350ml', 'Cervejas', 550, 11400, 24, 240, 'exemplo:skol-lata', 1],
+    ['itaipava-lata', 'Itaipava lata 350ml', 'Cervejas', 500, 10200, 24, 240, 'exemplo:itaipava-lata', 1],
+    ['devassa-lata', 'Devassa lata 350ml', 'Cervejas', 550, 11400, 24, 180, 'exemplo:devassa-lata', 1],
+    ['amstel-lata', 'Amstel lata 350ml', 'Cervejas', 600, 12600, 24, 180, 'exemplo:amstel-lata', 1],
+    ['glacial-latao', 'Glacial latão 473ml', 'Cervejas', 650, 7200, 12, 180, 'exemplo:glacial-latao', 1],
+    ['heineken-long-neck', 'Heineken long neck 330ml', 'Cervejas', 1100, 11400, 12, 120, 'exemplo:heineken-long-neck', 1],
+    ['budweiser-long-neck', 'Budweiser long neck 330ml', 'Cervejas', 900, 9600, 12, 120, 'exemplo:budweiser-long-neck', 1],
+    ['corona-long-neck', 'Corona long neck 355ml', 'Cervejas', 1200, 12600, 12, 72, 'exemplo:corona-long-neck', 1],
+    ['original-600', 'Original garrafa 600ml', 'Cervejas', 1300, 28800, 24, 96, 'exemplo:original-600', 1],
+    ['antarctica-litrao', 'Antarctica litrão 1L', 'Cervejas', 1400, 15000, 12, 60, 'exemplo:antarctica-litrao', 1],
+    ['cerveja-sem-alcool', 'Cerveja sem álcool lata 350ml', 'Cervejas', 700, 7200, 12, 60, 'exemplo:cerveja-sem-alcool', 1],
     ['refrigerante-lata', 'Refrigerante lata 350ml', 'Refrigerantes', 500, 5400, 12, 120, 'exemplo:refrigerante-lata', 0],
     ['refrigerante-2l', 'Refrigerante 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:refrigerante-2l', 0],
-    ['coca-lata', 'Coca-Cola lata 350ml', 'Refrigerantes', 600, 6600, 12, 180, 'exemplo:refrigerante-lata', 1],
-    ['coca-2l', 'Coca-Cola 2L', 'Refrigerantes', 1400, 7800, 6, 60, 'exemplo:refrigerante-2l', 1],
+    ['coca-lata', 'Coca-Cola lata 350ml', 'Refrigerantes', 600, 6600, 12, 180, 'exemplo:coca-lata', 1],
+    ['coca-2l', 'Coca-Cola 2L', 'Refrigerantes', 1400, 7800, 6, 60, 'exemplo:coca-2l', 1],
     ['guarana-lata', 'Guaraná Antarctica lata 350ml', 'Refrigerantes', 550, 6000, 12, 180, 'exemplo:guarana-lata', 1],
-    ['guarana-2l', 'Guaraná Antarctica 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:guarana-lata', 1],
-    ['fanta-2l', 'Fanta Laranja 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:fanta', 1],
-    ['sprite-2l', 'Sprite 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:sprite', 1],
-    ['pepsi-2l', 'Pepsi 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:pepsi', 1],
-    ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-mineral', 0],
-    ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-mineral', 1],
+    ['guarana-2l', 'Guaraná Antarctica 2L', 'Refrigerantes', 1200, 6600, 6, 60, 'exemplo:guarana-2l', 1],
+    ['fanta-2l', 'Fanta Laranja 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:fanta-2l', 1],
+    ['sprite-2l', 'Sprite 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:sprite-2l', 1],
+    ['pepsi-2l', 'Pepsi 2L', 'Refrigerantes', 1200, 6600, 6, 48, 'exemplo:pepsi-2l', 1],
+    ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-500', 0],
+    ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-15l', 1],
     ['agua-com-gas', 'Água com gás 500ml', 'Água e sucos', 400, 4200, 12, 72, 'exemplo:agua-com-gas', 1],
     ['agua-coco', 'Água de coco 1L', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
-    ['h2oh', 'H2OH 500ml', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:agua-com-gas', 1],
-    ['suco-caixinha', 'Suco de caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco', 1],
-    ['suco-lata', 'Suco lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco', 1],
+    ['h2oh', 'H2OH 500ml', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:h2oh', 1],
+    ['suco-caixinha', 'Suco de caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco-caixinha', 1],
+    ['suco-lata', 'Suco lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco-lata', 1],
     ['energetico', 'Energético lata', 'Energéticos', 1000, 10800, 12, 60, 'exemplo:energetico', 0],
-    ['monster', 'Monster 473ml', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:energetico', 1],
-    ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:energetico', 1],
-    ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 60, 'exemplo:energetico', 1],
+    ['monster', 'Monster 473ml', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:monster', 1],
+    ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:red-bull', 1],
+    ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 60, 'exemplo:tnt', 1],
     ['isotonico', 'Isotônico 500ml', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
     ['cachaca', 'Cachaça 1L', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
     ['vodka', 'Vodka Smirnoff 998ml', 'Destilados e vinhos', 4500, 50400, 12, 24, 'exemplo:vodka', 1],
@@ -417,28 +454,28 @@
     ['aperol', 'Aperol 750ml', 'Destilados e vinhos', 7000, 0, 1, 12, 'exemplo:aperol', 1],
     ['vinho', 'Vinho tinto suave 750ml', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
     ['espumante', 'Espumante 750ml', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
-    ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo', 0],
-    ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo', 1],
-    ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo', 1],
-    ['carvao-3kg', 'Carvão 3kg', 'Gelo e churrasco', 2000, 0, 1, 40, 'exemplo:carvao', 1],
-    ['carvao-5kg', 'Carvão 5kg', 'Gelo e churrasco', 3000, 0, 1, 30, 'exemplo:carvao', 1],
-    ['acendedor', 'Acendedor de churrasqueira', 'Gelo e churrasco', 1000, 0, 1, 30, 'exemplo:carvao', 1],
+    ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo-5kg', 0],
+    ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo-barra', 1],
+    ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo-saborizado', 1],
+    ['carvao-3kg', 'Carvão 3kg', 'Gelo e churrasco', 2000, 0, 1, 40, 'exemplo:carvao-3kg', 1],
+    ['carvao-5kg', 'Carvão 5kg', 'Gelo e churrasco', 3000, 0, 1, 30, 'exemplo:carvao-5kg', 1],
+    ['acendedor', 'Acendedor de churrasqueira', 'Gelo e churrasco', 1000, 0, 1, 30, 'exemplo:acendedor', 1],
     ['sal-grosso', 'Sal grosso 1kg', 'Gelo e churrasco', 600, 0, 1, 30, 'exemplo:sal-grosso', 1],
-    ['espeto-bambu', 'Espeto de bambu pacote', 'Gelo e churrasco', 800, 0, 1, 30, 'exemplo:espetinho', 1],
-    ['copo-descartavel', 'Copo descartável pacote c/ 100', 'Gelo e churrasco', 1200, 0, 1, 25, 'exemplo:descartavel', 1],
-    ['guardanapo', 'Guardanapo pacote', 'Gelo e churrasco', 500, 0, 1, 30, 'exemplo:descartavel', 1],
+    ['espeto-bambu', 'Espeto de bambu pacote', 'Gelo e churrasco', 800, 0, 1, 30, 'exemplo:espeto-bambu', 1],
+    ['copo-descartavel', 'Copo descartável pacote c/ 100', 'Gelo e churrasco', 1200, 0, 1, 25, 'exemplo:copo-descartavel', 1],
+    ['guardanapo', 'Guardanapo pacote', 'Gelo e churrasco', 500, 0, 1, 30, 'exemplo:guardanapo', 1],
     ['limao', 'Limão 1kg', 'Gelo e churrasco', 800, 0, 1, 20, 'exemplo:limao', 1],
-    ['amendoim-japones', 'Amendoim japonês pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:amendoim', 1],
-    ['amendoim-torrado', 'Amendoim torrado pacote', 'Petiscos', 700, 7200, 12, 60, 'exemplo:amendoim', 1],
-    ['castanha-caju', 'Castanha de caju pacote', 'Petiscos', 2000, 0, 1, 30, 'exemplo:castanha', 1],
+    ['amendoim-japones', 'Amendoim japonês pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:amendoim-japones', 1],
+    ['amendoim-torrado', 'Amendoim torrado pacote', 'Petiscos', 700, 7200, 12, 60, 'exemplo:amendoim-torrado', 1],
+    ['castanha-caju', 'Castanha de caju pacote', 'Petiscos', 2000, 0, 1, 30, 'exemplo:castanha-caju', 1],
     ['torresmo', 'Torresmo pacote', 'Petiscos', 1200, 0, 1, 30, 'exemplo:torresmo', 1],
     ['pipoca', 'Pipoca de micro-ondas', 'Petiscos', 600, 6000, 12, 48, 'exemplo:pipoca', 1],
-    ['batata-chips', 'Batata chips pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:chips', 1],
+    ['batata-chips', 'Batata chips pacote', 'Petiscos', 800, 8400, 12, 60, 'exemplo:batata-chips', 1],
     ['azeitona', 'Azeitona pote', 'Petiscos', 1500, 0, 1, 24, 'exemplo:azeitona', 1],
     ['palmito', 'Palmito pote', 'Petiscos', 2200, 0, 1, 18, 'exemplo:palmito', 1],
     ['queijo-coalho', 'Queijo coalho pacote', 'Petiscos', 2800, 0, 1, 20, 'exemplo:queijo-coalho', 1],
-    ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica', 1],
-    ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho', 1],
+    ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica-calabresa', 1],
+    ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho-congelado', 1],
   ];
   const CATALOGO_EXEMPLOS = CATALOGO_BRUTO.map(([chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo]) => ({
     chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo: !!novo,
@@ -549,10 +586,12 @@
     const temProdutos = Array.isArray(estado.produtos) && estado.produtos.length > 0;
     const temVendas = Array.isArray(estado.vendas) && estado.vendas.length > 0;
     const temMesas = estado.mesas && Object.keys(estado.mesas).length > 0;
+    const temBalcoes = estado.balcoes && Object.keys(estado.balcoes).length > 0;
     const temApagados = estado.apagados && (
       Object.keys(estado.apagados.produtos || {}).length > 0 ||
-      Object.keys(estado.apagados.mesas || {}).length > 0);
-    return !temProdutos && !temVendas && !temMesas && !temApagados;
+      Object.keys(estado.apagados.mesas || {}).length > 0 ||
+      Object.keys(estado.apagados.balcoes || {}).length > 0);
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temApagados;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -566,6 +605,7 @@
     const apagados = {
       produtos: unirApagados(local.apagados && local.apagados.produtos, remoto.apagados && remoto.apagados.produtos),
       mesas: unirApagados(local.apagados && local.apagados.mesas, remoto.apagados && remoto.apagados.mesas),
+      balcoes: unirApagados(local.apagados && local.apagados.balcoes, remoto.apagados && remoto.apagados.balcoes),
     };
     const produtos = mesclarLista(local.produtos, remoto.produtos, tsLocal, tsRemoto,
       apagados.produtos, ['updatedAt', 'atualizadoEm']);
@@ -573,18 +613,26 @@
       ['updatedAt', 'canceladaEm', 'fechadaEm'],
       (novo, atual) => !!novo.cancelada && !atual.cancelada);
     vendas.sort((a, b) => String(b.fechadaEm || '').localeCompare(String(a.fechadaEm || '')));
-    const mesas = {};
-    const numeros = new Set([...Object.keys(local.mesas || {}), ...Object.keys(remoto.mesas || {})]);
-    for (const n of numeros) {
-      const ml = (local.mesas || {})[n];
-      const mr = (remoto.mesas || {})[n];
-      const tl = ml ? tsDe(ml, ['atualizadoEm', 'abertaEm'], tsLocal) : -1;
-      const tr = mr ? tsDe(mr, ['atualizadoEm', 'abertaEm'], tsRemoto) : -1;
-      const escolhida = tl >= tr ? ml : mr;
-      const tsEscolhida = Math.max(tl, tr);
-      const apagadaEm = apagados.mesas[n] ? Date.parse(apagados.mesas[n]) : 0;
-      if (escolhida && !(apagadaEm && apagadaEm >= tsEscolhida)) mesas[n] = escolhida;
-    }
+    // Contas abertas por número (mesas e comandas do balcão): cada número
+    // é uma conta separada; a edição mais nova de cada uma vence e conta
+    // fechada/cancelada (apagados) não ressuscita.
+    const mesclarContas = (contasLocal, contasRemoto, apagadas) => {
+      const saida = {};
+      const numeros = new Set([...Object.keys(contasLocal || {}), ...Object.keys(contasRemoto || {})]);
+      for (const n of numeros) {
+        const cl = (contasLocal || {})[n];
+        const cr = (contasRemoto || {})[n];
+        const tl = cl ? tsDe(cl, ['atualizadoEm', 'abertaEm'], tsLocal) : -1;
+        const tr = cr ? tsDe(cr, ['atualizadoEm', 'abertaEm'], tsRemoto) : -1;
+        const escolhida = tl >= tr ? cl : cr;
+        const tsEscolhida = Math.max(tl, tr);
+        const apagadaEm = apagadas[n] ? Date.parse(apagadas[n]) : 0;
+        if (escolhida && !(apagadaEm && apagadaEm >= tsEscolhida)) saida[n] = escolhida;
+      }
+      return saida;
+    };
+    const mesas = mesclarContas(local.mesas, remoto.mesas, apagados.mesas);
+    const balcoes = mesclarContas(local.balcoes, remoto.balcoes, apagados.balcoes);
     const cfgLocalTs = tsDe(local, ['configAtualizadoEm'], tsLocal);
     const cfgRemotoTs = tsDe(remoto, ['configAtualizadoEm'], tsRemoto);
     const config = cfgLocalTs >= cfgRemotoTs ? (local.config || {}) : (remoto.config || {});
@@ -592,7 +640,7 @@
       ...local,
       config,
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
-      produtos, mesas, vendas, apagados,
+      produtos, mesas, balcoes, vendas, apagados,
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
     };

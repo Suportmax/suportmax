@@ -415,7 +415,7 @@ input::placeholder { color: #8f887a; }
 
 /* Ajustes finos: sticky funcionando e cards ainda mais baixos */
 html, body { overflow-x: clip; }
-.gradeCompacta .fotoGrade { height: 44px; }
+.gradeCompacta .fotoGrade { height: 64px; }
 .gradeCompacta .produtoPrincipal { padding: 6px; }
 .gradeCompacta .precos { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 5px; }
 .gradeCompacta .precoCx { font-size: 11px; }
@@ -444,4 +444,24 @@ html, body { overflow-x: clip; }
   #listaProdutos .vendaLinha { grid-template-rows: auto; }
   #listaProdutos .fotoMini { grid-row: 1; }
   #listaProdutos .vendaLinha .btn { grid-row: 1; }
+}
+
+/* Comandas do balcão (Balcão 1..4): seletor sempre visível no topo */
+.seletorBalcoes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 4px 0 12px; }
+.comandaBalcao {
+  min-height: 58px; border-radius: 12px; border: 2px solid #4a4a4a; background: #1a1a1a;
+  color: #f5f5f5; padding: 7px 6px; text-align: center; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+.comandaBalcao strong { font-size: 15px; line-height: 1.1; }
+.comandaBalcao small { font-size: 11.5px; line-height: 1.25; color: #bdbdbd; overflow-wrap: anywhere; }
+.comandaBalcao.ocupada { border-color: #ffc400; }
+.comandaBalcao.ocupada small { color: #ffc400; font-weight: 700; }
+.comandaBalcao.sel { background: #ffc400; border-color: #ffc400; color: #111; }
+.comandaBalcao.sel small { color: #111; font-weight: 800; }
+@media (max-width: 560px) {
+  .seletorBalcoes { gap: 6px; }
+  .comandaBalcao { min-height: 54px; padding: 6px 3px; }
+  .comandaBalcao strong { font-size: 13.5px; }
+  .comandaBalcao small { font-size: 10.5px; }
 }

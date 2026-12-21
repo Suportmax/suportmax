@@ -116,6 +116,30 @@ teste('migração põe foto nos exemplos sem sobrescrever edição', () => {
   assert.equal(L.aplicarFotosExemplos(novos).alterados, 0);
 });
 
+teste('migração troca foto genérica pela foto real da marca, sem tocar na do dono', () => {
+  const produtos = [
+    { id: 'a', chaveExemplo: 'brahma-lata', nome: 'Brahma lata 350ml', exemplo: true, foto: 'exemplo:cerveja-latas', precoUnidade: 999, estoque: 7 },
+    { id: 'b', chaveExemplo: 'coca-2l', nome: 'Coca-Cola 2L', exemplo: true, foto: 'exemplo:refrigerante-2l' },
+    { id: 'c', chaveExemplo: 'skol-lata', nome: 'Skol lata 350ml', exemplo: true, foto: 'https://exemplo.com/minha-foto.jpg' },
+    { id: 'd', chaveExemplo: 'gelo-5kg', nome: 'Gelo 5kg', exemplo: true, foto: 'exemplo:gelo', fotoRemovida: true },
+    { id: 'e', nome: 'Heineken long neck 330ml', exemplo: true, foto: 'exemplo:cerveja-long-neck' },
+  ];
+  const { produtos: novos, alterados } = L.aplicarFotosExemplos(produtos);
+  assert.equal(alterados, 3);
+  assert.equal(novos[0].foto, 'exemplo:brahma-lata');
+  assert.equal(novos[0].precoUnidade, 999); // preço/estoque editados preservados
+  assert.equal(novos[0].estoque, 7);
+  assert.equal(novos[1].foto, 'exemplo:coca-2l');
+  assert.equal(novos[2].foto, 'https://exemplo.com/minha-foto.jpg'); // foto do dono intacta
+  assert.equal(novos[3].foto, 'exemplo:gelo'); // remoção de propósito é respeitada
+  assert.equal(novos[4].foto, 'exemplo:heineken-long-neck'); // sem chave, casa pelo nome
+  assert.equal(L.aplicarFotosExemplos(novos).alterados, 0); // idempotente
+  // cada produto do catálogo tem a foto da própria embalagem, sem repetir
+  const fotos = L.CATALOGO_EXEMPLOS.map(p => p.foto);
+  assert.equal(new Set(fotos).size, 65);
+  for (const p of L.CATALOGO_EXEMPLOS) assert.equal(p.foto, 'exemplo:' + p.chave, p.nome);
+});
+
 teste('fotoValida aceita dataURL, URL e arquivo do sistema', () => {
   assert.ok(L.fotoValida('data:image/jpeg;base64,/9j/abc'));
   assert.ok(L.fotoValida('https://exemplo.com/foto.jpg'));
@@ -195,6 +219,42 @@ teste('merge: venda no celular + mesa no computador ficam as duas', () => {
   const m2 = L.mesclarEstados(computador, celular); // ordem não importa
   assert.equal(m2.vendas.length, 1);
   assert.equal(m2.mesas[2].nome, 'João');
+});
+
+teste('merge: comandas do balcão separadas, fechar uma não apaga a outra', () => {
+  const celular = estadoBase({
+    balcoes: {
+      1: { nome: 'Ana', abertaEm: '2026-12-20T11:00:00Z', atualizadoEm: '2026-12-20T11:00:00Z', itens: [{ produtoId: 'p1', quantidade: 2 }] },
+      2: { nome: 'Beto', abertaEm: '2026-12-20T11:01:00Z', atualizadoEm: '2026-12-20T11:01:00Z', itens: [{ produtoId: 'p2', quantidade: 1 }] },
+    },
+    atualizadoEm: '2026-12-20T11:01:00Z',
+  });
+  const computador = estadoBase({
+    balcoes: {
+      3: { nome: 'Caio', abertaEm: '2026-12-20T11:02:00Z', atualizadoEm: '2026-12-20T11:02:00Z', itens: [{ produtoId: 'p1', quantidade: 5 }] },
+    },
+    atualizadoEm: '2026-12-20T11:02:00Z',
+  });
+  const m = L.mesclarEstados(celular, computador);
+  assert.equal(m.balcoes[1].nome, 'Ana');
+  assert.equal(m.balcoes[2].nome, 'Beto');
+  assert.equal(m.balcoes[3].nome, 'Caio');
+  // Balcão 1 fechado no computador (apagado depois): não ressuscita, 2 e 3 ficam
+  const fechou = estadoBase({
+    balcoes: { 2: celular.balcoes[2], 3: computador.balcoes[3] },
+    apagados: { produtos: {}, mesas: {}, balcoes: { 1: '2026-12-20T11:10:00Z' } },
+    atualizadoEm: '2026-12-20T11:10:00Z',
+  });
+  const m2 = L.mesclarEstados(celular, fechou);
+  assert.equal(m2.balcoes[1], undefined);
+  assert.equal(m2.balcoes[2].nome, 'Beto');
+  assert.equal(m2.balcoes[3].nome, 'Caio');
+  // edição mais nova da mesma comanda vence
+  const editou = estadoBase({
+    balcoes: { 2: { nome: 'Beto', abertaEm: '2026-12-20T11:01:00Z', atualizadoEm: '2026-12-20T11:20:00Z', itens: [{ produtoId: 'p2', quantidade: 4 }] } },
+    atualizadoEm: '2026-12-20T11:20:00Z',
+  });
+  assert.equal(L.mesclarEstados(celular, editou).balcoes[2].itens[0].quantidade, 4);
 });
 
 teste('merge: produto apagado num aparelho não volta; edição mais nova vence', () => {
