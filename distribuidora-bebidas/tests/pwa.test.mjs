@@ -16,7 +16,8 @@ teste('manifest do app Império das Bebidas, escopo só desta pasta', () => {
   assert.equal(manifest.start_url, '/suportmax/distribuidora-bebidas/');
   assert.equal(manifest.theme_color, '#000000');
   assert.ok(manifest.icons.length >= 3);
-  assert.ok(manifest.icons.every(i => i.src === 'img/icone-caneca.svg'), 'ícone do app é a caneca do logo');
+  assert.ok(manifest.icons.some(i => i.src === 'img/icone-caneca.svg'), 'ícone do app é a caneca do logo');
+  assert.ok(manifest.icons.filter(i => i.type === 'image/png').every(i => i.src.startsWith('data:image/png;base64,')), 'PNG da caneca embutido');
   assert.ok(manifest.icons.some(i => i.sizes === '192x192'));
   assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'maskable'));
 });
@@ -42,7 +43,7 @@ teste('página liga manifest, versão e faixa de atualização', () => {
   const html = ler('index.html');
   assert.ok(html.includes('rel="manifest"'));
   assert.ok(html.includes('rel="icon" type="image/svg+xml" sizes="any" href="img/icone-caneca.svg"'), 'favicon é a caneca');
-  assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="img/icone-caneca.svg"'), 'ícone do iPhone é a caneca');
+  assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,'), 'ícone do iPhone é a caneca em PNG');
   assert.ok(html.includes('src="versao.js"'));
   assert.ok(html.includes('id="avisoAtualizacao"'));
   assert.ok(html.includes('id="btnAtualizarAgora"'));
