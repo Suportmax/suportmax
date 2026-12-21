@@ -6,7 +6,7 @@
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.21-97cedf87';
+const VERSAO_APP = '2026.12.21-3e50aea6';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
 const ESCOPO = new URL(self.registration.scope).pathname;
 
@@ -19,7 +19,7 @@ const ARQUIVOS_APP = [
   'versao.js',
   'manifest.webmanifest',
   'img/fotos.js',
-  'img/logo.svg',
+  'img/logo.svg', 'img/icone-caneca.svg',
   'vendor/supabase.js',
   'vendor/qrcode.min.js'
 ];

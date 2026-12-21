@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const pasta = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arquivos = [
   'index.html', 'styles.css', 'app.js', 'logic.js',
-  'manifest.webmanifest', 'img/fotos.js', 'img/logo.svg',
+  'manifest.webmanifest', 'img/fotos.js', 'img/logo.svg', 'img/icone-caneca.svg',
   'vendor/supabase.js', 'vendor/qrcode.min.js'
 ];
 

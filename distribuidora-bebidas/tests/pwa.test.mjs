@@ -15,7 +15,10 @@ teste('manifest do app Império das Bebidas, escopo só desta pasta', () => {
   assert.equal(manifest.scope, '/suportmax/distribuidora-bebidas/');
   assert.equal(manifest.start_url, '/suportmax/distribuidora-bebidas/');
   assert.equal(manifest.theme_color, '#000000');
-  assert.ok(manifest.icons.length >= 1);
+  assert.ok(manifest.icons.length >= 3);
+  assert.ok(manifest.icons.every(i => i.src === 'img/icone-caneca.svg'), 'ícone do app é a caneca do logo');
+  assert.ok(manifest.icons.some(i => i.sizes === '192x192'));
+  assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'maskable'));
 });
 
 teste('versão do versao.js é a mesma do service worker', () => {
@@ -27,7 +30,7 @@ teste('versão do versao.js é a mesma do service worker', () => {
 
 teste('service worker guarda o app e nunca cacheia Supabase/dados', () => {
   const sw = ler('sw.js');
-  for (const arquivo of ['index.html', 'app.js', 'logic.js', 'styles.css', 'versao.js', 'img/fotos.js', 'img/logo.svg', 'vendor/supabase.js', 'vendor/qrcode.min.js']) {
+  for (const arquivo of ['index.html', 'app.js', 'logic.js', 'styles.css', 'versao.js', 'img/fotos.js', 'img/logo.svg', 'img/icone-caneca.svg', 'vendor/supabase.js', 'vendor/qrcode.min.js']) {
     assert.ok(sw.includes("'" + arquivo + "'"), arquivo + ' no cache do app');
   }
   assert.ok(!sw.includes('supabase.co'), 'sem cache de Supabase/Auth/dados');
@@ -38,6 +41,8 @@ teste('service worker guarda o app e nunca cacheia Supabase/dados', () => {
 teste('página liga manifest, versão e faixa de atualização', () => {
   const html = ler('index.html');
   assert.ok(html.includes('rel="manifest"'));
+  assert.ok(html.includes('rel="icon" type="image/svg+xml" sizes="any" href="img/icone-caneca.svg"'), 'favicon é a caneca');
+  assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="img/icone-caneca.svg"'), 'ícone do iPhone é a caneca');
   assert.ok(html.includes('src="versao.js"'));
   assert.ok(html.includes('id="avisoAtualizacao"'));
   assert.ok(html.includes('id="btnAtualizarAgora"'));

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Caneca da Império das Bebidas">
+  <rect width="512" height="512" fill="#141414"/>
+  <circle cx="256" cy="256" r="218" fill="#b33a1f"/>
+  <circle cx="256" cy="256" r="218" fill="none" stroke="#ffc400" stroke-width="8"/>
+  <!-- alça da caneca -->
+  <path d="M340 196h30a58 76 0 0 1 0 152h-30" fill="none" stroke="#f7b500" stroke-width="30"/>
+  <!-- corpo da caneca -->
+  <path d="M162 166h184l-13 232a22 22 0 0 1-22 21H197a22 22 0 0 1-22-21Z" fill="#f7b500"/>
+  <path d="M162 166h184l-4 76H166Z" fill="#ffcf3d"/>
+  <path d="M202 206v174M254 206v174M306 206v174" stroke="#d98a00" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="228" cy="278" r="11" fill="#ffe9a8"/>
+  <circle cx="282" cy="326" r="9" fill="#ffe9a8"/>
+  <circle cx="230" cy="362" r="8" fill="#ffe9a8"/>
+  <!-- espuma -->
+  <path d="M148 176a45 45 0 0 1 18-86 54 54 0 0 1 86-22 50 50 0 0 1 76 18 43 43 0 0 1 32 90Z" fill="#ffffff"/>
+  <path d="M194 172q8 58-7 76q-18-14-11-76ZM302 172q10 44-5 62q-18-11-13-62Z" fill="#ffffff"/>
+</svg>
