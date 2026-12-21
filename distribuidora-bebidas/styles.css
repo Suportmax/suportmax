@@ -376,13 +376,13 @@ input::placeholder { color: #8f887a; }
 .produtoBtn.lancado .nome { color: #ffc400; }
 .seloQtd { min-width: 44px; font-size: 17px; }
 .marcadoBarra {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  background: #ffc400; color: #111; font-weight: 900; font-size: 14.5px;
+  display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 5px;
+  background: #ffc400; color: #111; font-weight: 900; font-size: 13px;
   padding: 6px; margin-top: auto;
 }
-.marcadoBarra span { text-align: center; flex: 1 1 auto; min-width: 0; }
+.marcadoBarra span { grid-column: 1 / -1; grid-row: 1; text-align: center; min-width: 0; overflow-wrap: break-word; line-height: 1.2; }
 .marcadoBarra button {
-  width: 44px; height: 44px; flex-shrink: 0; border-radius: 10px; border: 2px solid #111;
+  grid-row: 2; width: 100%; min-width: 0; height: 42px; border-radius: 10px; border: 2px solid #111;
   background: #111; color: #ffc400; font-size: 24px; font-weight: 900; line-height: 1;
 }
 .marcadoBarra button:active { transform: scale(.95); }
@@ -433,7 +433,7 @@ input::placeholder { color: #8f887a; }
 .gradeCompacta .alertaEstoque { font-size: 11px; font-weight: 800; }
 .gradeCompacta .seloQtd { min-width: 38px; height: 28px; font-size: 14px; top: 5px; right: 5px; padding: 0 6px; }
 .gradeCompacta .marcadoBarra { padding: 4px; font-size: 12px; }
-.gradeCompacta .marcadoBarra button { width: 40px; height: 40px; font-size: 22px; border-radius: 9px; }
+.gradeCompacta .marcadoBarra button { width: 100%; height: 40px; font-size: 22px; border-radius: 9px; }
 /* Visualização com foto maior continua disponível no botão 🖼 Foto */
 .gradeFoto .precos { display: flex; flex-direction: column; }
 .gradeFoto .precoCx { font-size: 12.5px; color: #d8b93a; }
@@ -512,23 +512,27 @@ html, body { overflow-x: clip; }
   .comandaBalcao small { font-size: 10.5px; }
 }
 
-/* Destilados e vinhos: lançar dose ou garrafa direto do card */
-.doseGarrafaBotoes { display: flex; gap: 5px; padding: 0 6px 7px; }
+/* Destilados e vinhos: lançar dose ou garrafa direto do card.
+   A fonte acompanha a largura do card (cqw) para "+ Garrafa" nunca
+   sair da caixa do botão, no computador nem no celular. */
+.produtoBtn { container-type: inline-size; }
+.doseGarrafaBotoes { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 0 6px 7px; }
 .doseGarrafaBotoes button {
-  flex: 1 1 0; min-width: 0; min-height: 40px; border-radius: 9px;
+  min-width: 0; min-height: 40px; border-radius: 9px;
   border: 2px solid #ffc400; background: #2c2403; color: #ffc400;
-  font-weight: 900; font-size: 12.5px; padding: 6px 2px; white-space: nowrap;
+  font-weight: 900; font-size: 11px; font-size: clamp(8.5px, 7cqw, 13px);
+  letter-spacing: -.2px; padding: 6px 1px; white-space: nowrap; overflow: hidden;
 }
 .doseGarrafaBotoes button:active { background: #ffc400; color: #111; transform: scale(.97); }
-.gradeFoto .doseGarrafaBotoes button { font-size: 14px; min-height: 44px; }
+.gradeFoto .doseGarrafaBotoes button { font-size: 12px; font-size: clamp(9.5px, 7cqw, 14px); min-height: 44px; }
 @media (max-width: 560px) {
   .doseGarrafaBotoes { gap: 4px; padding: 0 5px 6px; }
-  .doseGarrafaBotoes button { font-size: 11px; letter-spacing: -.2px; padding: 6px 0; }
+  .doseGarrafaBotoes button { border-width: 1.5px; }
   .gradeCompacta .precoUn { font-size: 14.5px; }
 }
-@media (max-width: 560px) {
-  .doseGarrafaBotoes button { font-size: 10.5px; border-width: 1.5px; }
-}
+/* Nenhum texto do card sai da caixa: nome, preços e estoque quebram dentro */
+.produtoBtn .nome, .produtoBtn .precos, .produtoBtn .estoque { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.produtoBtn .precoUn, .produtoBtn .precoCx { min-width: 0; overflow-wrap: anywhere; }
 
 /* ---- Usuários e acessos ---- */
 .listaPapeis { margin: 12px 0 0; padding-left: 18px; color: #d8d8d8; line-height: 1.55; font-size: 14px; }

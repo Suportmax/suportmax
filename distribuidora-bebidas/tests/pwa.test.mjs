@@ -200,4 +200,22 @@ teste('usuarios com senha sincronizam com confirmacao, sem falha silenciosa (fot
     'hash antigo sem prefixo continua entrando');
 });
 
+teste('texto dos cards nao sai da caixa (foto 21/12 + Garrafa)', () => {
+  const css = ler('styles.css');
+  // Defeito real: "+ Garrafa" vazava da caixa do botao no computador.
+  // Fonte fixa nao cabia em card estreito (compacto/celular/foto minimo).
+  assert.ok(css.includes('.produtoBtn { container-type: inline-size; }'),
+    'card e a referencia de largura dos botoes');
+  assert.ok(css.includes('font-size: clamp(8.5px, 7cqw, 13px)'),
+    'fonte de + Dose/+ Garrafa acompanha a largura do card');
+  assert.ok(css.includes('font-size: clamp(9.5px, 7cqw, 14px)'),
+    'modo foto tambem reduz em card estreito');
+  assert.ok(!/\.doseGarrafaBotoes button \{[^}]*font-size: 12\.5px/.test(css),
+    'sem fonte fixa grande nos botoes de dose/garrafa');
+  assert.ok(css.includes('.marcadoBarra span { grid-column: 1 / -1;'),
+    'detalhe do item marcado ocupa a largura toda, sem espremer');
+  assert.ok(css.includes('.produtoBtn .nome, .produtoBtn .precos, .produtoBtn .estoque'),
+    'nome, precos e estoque quebram dentro do card');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
