@@ -83,6 +83,76 @@
     return '';
   }
 
+  /* Resposta de bebidas_meu_acesso: nunca confiar cegamente. Resposta
+     vazia/estranha (função antiga no banco, por exemplo) vira 'invalido'
+     para a tela mostrar erro com "tentar de novo" — nunca sumir. */
+  function interpretarMeuAcesso(data) {
+    const d = Array.isArray(data) ? data[0] : data;
+    if (!d || typeof d !== 'object' || typeof d.temEmpresa !== 'boolean') {
+      return { tipo: 'invalido' };
+    }
+    if (!d.temEmpresa) return { tipo: 'sem-empresa' };
+    if (!PAPEIS.some(p => p.id === d.papel) ||
+        !['ativo', 'pendente', 'desativado'].includes(d.status) || !d.empresaId) {
+      return { tipo: 'invalido' };
+    }
+    return {
+      tipo: 'equipe',
+      acesso: {
+        modo: 'equipe', papel: d.papel, status: d.status,
+        empresaId: d.empresaId, empresaNome: d.empresaNome || '',
+      },
+    };
+  }
+
+  /* Qual cartão a seção 👥 Usuários e acessos mostra. Todo estado tem um
+     cartão: a seção nunca some, nem logado, nem com erro de consulta. */
+  function estadoSecaoUsuarios({ logado, sqlPendente, carregando, erro, acesso }) {
+    if (!logado) return 'login';
+    if (sqlPendente) return 'sql';
+    if (erro) return 'erro';
+    const a = acesso || {};
+    if (a.modo === 'equipe') {
+      if (a.status === 'pendente') return 'pendente';
+      if (a.status === 'desativado') return 'desativado';
+      if (a.status === 'ativo' && a.papel === 'admin') return 'admin';
+      if (a.status === 'ativo') return 'meu-acesso';
+      return 'erro';
+    }
+    if (a.modo === 'sem-empresa' || a.modo === 'legado') return 'ativar';
+    // Logado mas acesso ainda não resolvido (consultando ou falhou):
+    // mostra consultando/erro com tentar de novo, nunca vazio.
+    return carregando ? 'carregando' : 'erro';
+  }
+
+  /* Erro de RPC/banco em português, com o próximo passo. */
+  function mensagemErroAcesso(erro) {
+    const msg = String((erro && erro.message) || erro || '');
+    if (/could not find the function|function .* does not exist|schema cache|pgrst202|404/i.test(msg)) {
+      return 'O banco ainda não tem as funções novas de usuários (ou está com uma versão antiga delas). ' +
+        'Rode o código atualizado (supabase.sql) uma vez no SQL Editor do projeto distribuidora-bebidas, ' +
+        'separado do CRM, e toque em tentar de novo.';
+    }
+    if (/is not unique|ambiguous|42p13|cannot change return type/i.test(msg)) {
+      return 'O banco está com uma versão antiga e conflitante das funções de usuários. ' +
+        'Rode o código atualizado (supabase.sql) no SQL Editor do projeto distribuidora-bebidas e tente de novo.';
+    }
+    if (/permission denied|42501/i.test(msg)) {
+      return 'O banco recusou a consulta de acesso (permissão). Rode o código atualizado (supabase.sql) ' +
+        'no projeto distribuidora-bebidas e tente de novo.';
+    }
+    if (/jwt|token.*expired|not authenticated|401/i.test(msg)) {
+      return 'Sua sessão venceu. Saia da conta, entre de novo e volte aqui.';
+    }
+    if (/failed to fetch|network|load failed/i.test(msg)) {
+      return 'Não consegui falar com o banco (internet?). Confira a conexão e toque em tentar de novo.';
+    }
+    if (/já faz parte|já existe|duplicate/i.test(msg)) return msg;
+    return msg
+      ? 'Não consegui consultar seu acesso: ' + msg + ' Toque em tentar de novo; se continuar, me mostre esta mensagem.'
+      : 'Não consegui consultar seu acesso. Toque em tentar de novo.';
+  }
+
   const CATEGORIA_DESTILADOS = 'Destilados e vinhos';
 
   function ehDestilado(produtoOuCategoria) {
@@ -1240,6 +1310,7 @@
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
+    interpretarMeuAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, registrarClienteConhecido, clientesConhecidosDe, sugerirClientes, mesclarClientes,
   };

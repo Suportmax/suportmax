@@ -570,6 +570,8 @@ let usuario = null;           // usuário Supabase
    Com o SQL rodado: papel da empresa manda (admin/caixa/garcom/estoque/consulta). */
 let acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
 let sqlEquipePendente = false; // true quando o banco ainda não tem usuários/papéis
+let acessoCarregando = false;  // consultando bebidas_meu_acesso agora
+let acessoErro = '';           // erro da consulta de acesso (a seção mostra, nunca some)
 let usuariosEmpresa = null;    // lista carregada em Config (admin)
 function papelAtual() { return acesso.papel || 'admin'; }
 function pode(acao) { return L.pode(papelAtual(), acao); }
@@ -706,6 +708,7 @@ function iniciarSupabase() {
       if (usuario) { await carregarAcesso(); sincronizar('login'); }
       else {
         acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+        acessoErro = ''; acessoCarregando = false; sqlEquipePendente = false;
         syncStatus = 'local'; atualizarTopo(); renderizarTudo();
       }
     }
@@ -722,31 +725,47 @@ function iniciarSupabase() {
    só e avisa em Configurações — nada quebra. */
 async function carregarAcesso() {
   if (!supabaseClient || !usuario) return;
+  acessoCarregando = true;
+  // Mostra "consultando seu acesso" na seção em vez de ela sumir.
+  if (document.getElementById('tela-config')) renderConfig();
   try {
     const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
     if (error) throw error;
+    const interpretado = L.interpretarMeuAcesso(data);
+    if (interpretado.tipo === 'invalido') {
+      throw new Error('resposta inesperada da função bebidas_meu_acesso (versão antiga no banco?)');
+    }
     sqlEquipePendente = false;
-    if (data && data.temEmpresa) {
-      acesso = {
-        modo: 'equipe', papel: data.papel, status: data.status,
-        empresaId: data.empresaId, empresaNome: data.empresaNome || '',
-      };
+    acessoErro = '';
+    if (interpretado.tipo === 'equipe') {
+      acesso = interpretado.acesso;
       try { localStorage.setItem('bebidasEquipeAtiva', '1'); } catch (e) {}
     } else {
       acesso = { modo: 'sem-empresa', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
     }
   } catch (e) {
     const msg = String((e && e.message) || e || '');
-    if (/bebidas_meu_acesso|function|schema cache|404/i.test(msg)) {
+    if (/could not find the function|function .* does not exist|schema cache|pgrst202|404|permission denied|42501/i.test(msg)) {
+      // Banco sem as funções novas: modo antigo de um dono só + passo a passo.
       sqlEquipePendente = true;
+      acessoErro = '';
       acesso = { modo: 'legado', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
     } else if (!navigator.onLine) {
       // Sem internet na abertura: mantém o papel guardado neste aparelho.
+      let recuperou = false;
       try {
         const salvo = JSON.parse(localStorage.getItem('bebidasAcesso') || 'null');
-        if (salvo && salvo.modo === 'equipe') acesso = salvo;
+        if (salvo && salvo.modo === 'equipe') { acesso = salvo; recuperou = true; }
       } catch (err) {}
+      acessoErro = recuperou ? '' :
+        'Sem internet para consultar seu acesso. Conecte e toque em tentar de novo — seus dados continuam salvos neste aparelho.';
+    } else {
+      // Qualquer outro erro: a seção fica visível com o aviso e o botão
+      // de tentar de novo. Antes, o acesso ficava "local" e a seção sumia.
+      acessoErro = L.mensagemErroAcesso(e);
     }
+  } finally {
+    acessoCarregando = false;
   }
   try { localStorage.setItem('bebidasAcesso', JSON.stringify(acesso)); } catch (e) {}
   assinarRealtime();
@@ -853,12 +872,12 @@ async function carregarAcessoLeve() {
   if (acesso.modo !== 'equipe' && acesso.modo !== 'sem-empresa') return;
   try {
     const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
-    if (error || !data) return;
+    if (error || !data) return; // mantém a seção como está, nunca some
+    const interpretado = L.interpretarMeuAcesso(data);
+    if (interpretado.tipo !== 'equipe') return;
+    acessoErro = '';
     const antes = acesso.papel + '/' + acesso.status + '/' + acesso.modo;
-    if (data.temEmpresa) {
-      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
-        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
-    }
+    acesso = interpretado.acesso;
     if (antes !== acesso.papel + '/' + acesso.status + '/' + acesso.modo) {
       try { localStorage.setItem('bebidasAcesso', JSON.stringify(acesso)); } catch (e) {}
       aplicarAcessoNasAbas();
@@ -2535,13 +2554,32 @@ function htmlPapeisExplicacao() {
     `<li><strong>${esc(p.nome)}:</strong> ${esc(p.descricao)}</li>`).join('') + '</ul>';
 }
 function htmlUsuarios() {
-  if (!usuario) {
+  // A seção NUNCA some: cada estado (deslogado, consultando, erro, sem
+  // empresa, pendente, desativado, funcionário, admin) tem seu cartão.
+  const secao = L.estadoSecaoUsuarios({
+    logado: !!usuario, sqlPendente: sqlEquipePendente,
+    carregando: acessoCarregando, erro: acessoErro, acesso,
+  });
+  if (secao === 'login') {
     return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
       <p class="muted">Entre na sua conta (acima) para cadastrar funcionários e escolher o acesso de cada um:
       quem só lança, quem fecha conta, quem vê relatório e quem mexe no estoque.</p>
       ${htmlPapeisExplicacao()}</div>`;
   }
-  if (sqlEquipePendente) {
+  if (secao === 'carregando') {
+    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
+      <p>⏳ Consultando seu acesso na conta <strong>${esc(usuario.email || '')}</strong>…</p>
+      <p class="muted">Um instante: já aparece aqui se você ativa a equipe ou cadastra os funcionários.</p></div>`;
+  }
+  if (secao === 'erro') {
+    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
+      <p>⚠️ ${esc(acessoErro || 'Não consegui consultar seu acesso agora.')}</p>
+      <p class="muted">Conta: ${esc(usuario.email || '')}. Seus produtos, mesas, comandas e vendas
+      continuam salvos — nada se perde.</p>
+      <button class="btn verdeBtn bloco" id="tentarAcessoNovamente">🔄 Tentar de novo</button>
+      ${htmlPapeisExplicacao()}</div>`;
+  }
+  if (secao === 'sql') {
     return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos — falta 1 passo no banco</h3>
       <p>Para cadastrar funcionários com acesso escolhido por você, falta rodar o código novo
       <strong>uma vez</strong> no seu Supabase. Enquanto isso, o sistema continua funcionando como hoje,
@@ -2558,7 +2596,7 @@ function htmlUsuarios() {
       </div>
       ${htmlPapeisExplicacao()}</div>`;
   }
-  if (acesso.modo === 'sem-empresa') {
+  if (secao === 'ativar') {
     return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
       <p><strong>Você é o dono?</strong> Ative a equipe: você vira Administrador, seus produtos, mesas,
       comandas e vendas sobem para a empresa sem perder nada, e aí você cadastra os funcionários.</p>
@@ -2574,20 +2612,20 @@ function htmlUsuarios() {
       <p class="muted" id="conviteAviso" style="margin-top:8px"></p>
       ${htmlPapeisExplicacao()}</div>`;
   }
-  if (acesso.modo === 'equipe' && acesso.status !== 'ativo') {
+  if (secao === 'pendente' || secao === 'desativado') {
     return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
       <p>${acesso.status === 'pendente'
         ? '⏳ <strong>Pedido enviado.</strong> O administrador aprova em Configurações → Usuários no aparelho dele. Quando aprovar, esta tela libera sozinha.'
         : '🔒 <strong>Seu acesso foi desativado</strong> pelo administrador.'}</p>
       <p class="muted">Conta: ${esc(usuario.email || '')} · Acesso pedido: ${esc(L.nomePapel(acesso.papel))}</p></div>`;
   }
-  if (acesso.modo === 'equipe' && acesso.papel !== 'admin') {
+  if (secao === 'meu-acesso') {
     return `<div class="cartao"><h3>👥 Meu acesso</h3>
       <p>Você está como <strong>${esc(L.nomePapel(acesso.papel))}</strong> (${esc(usuario.email || '')}).</p>
       <p class="muted">${esc((L.PAPEIS.find(p => p.id === acesso.papel) || {}).descricao || '')}</p>
       <p class="muted">Quem cadastra usuários e troca acessos é o Administrador.</p></div>`;
   }
-  if (acesso.modo === 'equipe' && acesso.papel === 'admin') {
+  if (secao === 'admin') {
     const dados = usuariosEmpresa || { membros: [], convites: [] };
     const pendentes = dados.membros.filter(m => m.status === 'pendente');
     return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
@@ -2625,7 +2663,10 @@ function htmlUsuarios() {
       ${htmlPapeisExplicacao()}
     </div>`;
   }
-  return '';
+  // Estado inesperado: aviso com tentar de novo, nunca seção vazia.
+  return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
+    <p>⚠️ Não consegui identificar seu acesso agora.</p>
+    <button class="btn verdeBtn bloco" id="tentarAcessoNovamente">🔄 Tentar de novo</button></div>`;
 }
 
 async function carregarUsuariosEmpresa() {
@@ -2639,6 +2680,17 @@ async function carregarUsuariosEmpresa() {
 }
 
 function ligarUsuarios() {
+  const tentarNovamente = document.getElementById('tentarAcessoNovamente');
+  if (tentarNovamente) tentarNovamente.onclick = async () => {
+    tentarNovamente.disabled = true; tentarNovamente.textContent = 'Consultando…';
+    acessoErro = '';
+    await carregarAcesso();
+    renderizarTudo();
+    toast(acessoErro ? '⚠️ ' + acessoErro
+      : sqlEquipePendente ? 'Ainda falta rodar o código no banco (passo acima).'
+      : acesso.modo === 'sem-empresa' ? '✅ Pronto: toque em 👑 Ativar equipe (sou o dono).'
+      : '✅ Acesso consultado: ' + L.nomePapel(acesso.papel) + '.');
+  };
   const copiarSql = document.getElementById('copiarSqlEquipe');
   if (copiarSql) copiarSql.onclick = async () => {
     try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 Código copiado. Cole no SQL Editor do projeto distribuidora-bebidas e toque em Run.'); }
@@ -2648,7 +2700,7 @@ function ligarUsuarios() {
   if (verificar) verificar.onclick = async () => {
     verificar.disabled = true; verificar.textContent = 'Verificando…';
     await carregarAcesso();
-    toast(sqlEquipePendente
+    toast(acessoErro ? '⚠️ ' + acessoErro : sqlEquipePendente
       ? 'Ainda não encontrei as tabelas novas. Confira se rodou no projeto distribuidora-bebidas e tente de novo.'
       : '✅ Banco pronto para usuários e papéis!');
     renderizarTudo();
@@ -2672,8 +2724,11 @@ function ligarUsuarios() {
       const { data, error } = await supabaseClient.rpc('bebidas_criar_empresa',
         { p_nome: estado.config.nomeEmpresa || NOME_PADRAO });
       if (error) throw error;
-      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
-        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
+      const interpretado = L.interpretarMeuAcesso(data);
+      if (interpretado.tipo !== 'equipe') {
+        throw new Error('resposta inesperada da função bebidas_criar_empresa (versão antiga no banco?)');
+      }
+      acesso = interpretado.acesso; acessoErro = '';
       try {
         localStorage.setItem('bebidasEquipeAtiva', '1');
         localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
@@ -2689,7 +2744,7 @@ function ligarUsuarios() {
       toast('👑 Equipe ativada! Você é o Administrador. Agora cadastre os funcionários abaixo.');
     } catch (e) {
       ativar.disabled = false; ativar.textContent = '👑 Ativar equipe (sou o dono)';
-      toast('Não consegui ativar: ' + (e.message || e));
+      toast('Não consegui ativar. ' + L.mensagemErroAcesso(e));
     }
   };
   const aceitar = document.getElementById('aceitarConvite');
@@ -2703,8 +2758,11 @@ function ligarUsuarios() {
       const { data, error } = await supabaseClient.rpc('bebidas_aceitar_convite',
         { p_codigo: codigo, p_nome: nome });
       if (error) throw error;
-      acesso = { modo: 'equipe', papel: data.papel, status: data.status,
-        empresaId: data.empresaId, empresaNome: data.empresaNome || '' };
+      const interpretado = L.interpretarMeuAcesso(data);
+      if (interpretado.tipo !== 'equipe') {
+        throw new Error('resposta inesperada da função bebidas_aceitar_convite (versão antiga no banco?)');
+      }
+      acesso = interpretado.acesso; acessoErro = '';
       try {
         localStorage.setItem('bebidasEquipeAtiva', '1');
         localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
@@ -2714,7 +2772,7 @@ function ligarUsuarios() {
       toast('⏳ Pedido enviado! Aguarde o administrador aprovar.');
     } catch (e) {
       aceitar.disabled = false; aceitar.textContent = 'Entrar com o código';
-      aviso.textContent = e.message || String(e);
+      aviso.textContent = L.mensagemErroAcesso(e);
       toast(aviso.textContent);
     }
   };
@@ -2756,7 +2814,7 @@ function ligarUsuarios() {
       await carregarUsuariosEmpresa();
     } catch (e) {
       gerar.disabled = false; gerar.textContent = '➕ Gerar código de convite';
-      toast('Não consegui gerar o convite: ' + (e.message || e));
+      toast('Não consegui gerar o convite. ' + L.mensagemErroAcesso(e));
     }
   };
   document.querySelectorAll('[data-copiar-convite]').forEach(btn => btn.onclick = async () => {

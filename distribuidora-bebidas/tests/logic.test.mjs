@@ -720,4 +720,44 @@ teste('merge de clientes conhecidos entre aparelhos sem duplicar', () => {
 });
 
 
+teste('seção de usuários nunca some: todo estado tem cartão', () => {
+  const base = { logado: true, sqlPendente: false, carregando: false, erro: '', acesso: { modo: 'local' } };
+  assert.equal(L.estadoSecaoUsuarios({ ...base, logado: false }), 'login');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, sqlPendente: true }), 'sql');
+  // O defeito relatado: logado, acesso ainda não resolvido -> sumia.
+  assert.equal(L.estadoSecaoUsuarios({ ...base, carregando: true }), 'carregando');
+  assert.equal(L.estadoSecaoUsuarios(base), 'erro'); // com tentar de novo
+  assert.equal(L.estadoSecaoUsuarios({ ...base, erro: 'falhou' }), 'erro');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'sem-empresa' } }), 'ativar');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'legado' } }), 'ativar');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'equipe', papel: 'admin', status: 'ativo' } }), 'admin');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'equipe', papel: 'caixa', status: 'ativo' } }), 'meu-acesso');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'equipe', papel: 'garcom', status: 'pendente' } }), 'pendente');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'equipe', papel: 'garcom', status: 'desativado' } }), 'desativado');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: { modo: 'equipe', papel: 'x', status: '???' } }), 'erro');
+  assert.equal(L.estadoSecaoUsuarios({ ...base, acesso: null }), 'erro');
+});
+
+teste('interpretarMeuAcesso valida a resposta do banco', () => {
+  assert.deepEqual(L.interpretarMeuAcesso({ temEmpresa: false }), { tipo: 'sem-empresa' });
+  const equipe = L.interpretarMeuAcesso({ temEmpresa: true, papel: 'admin', status: 'ativo', empresaId: 'e1', empresaNome: 'Império' });
+  assert.equal(equipe.tipo, 'equipe');
+  assert.equal(equipe.acesso.modo, 'equipe');
+  assert.equal(equipe.acesso.papel, 'admin');
+  // Resposta de função antiga/estranha não vira "sem empresa" nem some.
+  assert.equal(L.interpretarMeuAcesso(null).tipo, 'invalido');
+  assert.equal(L.interpretarMeuAcesso('uuid-antigo').tipo, 'invalido');
+  assert.equal(L.interpretarMeuAcesso({ temEmpresa: true, papel: 'dono', status: 'ativo', empresaId: 'e1' }).tipo, 'invalido');
+  assert.equal(L.interpretarMeuAcesso([{ temEmpresa: false }]).tipo, 'sem-empresa');
+});
+
+teste('erro de RPC vira mensagem em português com próximo passo', () => {
+  assert.ok(L.mensagemErroAcesso(new Error('Could not find the function public.bebidas_meu_acesso in the schema cache')).includes('supabase.sql'));
+  assert.ok(L.mensagemErroAcesso(new Error('function bebidas_aceitar_convite(text, text) is not unique')).includes('versão antiga'));
+  assert.ok(L.mensagemErroAcesso(new Error('permission denied for function bebidas_meu_acesso')).includes('supabase.sql'));
+  assert.ok(L.mensagemErroAcesso(new Error('Failed to fetch')).includes('internet'));
+  assert.ok(L.mensagemErroAcesso(new Error('qualquer outra coisa')).includes('tentar de novo'));
+});
+
+
 console.log(`\n${passaram} testes passaram.`);
