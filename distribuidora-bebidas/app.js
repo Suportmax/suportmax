@@ -4014,6 +4014,15 @@ function iniciarAppCache() {
 
 /* ---------------- Início ---------------- */
 aplicarAcessoNasAbas();
+/* Abrir pelo icone do sistema (atalho instalado/PWA) ou voltar depois
+   de fechado: a primeira coisa e o cartao de login no meio da tela,
+   igual ao CRM, sempre que houver usuarios cadastrados e ninguem
+   logado nesta abertura. Nada de sistema aberto atras. */
+window.addEventListener('pageshow', evento => {
+  if (evento.persisted && temUsuariosLocais() && !sessaoLocal && !donoLiberado) {
+    mostrarTelaLogin();
+  }
+});
 renderizarTudo();
 iniciarSupabase();
 iniciarAppCache();

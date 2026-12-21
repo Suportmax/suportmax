@@ -132,4 +132,17 @@ teste('modal de e-mail aberto nao sobrevive sem login (foto 21/12 06:59)', () =>
     'atualizacao nao fica presa atras do modal sem login');
 });
 
+
+teste('abrir pelo icone cai no cartao de login no meio da tela', () => {
+  const app = ler('app.js'); const css = ler('styles.css');
+  assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais);'),
+    'abertura com usuario cadastrado ja nasce com a tela de login armada');
+  assert.ok(app.includes("window.addEventListener('pageshow'") && app.includes('evento.persisted'),
+    'voltar depois de fechado mostra o login de novo');
+  assert.ok(css.includes('#gateAcesso') && css.includes('inset: 0'),
+    'login cobre a tela toda, sem sistema aberto atras');
+  assert.ok(css.includes('.gateCaixa') && css.includes('margin: auto'),
+    'cartao de login no meio da tela, igual ao CRM');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
