@@ -125,6 +125,17 @@
   function precisaTelaAcessoLocal(usuarios) {
     return (usuarios || []).some(u => u && u.ativo !== false);
   }
+  /* Logoff: quem sai e para onde volta. Usuário local sai só da sessão
+     dele (a do dono continua por trás sincronizando) e volta para a
+     tela de usuário e senha. Quem entrou por e-mail (Administrador ou
+     equipe) encerra a sessão de e-mail no aparelho. Sem usuários
+     locais, não tranca o dono fora: volta ao modo local de sempre. */
+  function planoLogoff({ sessaoLocal, logadoEmail, usuariosLocais } = {}) {
+    const temUsuarios = precisaTelaAcessoLocal(usuariosLocais);
+    if (sessaoLocal) return { tipo: 'local', encerraEmail: false, voltaTelaAcesso: temUsuarios };
+    if (logadoEmail) return { tipo: 'email', encerraEmail: true, voltaTelaAcesso: temUsuarios };
+    return { tipo: 'sem-sessao', encerraEmail: false, voltaTelaAcesso: temUsuarios };
+  }
   /* Merge dos cadastros entre aparelhos: por id, edição mais nova vence,
      excluído (tombstone) não ressuscita. */
   function mesclarUsuariosLocais(local, remoto, apagados, tsLocal, tsRemoto) {
@@ -1444,7 +1455,7 @@
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
     PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
-    encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, mesclarUsuariosLocais,
+    encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, planoLogoff, mesclarUsuariosLocais,
     interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, mesclarClientes, limparConta, mesclarLimpezas,

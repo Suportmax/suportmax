@@ -1253,9 +1253,9 @@ function atualizarTopo() {
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
-      '<div class="faixaBotoes"><button class="btn claro cresce" id="trocarUsuarioTopo">🔄 Trocar usuário / Sair</button></div></div>';
+      '<div class="faixaBotoes"><button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
-    if (bt) bt.onclick = trocarUsuario;
+    if (bt) bt.onclick = fazerLogoff;
   } else if (!usuario) {
     definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
     aviso.hidden = false;
@@ -1406,6 +1406,7 @@ function confirmar(titulo, texto, textoBotao) {
   });
 }
 
+document.getElementById('btnLogoff').addEventListener('click', fazerLogoff);
 document.querySelectorAll('#abas button').forEach(btn => {
   btn.addEventListener('click', () => trocarAba(btn.dataset.aba));
 });
@@ -3156,15 +3157,47 @@ function atualizarGate() {
     if (campo) campo.focus();
   };
 }
-/* Trocar de usuário sem fechar conta aberta: volta para a tela de acesso. */
-function trocarUsuario() {
+/* Logoff de verdade, sem fechar conta aberta: um vendedor não continua
+   com o acesso do outro. Usuário local volta para a tela de usuário e
+   senha; quem entrou por e-mail encerra a sessão no aparelho e precisa
+   de e-mail e senha para voltar. Contas abertas, dados locais e
+   sincronizados ficam salvos para o próximo continuar o atendimento. */
+async function fazerLogoff() {
+  const plano = L.planoLogoff({
+    sessaoLocal, logadoEmail: !!usuario, usuariosLocais: estado.usuariosLocais,
+  });
+  const quem = sessaoLocal ? sessaoLocal.nome
+    : usuario ? (usuario.email || 'Administrador') : '';
+  if (plano.tipo === 'sem-sessao' && !plano.voltaTelaAcesso) {
+    toast('Você já está fora da conta (modo local). Dados salvos no aparelho.');
+    return;
+  }
+  const destino = plano.voltaTelaAcesso
+    ? 'O sistema volta para a tela de usuário e senha.'
+    : 'O sistema fica em modo local neste aparelho.';
+  const ok = await confirmar('🚪 Fazer logoff?',
+    (quem ? 'Sair da conta de ' + quem + '?\n' : 'Sair?\n') + destino +
+    '\n\nContas abertas do balcão e das mesas continuam salvas. ' +
+    'Ninguém entra no seu acesso sem a sua senha.',
+    'Sim, sair');
+  if (!ok) return;
   sessaoLocal = null;
   donoLiberado = false;
-  gateArmado = true;
   gateErro = '';
+  if (plano.encerraEmail && supabaseClient) {
+    try { await supabaseClient.auth.signOut(); } catch (e) {}
+    usuario = null;
+    acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
+    usuariosEmpresa = null;
+  }
+  gateArmado = plano.voltaTelaAcesso;
   fecharModal();
+  aplicarAcessoNasAbas();
   renderizarTudo();
+  toast('🚪 Logoff feito. Até logo' + (quem ? ', ' + quem : '') + '!');
 }
+/* Compatibilidade: trocar de usuário é o mesmo logoff. */
+function trocarUsuario() { return fazerLogoff(); }
 /* Se o cadastro mudar pela sincronização (desativado/excluído/papel
    trocado), a sessão local acompanha na hora. */
 function validarSessaoLocal() {
@@ -3197,7 +3230,7 @@ function htmlUsuarios() {
     return `<div class="cartao"><h3>👥 Meu acesso</h3>
       <p>Você entrou como <strong>${esc(sessaoLocal.nome)}</strong> · ${esc(L.nomePapel(sessaoLocal.papel))}.</p>
       <p class="muted">${esc((L.PAPEIS.find(p => p.id === sessaoLocal.papel) || {}).descricao || '')}</p>
-      <button class="btn claro bloco" id="trocarUsuarioConfig">🔄 Trocar usuário / Sair</button></div>`;
+      <button class="btn perigo bloco" id="trocarUsuarioConfig">🚪 Logoff / Sair</button></div>`;
   }
   // A seção NUNCA some: cada estado (deslogado, consultando, erro, sem
   // empresa, pendente, desativado, funcionário, admin) tem seu cartão.
@@ -3544,7 +3577,7 @@ function renderConfig() {
           '☁️ Salvando…'}</p>
         <div class="linha-flex">
           <button class="btn claro cresce" id="sincronizarAgora">🔄 Sincronizar agora</button>
-          <button class="btn perigo cresce" id="sairConta">Sair da conta</button>
+          <button class="btn perigo cresce" id="sairConta">🚪 Logoff / Sair da conta</button>
         </div>`
       : `
         <p class="muted">É a primeira vez? Toque em <strong>Criar conta</strong>, confirme o e-mail que chegar e depois entre. A conta é só deste sistema, separada do CRM.</p>
@@ -3638,7 +3671,7 @@ function renderConfig() {
     { email: 'loginEmail', senha: 'loginSenha', entrar: 'entrarConta', criar: 'criarConta', reenviar: 'reenviarConfirmacao', aviso: 'avisoConta' },
     null);
   const sair = document.getElementById('sairConta');
-  if (sair) sair.onclick = async () => { await supabaseClient.auth.signOut(); toast('Você saiu. Modo local ativo, dados salvos no aparelho.'); };
+  if (sair) sair.onclick = fazerLogoff;
   const sincronizarBtn = document.getElementById('sincronizarAgora');
   if (sincronizarBtn) sincronizarBtn.onclick = async () => {
     await sincronizar('manual');
@@ -3684,7 +3717,7 @@ function renderConfig() {
   ligarUsuariosLocais();
   ligarUsuarios();
   const btnTrocarConfig = document.getElementById('trocarUsuarioConfig');
-  if (btnTrocarConfig) btnTrocarConfig.onclick = trocarUsuario;
+  if (btnTrocarConfig) btnTrocarConfig.onclick = fazerLogoff;
   document.getElementById('verificarAtualizacao').onclick = verificarAtualizacaoAgora;
   const btnInstalar = document.getElementById('instalarApp');
   if (btnInstalar) btnInstalar.onclick = async () => {

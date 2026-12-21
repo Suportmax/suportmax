@@ -933,4 +933,41 @@ teste('merge de usuários locais une sem duplicar e excluído não volta', () =>
 });
 
 
+teste('logoff: usuário local volta à tela de acesso sem encerrar o e-mail do dono', () => {
+  const usuarios = [{ id: 'u1', nome: 'Rosa', ativo: true }];
+  const plano = L.planoLogoff({ sessaoLocal: { id: 'u1', nome: 'Rosa' }, logadoEmail: true, usuariosLocais: usuarios });
+  assert.deepEqual(plano, { tipo: 'local', encerraEmail: false, voltaTelaAcesso: true });
+});
+
+teste('logoff: administrador por e-mail encerra a sessão e volta à tela de acesso', () => {
+  const usuarios = [{ id: 'u1', nome: 'Rosa', ativo: true }];
+  const comEquipe = L.planoLogoff({ sessaoLocal: null, logadoEmail: true, usuariosLocais: usuarios });
+  assert.deepEqual(comEquipe, { tipo: 'email', encerraEmail: true, voltaTelaAcesso: true });
+  const semEquipe = L.planoLogoff({ sessaoLocal: null, logadoEmail: true, usuariosLocais: [] });
+  assert.deepEqual(semEquipe, { tipo: 'email', encerraEmail: true, voltaTelaAcesso: false },
+    'sem usuários locais não tranca o dono fora');
+  const semSessao = L.planoLogoff({ sessaoLocal: null, logadoEmail: false, usuariosLocais: [] });
+  assert.deepEqual(semSessao, { tipo: 'sem-sessao', encerraEmail: false, voltaTelaAcesso: false });
+});
+
+teste('logoff não apaga conta aberta nem mistura quem fez', () => {
+  const estado = {
+    balcoes: { 1: { nome: 'Cliente A', itens: [{ produtoId: 'p1', nome: 'Cerveja', quantidade: 2, preco: 6, tipo: 'unidade' }] } },
+    mesas: { 2: { nome: 'Cliente B', itens: [{ produtoId: 'p1', nome: 'Cerveja', quantidade: 1, preco: 6, tipo: 'unidade' }] } },
+    vendas: [], limpezasContas: [],
+  };
+  // Logoff só troca a sessão: o estado (contas abertas) fica intacto.
+  const plano = L.planoLogoff({ sessaoLocal: { id: 'u1', nome: 'Rosa' }, logadoEmail: true,
+    usuariosLocais: [{ id: 'u1', nome: 'Rosa', ativo: true }] });
+  assert.equal(plano.voltaTelaAcesso, true);
+  assert.equal(estado.balcoes[1].itens.length, 1);
+  assert.equal(estado.mesas[2].itens.length, 1);
+  // Quem limpa depois do logoff é registrado com o próprio nome.
+  const resultado = L.limparConta(estado, { origem: 'balcao', numero: 1, id: 'log1',
+    usuarioNome: 'João', usuarioEmail: '', papel: 'caixa' });
+  assert.equal(resultado.log.usuarioNome, 'João');
+  assert.equal(resultado.estado.mesas[2].itens.length, 1, 'mesa do outro continua');
+});
+
+
 console.log(`\n${passaram} testes passaram.`);

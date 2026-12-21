@@ -25,6 +25,15 @@ input, select, textarea { font: inherit; font-size: 16px; }
   height: 34px; display: flex; flex-direction: column; justify-content: center; overflow: hidden;
 }
 .statusLinha { display: block; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Logoff sempre no topo, tamanho fixo: não empurra nem pula a tela */
+#btnLogoff {
+  flex: 0 0 58px; width: 58px; height: 48px; min-height: 48px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: #3a0d0d; color: #ffb4ab; border: 2px solid #8a2b23; border-radius: 12px;
+  font-size: 19px; font-weight: 800; line-height: 1; padding: 4px 2px;
+}
+#btnLogoff span { font-size: 11px; letter-spacing: .2px; }
+#btnLogoff:active { transform: scale(.96); }
 .statusSub { font-size: 11.5px; opacity: .85; }
 
 #avisoLocal {
@@ -216,7 +225,8 @@ input::placeholder { color: #8f887a; }
   #logoTopo { height: 44px; width: 44px; max-width: 44px; }
   #nomeEmpresa { font-size: 16.5px; }
   #subEmpresa { font-size: 11px; }
-  #statusSync { font-size: 11.5px; flex-basis: 38%; max-width: 38%; height: 32px; }
+  #statusSync { font-size: 11.5px; flex-basis: 27%; max-width: 27%; height: 32px; }
+  #btnLogoff { flex-basis: 52px; width: 52px; height: 46px; min-height: 46px; }
   .statusLinha { line-height: 16px; }
   .statusSub { font-size: 10.5px; }
   #abas { top: 70px; }
@@ -383,7 +393,7 @@ input::placeholder { color: #8f887a; }
 /* ---- Grade compacta + barra fixa de fechamento (celular rápido) ---- */
 /* Topo e abas mais enxutos no celular: sobra tela para os produtos */
 @media (max-width: 560px) {
-  #topo { padding: 7px 12px; }
+  #topo { padding: 7px 10px; gap: 8px; }
   #logoTopo { height: 40px; width: 40px; max-width: 40px; }
   #abas { top: 57px; padding: 7px 8px; }
   #abas button { min-height: 44px; padding: 8px 4px; }
