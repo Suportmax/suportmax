@@ -105,11 +105,31 @@ teste('login não é apagado por renderização de fundo e Entrar sempre respond
 teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono', () => {
   const app = ler('app.js');
   assert.ok(app.includes('return gateArmado || !usuario'), 'sem sessao do dono, cai na tela de login');
-  assert.ok(app.includes('if (temUsuariosLocais() && !donoLiberado) { mostrarTelaLogin(); return; }'),
+  assert.ok(app.includes('if (temUsuariosLocais() && !(donoLiberado && usuario)) { mostrarTelaLogin(); return; }'),
     'modal de e-mail nunca abre por cima do login');
   assert.ok(app.includes('Isso parece nome de funcionário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
   assert.ok(app.includes('E-mail do dono'), 'campo de e-mail rotulado como do dono');
   assert.ok(app.includes('faixaLoginLocal'), 'faixa sem criar conta/entrar por e-mail para funcionario');
+});
+
+
+teste('modal de e-mail aberto nao sobrevive sem login (foto 21/12 06:59)', () => {
+  const app = ler('app.js');
+  // Defeito real: modal "Dono: entrar com meu e-mail" aberto por cima do
+  // sistema aberto, "emily" no campo do dono, sem chegar a tela de login.
+  assert.ok(app.includes('if (donoLiberado && usuario) return false;'),
+    'liberacao do dono sem sessao viva nao abre o sistema');
+  assert.ok(app.includes("document.getElementById('modalFundo').hidden = true;\n  /* Modal de e-mail") ||
+    app.includes('Modal de e-mail aberto de antes da atualizacao nao sobrevive'),
+    'atualizarGate fecha modal aberto e mostra so o login');
+  assert.ok(app.includes('if (precisaGate()) atualizarGate();'),
+    'fechar modal no X volta para a tela de login, nao para o sistema');
+  assert.ok(app.includes("'👤 Entrar como ' + cadastro.nome"),
+    'nome de funcionario no e-mail do dono oferece Entrar como');
+  assert.ok(app.includes('gateUsuarioPrefill = cadastro.nome'),
+    'botao leva ao login com o nome preenchido');
+  assert.ok(app.includes('if (precisaGate()) return false; // modal de e-mail nao segura atualizacao'),
+    'atualizacao nao fica presa atras do modal sem login');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

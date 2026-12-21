@@ -876,12 +876,14 @@ try {
   }
 } catch (e) {}
 function temUsuariosLocais() { return L.precisaTelaAcessoLocal(estado.usuariosLocais); }
+let gateUsuarioPrefill = ''; // nome vindo do botão "Entrar como ..." do e-mail do dono
 function precisaGate() {
-  if (!temUsuariosLocais() || sessaoLocal || donoLiberado) return false;
-  /* Na abertura e no logoff (gateArmado) e sempre que nao ha sessao do
-     dono: sistema aberto em modo local com funcionario cadastrado foi
-     o que jogou o CLAUDIO no modal de e-mail digitando "emily" no
-     campo E-mail. Com usuario local, a unica porta e esta tela. */
+  if (!temUsuariosLocais() || sessaoLocal) return false;
+  /* donoLiberado so vale com a sessao do dono viva neste aparelho.
+     Liberacao retomada de atualizacao sem sessao (logoff feito) deixava
+     o sistema aberto atras do modal de e-mail, com "emily" digitado no
+     campo do dono (foto de 21/12 06:59). Ninguem logado = tela de login. */
+  if (donoLiberado && usuario) return false;
   return gateArmado || !usuario;
 }
 function mostrarTelaLogin() {
@@ -1326,6 +1328,9 @@ function abrirModal(titulo, html) {
 }
 function fecharModal() {
   document.getElementById('modalFundo').hidden = true;
+  /* Fechar modal (X, fora, Esc) nunca devolve o sistema aberto quando
+     ninguem esta logado: volta para a tela de login. */
+  if (precisaGate()) atualizarGate();
   if (atualizacaoPendente) setTimeout(aplicarAtualizacao, 350);
 }
 document.getElementById('modalFechar').addEventListener('click', fecharModal);
@@ -1340,10 +1345,38 @@ function ligarBotoesConta(ids, aoConectar) {
   });
   /* Nome sem @ aqui e funcionario no lugar errado: orienta e nem
      tenta o Supabase (foi o "emily" no campo E-mail). */
+  /* Nome de funcionario cadastrado digitado aqui ganha saida direta:
+     botao "Entrar como emily" leva a tela de login com o nome pronto. */
+  const oferecerEntrarComoLocal = email => {
+    const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, email);
+    const aviso = document.getElementById(ids.aviso);
+    let btn = document.getElementById(ids.aviso + 'EntrarLocal');
+    if (!cadastro || cadastro.ativo === false || !aviso) { if (btn) btn.remove(); return; }
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = ids.aviso + 'EntrarLocal';
+      btn.className = 'btn verdeBtn bloco';
+      btn.style.marginTop = '8px';
+      aviso.after(btn);
+    }
+    btn.textContent = '👤 Entrar como ' + cadastro.nome;
+    btn.onclick = () => {
+      gateUsuarioPrefill = cadastro.nome;
+      gateErro = '';
+      document.getElementById('modalFundo').hidden = true;
+      mostrarTelaLogin();
+      const campoSenha = document.getElementById('gateSenha');
+      if (campoSenha) campoSenha.focus();
+    };
+  };
+  const campoEmail = document.getElementById(ids.email);
+  if (campoEmail) campoEmail.addEventListener('input', () => oferecerEntrarComoLocal(campoEmail.value.trim()));
   const emailDonoValido = email => {
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return true;
     const msg = 'Isso parece nome de funcionário. Funcionário entra com usuário e senha na tela de login. Aqui é só o e-mail do dono, com @.';
     avisoConta(msg); toast(msg);
+    oferecerEntrarComoLocal(email);
     return false;
   };
   const entrar = document.getElementById(ids.entrar);
@@ -1413,7 +1446,7 @@ function ligarBotoesConta(ids, aoConectar) {
 }
 
 function abrirAcesso(modo) {
-  if (temUsuariosLocais() && !donoLiberado) { mostrarTelaLogin(); return; }
+  if (temUsuariosLocais() && !(donoLiberado && usuario)) { mostrarTelaLogin(); return; }
   abrirModal(modo === 'criar' ? '✉️ Criar conta do dono' : '👑 Dono: entrar com meu e-mail', `
     <p class="muted">O sistema já está ligado no <strong>seu Supabase</strong> (projeto da distribuidora, separado do CRM). Falta só a sua conta: entrando com o <strong>mesmo e-mail e senha</strong> no celular e no computador, tudo sincroniza e nada se perde.</p>
     <p class="muted">${modo === 'criar'
@@ -3162,7 +3195,7 @@ function htmlGateAcesso() {
       ${ativos.map(u => `<button type="button" class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
     <form id="gateForm" novalidate>
-      <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username" autocapitalize="words"></div>
+      <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username" autocapitalize="words" value="${esc(gateUsuarioPrefill)}"></div>
       <div class="campo"><label>Senha</label><input id="gateSenha" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
       <p class="gateErro" id="gateErro" ${gateErro ? '' : 'hidden'}>${gateErro ? '⚠️ ' + esc(gateErro) : ''}</p>
       <button type="submit" class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
@@ -3188,6 +3221,9 @@ function mostrarErroGate(texto) {
 function atualizarGate() {
   let gate = document.getElementById('gateAcesso');
   if (!precisaGate()) { if (gate) gate.hidden = true; gateAssinatura = ''; return; }
+  /* Modal de e-mail aberto de antes da atualizacao nao sobrevive:
+     com ninguem logado, ele fecha e fica so a tela de login. */
+  document.getElementById('modalFundo').hidden = true;
   if (!gate) {
     gate = document.createElement('div');
     gate.id = 'gateAcesso';
@@ -3205,15 +3241,19 @@ function atualizarGate() {
   const ativos = (estado.usuariosLocais || []).filter(u => u.ativo !== false)
     .map(u => u.id + ':' + u.nome + ':' + u.papel).join('|');
   const assinatura = ativos + '§' + (estado.config.nomeEmpresa || '') + '§' +
-    (estado.config.logo || '') + '§' + gateErro;
+    (estado.config.logo || '') + '§' + gateErro + '§' + gateUsuarioPrefill;
   if (!gate.hidden && gateAssinatura === assinatura && document.getElementById('gateEntrar')) return;
+  /* Senha nao sobrevive a logoff/reabertura da tela: um vendedor nao
+     deixa a senha preenchida para o outro. So preserva o digitado em
+     redesenho de fundo com a tela ja aberta. */
+  const gateJaAberto = !gate.hidden && !!document.getElementById('gateEntrar');
   const digitado = {};
   for (const id of ['gateUsuario', 'gateSenha', 'gateEmail', 'gateSenhaAdmin']) {
     const el = document.getElementById(id);
-    if (el) digitado[id] = el.value;
+    if (el && gateJaAberto) digitado[id] = el.value;
   }
   const formAdmin = document.getElementById('gateAdminForm');
-  const adminAberto = !!(formAdmin && !formAdmin.hidden);
+  const adminAberto = gateJaAberto && !!(formAdmin && !formAdmin.hidden);
   const avisoAdmin = (document.getElementById('gateAdminAviso') || {}).textContent || '';
   const focado = document.activeElement && document.activeElement.id;
   gate.hidden = false;
@@ -3222,6 +3262,10 @@ function atualizarGate() {
   for (const [id, valor] of Object.entries(digitado)) {
     const el = document.getElementById(id);
     if (el && valor) el.value = valor;
+  }
+  if (gateUsuarioPrefill) {
+    const campoUsuario = document.getElementById('gateUsuario');
+    if (campoUsuario) campoUsuario.value = gateUsuarioPrefill;
   }
   if (adminAberto) {
     const form = document.getElementById('gateAdminForm');
@@ -3264,6 +3308,7 @@ function atualizarGate() {
         return;
       }
       mostrarErroGate('');
+      gateUsuarioPrefill = '';
       sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
       donoLiberado = false;
       aplicarAcessoNasAbas();
@@ -3882,6 +3927,7 @@ function textoStatusApp() {
   return 'Guardando o app neste aparelho para abrir rápido e sem internet…';
 }
 function telaCritica() {
+  if (precisaGate()) return false; // modal de e-mail nao segura atualizacao sem login
   if (!document.getElementById('modalFundo').hidden) return true;
   const ativo = document.activeElement;
   return !!(ativo && (ativo.tagName === 'TEXTAREA' ||
