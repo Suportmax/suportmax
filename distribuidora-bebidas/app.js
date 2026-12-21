@@ -486,7 +486,7 @@ function estadoPadrao() {
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
-    clientes: [],    // clientes conhecidos p/ sugerir na abertura: { nome, compras, ultimaCompraEm, atualizadoEm }
+    clientes: [],    // seção antiga mantida só p/ compatibilidade de sincronização (não é mais mostrada nem alimentada)
     caixaDias: {},   // 'AAAA-MM-DD' -> { abertura, movimentos:[{id,tipo,valor,obs,em}], contado, fechadoEm, atualizadoEm }
     atualizadoEm: new Date().toISOString(),
   };
@@ -541,11 +541,6 @@ function migrarEstado(dados) {
   }
   if ('carrinhoBalcao' in dados || 'clienteBalcao' in dados) {
     delete dados.carrinhoBalcao; delete dados.clienteBalcao; alterou = true;
-  }
-  // Clientes conhecidos: semeia com os nomes já usados em vendas/contas abertas.
-  const conhecidos = L.clientesConhecidosDe(dados);
-  if (JSON.stringify(conhecidos) !== JSON.stringify(dados.clientes)) {
-    dados.clientes = conhecidos; alterou = true;
   }
   return alterou;
 }
@@ -1288,12 +1283,8 @@ function adicionarItem(itens, produtoId, tipo) {
 
 
 /* ---- Nome do cliente na abertura da conta ----
-   Cliente conhecido: sugere nomes já usados; nome fica visível na tela
-   de lançamento, no seletor/card e na barra fixa, e dá para trocar. */
-function registrarNomeCliente(nome, foiCompra) {
-  if (!String(nome || '').trim()) return;
-  estado.clientes = L.registrarClienteConhecido(estado.clientes, nome, new Date().toISOString(), !!foiCompra);
-}
+   Só digitar o nome (sem lista de sugestões enchendo a tela); o nome
+   fica visível no lançamento, no seletor/card e na barra fixa. */
 function rotuloContaCliente(rotulo, nome) {
   return rotulo + (nome && nome.trim() ? ' · ' + nome.trim() : '');
 }
@@ -1303,44 +1294,17 @@ function htmlFaixaCliente(rotulo, nome, idBotao) {
     <span class="trocarNome">${nome && nome.trim() ? 'trocar ›' : 'colocar nome ›'}</span>
   </button>`;
 }
-function textoUltimaCompra(cliente) {
-  const partes = [];
-  if (cliente.compras) partes.push(cliente.compras + (cliente.compras === 1 ? ' compra' : ' compras'));
-  if (cliente.ultimaCompraEm) {
-    partes.push('última ' + new Date(cliente.ultimaCompraEm).toLocaleDateString('pt-BR'));
-  }
-  return partes.join(' · ');
-}
-/* Pede o nome sem travar a venda: sugestões de conhecidos conforme digita,
-   confirmar, ou "Sem nome" e segue lançando. aoConfirmar(nome) sempre chama. */
+/* Pede o nome sem travar a venda: só o campo, confirmar ou "Sem nome". */
 function pedirNomeCliente({ titulo, nomeAtual, aoConfirmar }) {
   abrirModal(titulo, `
-    <p class="muted">Quem é o cliente desta conta? Os conhecidos aparecem abaixo — é só tocar no nome.</p>
+    <p class="muted">Quem é o cliente desta conta?</p>
     <div class="campo"><label>Nome do cliente</label>
       <input id="nomeClientePedido" class="nomeClienteInput" value="${esc(nomeAtual || '')}"
         placeholder="Ex.: João" autocomplete="off" enterkeyhint="done"></div>
-    <div id="sugestoesCliente" class="sugestoesCliente"></div>
     <button class="btn verdeBtn bloco" id="confirmarNomeCliente" style="margin-top:10px">✅ Confirmar nome</button>
     <button class="btn claro bloco" id="semNomeCliente" style="margin-top:8px">Sem nome — continuar</button>`);
   const campo = document.getElementById('nomeClientePedido');
-  const caixa = document.getElementById('sugestoesCliente');
-  const desenharSugestoes = () => {
-    const sugestoes = L.sugerirClientes(estado, campo.value, 8)
-      .filter(c => L.chaveCliente(c.nome) !== L.chaveCliente(campo.value));
-    caixa.innerHTML = sugestoes.length
-      ? '<p class="muted" style="margin:8px 0 6px">Clientes conhecidos:</p>' + sugestoes.map(c =>
-          `<button class="sugestaoCliente" data-cliente="${esc(c.nome)}">
-             <strong>👤 ${esc(c.nome)}</strong>
-             ${textoUltimaCompra(c) ? '<small>' + esc(textoUltimaCompra(c)) + '</small>' : ''}
-           </button>`).join('')
-      : '';
-    caixa.querySelectorAll('[data-cliente]').forEach(btn => btn.onclick = () => {
-      fecharModal(); aoConfirmar(btn.dataset.cliente);
-    });
-  };
-  campo.oninput = desenharSugestoes;
   campo.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('confirmarNomeCliente').click(); } };
-  desenharSugestoes();
   document.getElementById('confirmarNomeCliente').onclick = () => {
     const nome = campo.value.replace(/\s+/g, ' ').trim();
     fecharModal(); aoConfirmar(nome);
@@ -1356,7 +1320,6 @@ function trocarNomeConta(conta, rotulo, aoMudar) {
     aoConfirmar: nome => {
       conta.nome = nome;
       conta.nomePerguntado = true;
-      registrarNomeCliente(nome, false);
       salvar(); aoMudar();
       toast(nome ? '👤 Conta de ' + nome + '.' : 'Conta sem nome.');
     },
@@ -1568,7 +1531,6 @@ function ligarGradeBalcao() {
           comanda.nome = nome;
           comanda.nomePerguntado = true;
           comanda.abertaEm = new Date().toISOString();
-          registrarNomeCliente(nome, false);
           salvar();
           continuar();
         },
@@ -1631,7 +1593,6 @@ function abrirMesa(n) {
         nome, nomePerguntado: true,
         abertaEm: new Date().toISOString(), itens: [], observacao: '',
       };
-      registrarNomeCliente(nome, false);
       salvar(); mesaAbertaDetalhe = n; renderMesas();
       toast('Mesa ' + n + ' aberta' + (nome ? ' para ' + nome : '') + '.');
     },
@@ -1734,7 +1695,6 @@ function ligarGradeMesa(n) {
         aoConfirmar: nome => {
           mesa.nome = nome;
           mesa.nomePerguntado = true;
-          registrarNomeCliente(nome, false);
           salvar();
           continuar();
         },
@@ -1888,7 +1848,6 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
     vendidoPor: usuario ? (usuario.email || '') : '', papelVendedor: papelAtual(),
   };
   estado.vendas.unshift(venda);
-  registrarNomeCliente(venda.cliente, true);
   if (opcoes.aoConcluir) opcoes.aoConcluir();
   salvar();
   renderizarTudo();
