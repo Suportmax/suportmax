@@ -135,7 +135,7 @@ teste('modal de e-mail aberto nao sobrevive sem login (foto 21/12 06:59)', () =>
 
 teste('abrir pelo icone cai no cartao de login no meio da tela', () => {
   const app = ler('app.js'); const css = ler('styles.css');
-  assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais);'),
+  assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais) || appInstalado();'),
     'abertura com usuario cadastrado ja nasce com a tela de login armada');
   assert.ok(app.includes("window.addEventListener('pageshow'") && app.includes('evento.persisted'),
     'voltar depois de fechado mostra o login de novo');
@@ -143,6 +143,24 @@ teste('abrir pelo icone cai no cartao de login no meio da tela', () => {
     'login cobre a tela toda, sem sistema aberto atras');
   assert.ok(css.includes('.gateCaixa') && css.includes('margin: auto'),
     'cartao de login no meio da tela, igual ao CRM');
+});
+
+teste('usuarios com senha espelhados no aparelho e icone sempre pede login (foto 21/12 07:03)', () => {
+  const app = ler('app.js');
+  // Defeito real: abrir pelo icone caiu em Modo local sem login. O atalho
+  // do iPhone tem armazenamento separado do Safari e nao conhecia a emily.
+  assert.ok(app.includes("CHAVE_USUARIOS_APARELHO = 'distribuidora-bebidas-usuarios-v1'"),
+    'espelho de usuarios em chave propria do aparelho');
+  assert.ok(app.includes('aplicarEspelhoUsuarios(dados)') && app.includes('gravarEspelhoUsuarios()'),
+    'espelho aplicado ao abrir e gravado ao salvar/sincronizar');
+  assert.ok(app.includes('if (!temUsuariosLocais()) return appInstalado() && gateArmado'),
+    'app instalado sem usuarios sincronizados ainda cai no cartao de login');
+  assert.ok(app.includes('o dono entra pelo e-mail abaixo uma vez para sincronizar a equipe'),
+    'primeira abertura no atalho orienta sincronizar a equipe pelo dono');
+  assert.ok(app.includes('if (precisaGate()) { aviso.hidden = true;'),
+    'faixa Modo local/Criar conta nao aparece atras do login');
+  assert.ok(app.includes('verificarAtualizacaoAgora(true)'),
+    'abrir confere versao nova e recarrega para ela');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

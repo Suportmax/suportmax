@@ -8,6 +8,7 @@ const SUPABASE_ANON_KEY = 'sb_publishable_2T50l5xtMDSARsCp4-xWWA_6Ie2s3DY'; // c
 const CHAVE_LOCAL = 'distribuidora-bebidas-v1';
 const CHAVE_BACKUP = 'distribuidora-bebidas-backup-v1';
 const CHAVE_SYNC = 'distribuidora-bebidas-sync-v1';
+const CHAVE_USUARIOS_APARELHO = 'distribuidora-bebidas-usuarios-v1';
 const NOME_PADRAO = 'Império das Bebidas';
 const LOGO_PADRAO = 'img/logo.svg';
 
@@ -866,7 +867,7 @@ let donoLiberado = false;      // entrou como Administrador (e-mail) nesta abert
 /* A tela de acesso vale na ABERTURA (e ao trocar de usuário): se o
    cadastro chegar depois pela sincronização, não tranca quem já está
    usando; vale na próxima abertura. */
-let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais);
+let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais) || appInstalado();
 try {
   const retomada = JSON.parse(sessionStorage.getItem('bebidasSessaoRetomada') || 'null');
   sessionStorage.removeItem('bebidasSessaoRetomada');
@@ -878,7 +879,13 @@ try {
 function temUsuariosLocais() { return L.precisaTelaAcessoLocal(estado.usuariosLocais); }
 let gateUsuarioPrefill = ''; // nome vindo do botão "Entrar como ..." do e-mail do dono
 function precisaGate() {
-  if (!temUsuariosLocais() || sessaoLocal) return false;
+  if (sessaoLocal) return false;
+  /* Abrir pelo icone (app instalado) sempre cai no cartao de login,
+     igual ao CRM, mesmo se este atalho ainda nao sincronizou os
+     usuarios (armazenamento do atalho e separado do Safari no iPhone):
+     o dono entra pelo e-mail uma vez, a equipe sincroniza e o espelho
+     do aparelho passa a reconhecer os nomes sem sessao. */
+  if (!temUsuariosLocais()) return appInstalado() && gateArmado && !(donoLiberado && usuario);
   /* donoLiberado so vale com a sessao do dono viva neste aparelho.
      Liberacao retomada de atualizacao sem sessao (logoff feito) deixava
      o sistema aberto atras do modal de e-mail, com "emily" digitado no
@@ -910,18 +917,53 @@ let syncStatus = 'local';     // local | sincronizando | sincronizado | sem-tabe
 let supabaseClient = null;
 let timerSync = null;
 
+/* Espelho dos usuarios com senha neste aparelho, em chave propria:
+   independente da sessao do dono e do estado geral. Se o estado for
+   substituido numa sincronizacao/restauracao, o cadastro (sal+hash)
+   continua reconhecido na tela de login sem sessao. No iPhone, o
+   atalho da tela inicial tem armazenamento separado do Safari: por
+   isso o dono entra com e-mail uma vez no atalho, sincroniza a equipe
+   e o espelho passa a valer ali nas proximas aberturas. */
+function lerEspelhoUsuarios() {
+  try {
+    const espelho = JSON.parse(localStorage.getItem(CHAVE_USUARIOS_APARELHO) || 'null');
+    if (espelho && Array.isArray(espelho.usuariosLocais)) return espelho;
+  } catch (e) {}
+  return { usuariosLocais: [], apagadosUsuariosLocais: {} };
+}
+function gravarEspelhoUsuarios() {
+  try {
+    localStorage.setItem(CHAVE_USUARIOS_APARELHO, JSON.stringify({
+      usuariosLocais: estado.usuariosLocais || [],
+      apagadosUsuariosLocais: (estado.apagados && estado.apagados.usuariosLocais) || {},
+      atualizadoEm: new Date().toISOString(),
+    }));
+  } catch (e) {}
+}
+function aplicarEspelhoUsuarios(dados) {
+  const espelho = lerEspelhoUsuarios();
+  dados.apagados = dados.apagados || {};
+  const apagados = { ...(espelho.apagadosUsuariosLocais || {}) };
+  for (const [id, ts] of Object.entries(dados.apagados.usuariosLocais || {})) {
+    if (!apagados[id] || String(ts) > String(apagados[id])) apagados[id] = ts;
+  }
+  dados.apagados.usuariosLocais = apagados;
+  dados.usuariosLocais = L.mesclarUsuariosLocais(
+    dados.usuariosLocais || [], espelho.usuariosLocais || [], apagados, 0, 0);
+  return dados;
+}
 function carregarLocal() {
   try {
     const bruto = localStorage.getItem(CHAVE_LOCAL);
     if (bruto) {
       const dados = JSON.parse(bruto);
-      if (migrarEstado(dados)) {
-        try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(dados)); } catch (e) {}
-      }
+      migrarEstado(dados);
+      aplicarEspelhoUsuarios(dados);
+      try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(dados)); } catch (e) {}
       return dados;
     }
   } catch (e) { /* começa do padrão */ }
-  return estadoPadrao();
+  return aplicarEspelhoUsuarios(estadoPadrao());
 }
 
 /* ---- Sincronização celular + computador, sem perder dados ----
@@ -1016,6 +1058,7 @@ function salvar(agendarSync = true) {
   carimbarAlteracoes();
   estado.atualizadoEm = new Date().toISOString();
   try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) { toast('⚠️ Não consegui salvar no aparelho (memória cheia?).'); }
+  gravarEspelhoUsuarios();
   snapshotSalvo = cloneEstado(estado);
   pendenteSync = true; gravarSyncLocal();
   if (agendarSync && usuario) {
@@ -1186,6 +1229,7 @@ async function sincronizar(motivo) {
     ultimaSyncEm = new Date().toISOString();
     gravarSyncLocal();
     try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) {}
+    gravarEspelhoUsuarios();
     snapshotSalvo = cloneEstado(estado);
     syncStatus = 'sincronizado';
     if (mudouLocal) renderizarTudo();
@@ -1256,6 +1300,7 @@ function atualizarTopo() {
   const logo = document.getElementById('logoTopo');
   if (c.logo) { logo.src = c.logo; logo.hidden = false; } else logo.hidden = true;
   const aviso = document.getElementById('avisoLocal');
+  if (precisaGate()) { aviso.hidden = true; aviso.innerHTML = ''; return; }
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (sessaoLocal) {
     const syncTexto = !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
@@ -3190,7 +3235,7 @@ function htmlGateAcesso() {
   return `<div class="gateCaixa">
     <div class="gateLogoCaixa"><img class="gateLogo" src="${esc(c.logo || 'img/logo.svg')}" alt="Logo ${esc(c.nomeEmpresa || NOME_PADRAO)}"></div>
     <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
-    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>Toque no seu nome e digite sua senha para entrar.</p>
+    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>${ativos.length ? 'Toque no seu nome e digite sua senha para entrar.' : 'Digite seu usuário e sua senha para entrar. Se o seu nome ainda não aparece neste aparelho, o dono entra pelo e-mail abaixo uma vez para sincronizar a equipe.'}</p>
     <div class="gateNomes">
       ${ativos.map(u => `<button type="button" class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
@@ -3202,8 +3247,9 @@ function htmlGateAcesso() {
     </form>
     <div class="gateRodape">
       <button type="button" class="gateAdminLink" id="gateAdmin">👑 Dono: entrar com meu e-mail</button>
+      <p class="muted" style="margin-top:8px;font-size:12px">Versão ${esc(window.BEBIDAS_VERSAO || '')}</p>
     </div>
-    <form id="gateAdminForm" hidden novalidate>
+    <form id="gateAdminForm" ${ativos.length ? 'hidden' : ''} novalidate>
       <p class="muted" style="margin-top:10px">Só o <strong>dono</strong> entra aqui, com o e-mail e a senha já cadastrados. Funcionário entra acima, com usuário e senha.</p>
       <div class="campo"><label>E-mail do dono</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
       <div class="campo"><label>Senha</label><input id="gateSenhaAdmin" type="password" autocomplete="current-password"></div>
@@ -3253,7 +3299,7 @@ function atualizarGate() {
     if (el && gateJaAberto) digitado[id] = el.value;
   }
   const formAdmin = document.getElementById('gateAdminForm');
-  const adminAberto = gateJaAberto && !!(formAdmin && !formAdmin.hidden);
+  const adminAberto = (gateJaAberto && !!(formAdmin && !formAdmin.hidden)) || !temUsuariosLocais();
   const avisoAdmin = (document.getElementById('gateAdminAviso') || {}).textContent || '';
   const focado = document.activeElement && document.activeElement.id;
   gate.hidden = false;
@@ -3380,7 +3426,7 @@ async function fazerLogoff() {
     acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
     usuariosEmpresa = null;
   }
-  gateArmado = plano.voltaTelaAcesso;
+  gateArmado = plano.voltaTelaAcesso || appInstalado();
   fecharModal();
   aplicarAcessoNasAbas();
   renderizarTudo();
@@ -3949,6 +3995,7 @@ function aplicarAtualizacao(forcar) {
     sessionStorage.setItem('bebidasSessaoRetomada', JSON.stringify(
       { quando: Date.now(), sessaoLocal, donoLiberado }));
     localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado));
+    gravarEspelhoUsuarios();
   } catch (e) {}
   toast('✨ Atualizando o sistema…');
   setTimeout(() => window.location.reload(), 400);
@@ -3966,22 +4013,22 @@ window.addEventListener('beforeinstallprompt', evento => {
   if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
 });
 
-async function verificarAtualizacaoAgora() {
-  if (!navigator.onLine) { toast('📴 Sem internet: não dá para verificar agora. O sistema continua do cache.'); return; }
-  toast('🔄 Verificando atualização…');
+async function verificarAtualizacaoAgora(silencioso) {
+  if (!navigator.onLine) { if (!silencioso) toast('📴 Sem internet: não dá para verificar agora. O sistema continua do cache.'); return; }
+  if (!silencioso) toast('🔄 Verificando atualização…');
   try {
     if (registroSW) await registroSW.update();
     const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
     const texto = await resposta.text();
     const achada = texto.match(/BEBIDAS_VERSAO = '([^']+)'/);
     if (achada && achada[1] !== VERSAO_SISTEMA) {
-      toast('✨ Versão nova encontrada: ' + achada[1]);
+      if (!silencioso) toast('✨ Versão nova encontrada: ' + achada[1]);
       aplicarAtualizacao();
       return;
     }
-    toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
+    if (!silencioso) toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
   } catch (e) {
-    toast('Não consegui verificar agora. Tente de novo com internet.');
+    if (!silencioso) toast('Não consegui verificar agora. Tente de novo com internet.');
   }
 }
 
@@ -4005,6 +4052,7 @@ function iniciarAppCache() {
       registroSW = registro;
       const conferir = () => { if (navigator.onLine) registro.update().catch(() => {}); };
       conferir();
+      verificarAtualizacaoAgora(true); // abrir ja confere versao nova e recarrega para ela
       setInterval(conferir, 5 * 60 * 1000);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
       window.addEventListener('online', conferir);
@@ -4019,7 +4067,7 @@ aplicarAcessoNasAbas();
    igual ao CRM, sempre que houver usuarios cadastrados e ninguem
    logado nesta abertura. Nada de sistema aberto atras. */
 window.addEventListener('pageshow', evento => {
-  if (evento.persisted && temUsuariosLocais() && !sessaoLocal && !donoLiberado) {
+  if (evento.persisted && (temUsuariosLocais() || appInstalado()) && !sessaoLocal && !donoLiberado) {
     mostrarTelaLogin();
   }
 });
