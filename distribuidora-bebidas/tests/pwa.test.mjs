@@ -141,8 +141,25 @@ teste('abrir pelo icone cai no cartao de login no meio da tela', () => {
     'voltar depois de fechado mostra o login de novo');
   assert.ok(css.includes('#gateAcesso') && css.includes('inset: 0'),
     'login cobre a tela toda, sem sistema aberto atras');
-  assert.ok(css.includes('.gateCaixa') && css.includes('margin: auto'),
-    'cartao de login no meio da tela, igual ao CRM');
+  assert.ok(css.includes('.gateCaixa') && css.includes('margin: 0 auto'),
+    'cartao de login centralizado na largura, igual ao CRM');
+});
+
+teste('nomes sincronizados visiveis no login do celular (relato 21/12)', () => {
+  const app = ler('app.js'); const css = ler('styles.css');
+  // Defeito real: nomes sincronizados escondidos/cortados no topo da
+  // tela de login no celular. O cartao era centralizado com margin auto
+  // dentro de um flex: mais alto que a tela, o topo ficava fora do
+  // alcance da rolagem.
+  const gate = css.slice(css.indexOf('#gateAcesso {'), css.indexOf('.gateErro'));
+  assert.ok(!/margin:\s*auto/.test(gate), 'sem margin auto cortando o topo do cartao');
+  assert.ok(gate.includes('overflow-y: auto'), 'cartao rola dentro da tela de login');
+  assert.ok(gate.includes('env(safe-area-inset-top)'), 'respiro abaixo do topo do aparelho');
+  assert.ok(gate.includes('grid-template-columns: 1fr 1fr'), 'nomes em duas colunas visiveis');
+  assert.ok(gate.includes('min-height: 54px'), 'nome grande para tocar');
+  const nomes = app.indexOf('class="gateNomes"');
+  const campo = app.indexOf('id="gateUsuario"');
+  assert.ok(nomes > 0 && campo > nomes, 'nomes logo acima do campo usuario');
 });
 
 teste('usuarios com senha espelhados no aparelho e icone sempre pede login (foto 21/12 07:03)', () => {
