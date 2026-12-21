@@ -119,6 +119,89 @@ alter table public.bebidas_empresa_state
   add column if not exists atualizado_por uuid references auth.users(id) on delete set null,
   add column if not exists updated_at timestamptz not null default now();
 
+-- Checks antigos divergentes de papel/status são substituídos pelos
+-- atuais. Uma versão antiga pode ter constraint com o MESMO nome mas
+-- valores diferentes (ex.: bebidas_convites_papel_check recusando
+-- 'garcom'); por isso derruba qualquer check que envolva as colunas
+-- papel/status das duas tabelas, normaliza valores legados e os checks
+-- atuais são recriados mais abaixo. Não apaga linhas.
+do $$
+declare
+  c record;
+begin
+  for c in
+    select con.conname, rel.relname as tabela
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace ns on ns.oid = rel.relnamespace
+    where ns.nspname = 'public'
+      and rel.relname in ('bebidas_membros', 'bebidas_convites')
+      and con.contype = 'c'
+      and exists (
+        select 1 from pg_attribute att
+        where att.attrelid = rel.oid
+          and att.attname in ('papel', 'status')
+          and att.attnum = any (con.conkey)
+      )
+  loop
+    execute format('alter table public.%I drop constraint %I', c.tabela, c.conname);
+  end loop;
+end;
+$$;
+
+-- Valores legados viram os atuais; desconhecido cai no padrão seguro
+-- (garcom/pendente no membro, garcom/aberto no convite), sem apagar a linha.
+update public.bebidas_membros set
+  papel = case lower(trim(coalesce(papel, '')))
+    when 'admin' then 'admin'
+    when 'administrador' then 'admin'
+    when 'dono' then 'admin'
+    when 'proprietario' then 'admin'
+    when 'proprietário' then 'admin'
+    when 'caixa' then 'caixa'
+    when 'garcom' then 'garcom'
+    when 'garçom' then 'garcom'
+    when 'atendente' then 'garcom'
+    when 'estoque' then 'estoque'
+    when 'consulta' then 'consulta'
+    else 'garcom' end,
+  status = case lower(trim(coalesce(status, '')))
+    when 'ativo' then 'ativo'
+    when 'aprovado' then 'ativo'
+    when 'pendente' then 'pendente'
+    when 'aguardando' then 'pendente'
+    when 'desativado' then 'desativado'
+    when 'inativo' then 'desativado'
+    else 'pendente' end
+where papel is null or status is null
+   or lower(trim(papel)) not in ('admin','caixa','garcom','estoque','consulta')
+   or lower(trim(status)) not in ('ativo','pendente','desativado');
+update public.bebidas_convites set
+  papel = case lower(trim(coalesce(papel, '')))
+    when 'admin' then 'admin'
+    when 'administrador' then 'admin'
+    when 'dono' then 'admin'
+    when 'proprietario' then 'admin'
+    when 'proprietário' then 'admin'
+    when 'caixa' then 'caixa'
+    when 'garcom' then 'garcom'
+    when 'garçom' then 'garcom'
+    when 'atendente' then 'garcom'
+    when 'estoque' then 'estoque'
+    when 'consulta' then 'consulta'
+    else 'garcom' end,
+  status = case lower(trim(coalesce(status, '')))
+    when 'aberto' then 'aberto'
+    when 'pendente' then 'aberto'
+    when 'usado' then 'usado'
+    when 'aceito' then 'usado'
+    when 'cancelado' then 'cancelado'
+    when 'expirado' then 'cancelado'
+    else 'aberto' end
+where papel is null or status is null
+   or lower(trim(papel)) not in ('admin','caixa','garcom','estoque','consulta')
+   or lower(trim(status)) not in ('aberto','usado','cancelado');
+
 -- Linhas antigas com NULL nas colunas que o sistema espera preenchidas.
 update public.bebidas_state
   set data = coalesce(data, '{}'::jsonb),
@@ -189,11 +272,11 @@ alter table public.bebidas_empresa_state
   alter column data set default '{}'::jsonb,
   alter column updated_at set default now();
 
--- NOT NULL, unicidade e checks: tenta adicionar sem quebrar dados
--- existentes. Se alguma linha antiga impedir (duplicado, valor fora da
--- lista), o item é pulado com aviso em vez de derrubar o script todo;
--- nesse caso a constraint antiga divergente continua valendo e deve
--- ser conferida na mão. Chaves estrangeiras de colunas que já existiam
+-- NOT NULL e unicidade: tenta adicionar sem quebrar dados existentes.
+-- Se alguma linha antiga impedir (duplicado), o item é pulado com aviso
+-- em vez de derrubar o script todo. Os checks de papel/status foram
+-- derrubados e normalizados acima e são recriados aqui nos valores
+-- atuais. Chaves estrangeiras de colunas que já existiam
 -- sem FK também não são forçadas aqui (linha órfã derrubaria a
 -- migração); as funções abaixo não dependem delas.
 do $$
@@ -233,50 +316,22 @@ begin
     end;
   end loop;
 
-  if not exists (select 1 from pg_constraint
-                 where conname = 'bebidas_membros_papel_check'
-                   and conrelid = 'public.bebidas_membros'::regclass) then
-    begin
-      alter table public.bebidas_membros
-        add constraint bebidas_membros_papel_check
-        check (papel in ('admin','caixa','garcom','estoque','consulta'));
-    exception when others then
-      raise notice 'Check de papel em bebidas_membros pulado: %', sqlerrm;
-    end;
-  end if;
-  if not exists (select 1 from pg_constraint
-                 where conname = 'bebidas_membros_status_check'
-                   and conrelid = 'public.bebidas_membros'::regclass) then
-    begin
-      alter table public.bebidas_membros
-        add constraint bebidas_membros_status_check
-        check (status in ('ativo','pendente','desativado'));
-    exception when others then
-      raise notice 'Check de status em bebidas_membros pulado: %', sqlerrm;
-    end;
-  end if;
-  if not exists (select 1 from pg_constraint
-                 where conname = 'bebidas_convites_papel_check'
-                   and conrelid = 'public.bebidas_convites'::regclass) then
-    begin
-      alter table public.bebidas_convites
-        add constraint bebidas_convites_papel_check
-        check (papel in ('admin','caixa','garcom','estoque','consulta'));
-    exception when others then
-      raise notice 'Check de papel em bebidas_convites pulado: %', sqlerrm;
-    end;
-  end if;
-  if not exists (select 1 from pg_constraint
-                 where conname = 'bebidas_convites_status_check'
-                   and conrelid = 'public.bebidas_convites'::regclass) then
-    begin
-      alter table public.bebidas_convites
-        add constraint bebidas_convites_status_check
-        check (status in ('aberto','usado','cancelado'));
-    exception when others then
-      raise notice 'Check de status em bebidas_convites pulado: %', sqlerrm;
-    end;
-  end if;
+  -- Recria os checks nos valores atuais (os antigos, mesmo com o
+  -- mesmo nome, já foram derrubados e os dados normalizados acima).
+  alter table public.bebidas_membros
+    drop constraint if exists bebidas_membros_papel_check,
+    add constraint bebidas_membros_papel_check
+      check (papel in ('admin','caixa','garcom','estoque','consulta')),
+    drop constraint if exists bebidas_membros_status_check,
+    add constraint bebidas_membros_status_check
+      check (status in ('ativo','pendente','desativado'));
+  alter table public.bebidas_convites
+    drop constraint if exists bebidas_convites_papel_check,
+    add constraint bebidas_convites_papel_check
+      check (papel in ('admin','caixa','garcom','estoque','consulta')),
+    drop constraint if exists bebidas_convites_status_check,
+    add constraint bebidas_convites_status_check
+      check (status in ('aberto','usado','cancelado'));
 end;
 $$;
 
