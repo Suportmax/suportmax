@@ -74,6 +74,65 @@
     }
     return '';
   }
+  /* ---- Usuários locais com senha (sem e-mail) ----
+     O Administrador cadastra nome + senha básica + acesso em
+     Configurações. Nada de e-mail/convite: ao abrir o sistema aparece a
+     tela de acesso e a pessoa entra com nome e senha. A senha NUNCA é
+     guardada em texto puro: só sal + hash (calculado no app via
+     WebCrypto). Os cadastros viajam no estado sincronizado da empresa,
+     então o mesmo usuário vale no celular e no computador.
+     Administrador local não é oferecido: o dono já entra com e-mail e
+     senha dele; usuário local é para a equipe (garçom/caixa/estoque/
+     consulta), sem acesso a configurações de administrador. */
+  const PAPEIS_LOCAIS = ['garcom', 'caixa', 'estoque', 'consulta'];
+  function chaveUsuarioLocal(nome) { return normalizarNome(nome); }
+  function validarNovoUsuarioLocal({ nome, senha, papel }, existentes) {
+    const limpo = String(nome || '').replace(/\s+/g, ' ').trim();
+    if (!limpo) return 'Informe o nome do usuário.';
+    if (!PAPEIS_LOCAIS.includes(papel)) return 'Escolha o acesso do usuário.';
+    if (!senha || String(senha).length < 4) return 'A senha precisa ter pelo menos 4 caracteres.';
+    const chave = chaveUsuarioLocal(limpo);
+    if ((existentes || []).some(u => u && chaveUsuarioLocal(u.nome) === chave)) {
+      return 'Já existe um usuário com esse nome. Use outro nome ou troque a senha do existente.';
+    }
+    return '';
+  }
+  function registroUsuarioLocal({ id, nome, papel, sal, hash, agoraISO }) {
+    const agora = agoraISO || new Date().toISOString();
+    return {
+      id, nome: String(nome || '').replace(/\s+/g, ' ').trim(), papel,
+      ativo: true, sal: String(sal || ''), hash: String(hash || ''),
+      criadoEm: agora, atualizadoEm: agora,
+    };
+  }
+  function encontrarUsuarioLocal(usuarios, nome) {
+    const chave = chaveUsuarioLocal(nome);
+    if (!chave) return null;
+    return (usuarios || []).find(u => u && chaveUsuarioLocal(u.nome) === chave) || null;
+  }
+  /* Confere a entrada: o app calcula o hash da senha digitada com o sal
+     do cadastro e passa aqui. Motivo interno só para o app decidir a
+     mensagem; a tela mostra aviso genérico, sem dizer o que errou. */
+  function autenticarUsuarioLocal(usuarios, nome, hashCalculado) {
+    const usuario = encontrarUsuarioLocal(usuarios, nome);
+    if (!usuario) return { ok: false, motivo: 'nao-encontrado' };
+    if (usuario.ativo === false) return { ok: false, motivo: 'desativado', usuario };
+    if (!hashCalculado || String(hashCalculado) !== String(usuario.hash || '')) {
+      return { ok: false, motivo: 'senha', usuario };
+    }
+    return { ok: true, usuario };
+  }
+  function precisaTelaAcessoLocal(usuarios) {
+    return (usuarios || []).some(u => u && u.ativo !== false);
+  }
+  /* Merge dos cadastros entre aparelhos: por id, edição mais nova vence,
+     excluído (tombstone) não ressuscita. */
+  function mesclarUsuariosLocais(local, remoto, apagados, tsLocal, tsRemoto) {
+    return mesclarLista(local, remoto, tsLocal, tsRemoto, apagados || {},
+      ['atualizadoEm', 'criadoEm'])
+      .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+  }
+
   function transicaoUsuarioValida(atual, novoPapel, novoStatus, ehDono) {
     if (!PAPEIS.some(p => p.id === novoPapel)) return 'Acesso inválido.';
     if (!['ativo','pendente','desativado'].includes(novoStatus)) return 'Situação inválida.';
@@ -1277,7 +1336,8 @@
       Object.keys(estado.apagados.balcoes || {}).length > 0);
     const temClientes = Array.isArray(estado.clientes) && estado.clientes.length > 0;
     const temLimpezas = Array.isArray(estado.limpezasContas) && estado.limpezasContas.length > 0;
-    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temLimpezas && !temApagados && !estado.vendasLimpeza;
+    const temUsuariosLocais = Array.isArray(estado.usuariosLocais) && estado.usuariosLocais.length > 0;
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temLimpezas && !temUsuariosLocais && !temApagados && !estado.vendasLimpeza;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -1293,6 +1353,7 @@
       mesas: unirApagados(local.apagados && local.apagados.mesas, remoto.apagados && remoto.apagados.mesas),
       balcoes: unirApagados(local.apagados && local.apagados.balcoes, remoto.apagados && remoto.apagados.balcoes),
       vendas: unirApagados(local.apagados && local.apagados.vendas, remoto.apagados && remoto.apagados.vendas),
+      usuariosLocais: unirApagados(local.apagados && local.apagados.usuariosLocais, remoto.apagados && remoto.apagados.usuariosLocais),
     };
     const limpezaLocal = local.vendasLimpeza && local.vendasLimpeza.ate || '';
     const limpezaRemota = remoto.vendasLimpeza && remoto.vendasLimpeza.ate || '';
@@ -1361,6 +1422,7 @@
       produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias,
       clientes: mesclarClientes(local.clientes, remoto.clientes),
       limpezasContas: mesclarLimpezas(local.limpezasContas, remoto.limpezasContas),
+      usuariosLocais: mesclarUsuariosLocais(local.usuariosLocais, remoto.usuariosLocais, apagados.usuariosLocais, tsLocal, tsRemoto),
       limpezaVendasInicialFeita: !!(local.limpezaVendasInicialFeita || remoto.limpezaVendasInicialFeita),
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
@@ -1381,6 +1443,8 @@
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
+    PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
+    encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, mesclarUsuariosLocais,
     interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, mesclarClientes, limparConta, mesclarLimpezas,

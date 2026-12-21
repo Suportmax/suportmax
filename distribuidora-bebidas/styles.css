@@ -575,3 +575,22 @@ button[hidden], .tela[hidden] { display: none !important; }
 .comandaBalcao.sel .nomeComanda { color: #111; }
 .mesaCard .nomeComanda { font-size: 17px; }
 .barraFinalizar .barraTotal small { overflow-wrap: anywhere; }
+
+/* Tela de acesso (usuário local com senha): cobre tudo ao abrir */
+#gateAcesso {
+  position: fixed; inset: 0; z-index: 60; overflow-y: auto;
+  background: linear-gradient(160deg, #000000, #1d1d1d);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 14px calc(24px + env(safe-area-inset-bottom));
+}
+.gateCaixa {
+  width: 100%; max-width: 440px; background: #1c1c1c; border: 2px solid #ffc400;
+  border-radius: 16px; padding: 20px 16px; text-align: center;
+}
+.gateLogo { height: 84px; width: 84px; object-fit: contain; background: #000; border-radius: 50%; padding: 4px; }
+.gateCaixa h1 { color: #ffc400; font-size: 24px; margin: 8px 0 4px; overflow-wrap: anywhere; }
+.gateCaixa .campo { text-align: left; }
+.gateNomes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0; }
+.gateNome { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 120px; flex: 1 1 120px; }
+.gateNome small { font-weight: 600; opacity: .8; font-size: 12.5px; }
+.gateErro { color: #ff9d94; font-weight: 700; }

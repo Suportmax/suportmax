@@ -858,4 +858,79 @@ teste('merge do log de limpezas une sem duplicar', () => {
 });
 
 
+teste('usuário local: cadastrar valida nome, senha, acesso e duplicado', () => {
+  const existentes = [{ id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true }];
+  assert.equal(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '1234', papel: 'garcom' }, existentes), '');
+  assert.match(L.validarNovoUsuarioLocal({ nome: '  ', senha: '1234', papel: 'garcom' }, existentes), /nome/);
+  assert.match(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '123', papel: 'garcom' }, existentes), /4 caracteres/);
+  assert.match(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '1234', papel: 'admin' }, existentes), /acesso/);
+  assert.match(L.validarNovoUsuarioLocal({ nome: 'ROSA', senha: '1234', papel: 'caixa' }, existentes), /Já existe/);
+  assert.deepEqual(L.PAPEIS_LOCAIS, ['garcom', 'caixa', 'estoque', 'consulta']);
+});
+
+teste('usuário local: registro guarda só sal+hash, nunca a senha pura', () => {
+  const registro = L.registroUsuarioLocal({
+    id: 'u1', nome: ' Rosa ', papel: 'garcom', sal: 'sal123', hash: 'hashabc',
+    agoraISO: '2026-12-21T08:00:00.000Z',
+  });
+  assert.equal(registro.nome, 'Rosa');
+  assert.equal(registro.ativo, true);
+  assert.ok(!('senha' in registro));
+  assert.ok(!JSON.stringify(registro).includes('minhasenha'));
+});
+
+teste('usuário local: entrar com senha certa, errada e desativado', () => {
+  const usuarios = [
+    { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true, sal: 's1', hash: 'h-certa' },
+    { id: 'u2', nome: 'João', papel: 'caixa', ativo: false, sal: 's2', hash: 'h-joao' },
+  ];
+  const certa = L.autenticarUsuarioLocal(usuarios, ' rosa ', 'h-certa');
+  assert.equal(certa.ok, true);
+  assert.equal(certa.usuario.papel, 'garcom');
+  assert.deepEqual(L.autenticarUsuarioLocal(usuarios, 'Rosa', 'h-errada').motivo, 'senha');
+  assert.deepEqual(L.autenticarUsuarioLocal(usuarios, 'João', 'h-joao').motivo, 'desativado');
+  assert.deepEqual(L.autenticarUsuarioLocal(usuarios, 'Ninguém', 'h').motivo, 'nao-encontrado');
+});
+
+teste('usuário local: sem cadastro ativo abre direto, com cadastro pede acesso', () => {
+  assert.equal(L.precisaTelaAcessoLocal([]), false);
+  assert.equal(L.precisaTelaAcessoLocal(undefined), false);
+  assert.equal(L.precisaTelaAcessoLocal([{ id: 'u1', nome: 'Rosa', ativo: false }]), false);
+  assert.equal(L.precisaTelaAcessoLocal([{ id: 'u1', nome: 'Rosa', ativo: true }]), true);
+});
+
+teste('usuário local: permissões por acesso valem para a sessão local', () => {
+  assert.ok(L.pode('garcom', 'lancar') && !L.pode('garcom', 'fechar') && !L.pode('garcom', 'relatorio'));
+  assert.ok(L.pode('caixa', 'fechar') && L.pode('caixa', 'relatorio') && !L.pode('caixa', 'config'));
+  assert.ok(L.pode('estoque', 'produtos') && !L.pode('estoque', 'lancar'));
+  assert.ok(L.pode('consulta', 'relatorio') && !L.pode('consulta', 'lancar'));
+  for (const papel of L.PAPEIS_LOCAIS) {
+    assert.ok(!L.pode(papel, 'usuarios'), papel + ' não cadastra usuários');
+    assert.ok(!L.pode(papel, 'backup'), papel + ' não mexe em backup');
+  }
+});
+
+teste('merge de usuários locais une sem duplicar e excluído não volta', () => {
+  const rosa = { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true, sal: 's', hash: 'h1', atualizadoEm: '2026-12-21T10:00:00.000Z' };
+  const rosaNovaSenha = { ...rosa, hash: 'h2', atualizadoEm: '2026-12-21T12:00:00.000Z' };
+  const joao = { id: 'u2', nome: 'João', papel: 'caixa', ativo: true, sal: 's', hash: 'h3', atualizadoEm: '2026-12-21T10:00:00.000Z' };
+  const unido = L.mesclarUsuariosLocais([rosa], [rosaNovaSenha, joao], {}, 0, 0);
+  assert.equal(unido.length, 2);
+  assert.equal(unido.find(u => u.id === 'u1').hash, 'h2', 'troca de senha mais nova vence');
+  const semJoao = L.mesclarUsuariosLocais([rosa], [joao],
+    { u2: '2026-12-21T13:00:00.000Z' }, 0, 0);
+  assert.deepEqual(semJoao.map(u => u.id), ['u1'], 'excluído não ressuscita');
+  const base = {
+    config: {}, produtos: [{ id: 'p1' }], mesas: {}, balcoes: {}, vendas: [],
+    atualizadoEm: '2026-12-21T10:00:00.000Z', usuariosLocais: [rosa],
+    apagados: { usuariosLocais: { u2: '2026-12-21T13:00:00.000Z' } },
+  };
+  const outro = { ...base, atualizadoEm: '2026-12-21T11:00:00.000Z', usuariosLocais: [rosaNovaSenha, joao], apagados: {} };
+  const mesclado = L.mesclarEstados(base, outro);
+  assert.deepEqual(mesclado.usuariosLocais.map(u => u.id), ['u1']);
+  assert.equal(mesclado.usuariosLocais[0].hash, 'h2');
+  assert.equal(L.estadoVazio({ usuariosLocais: [rosa] }), false);
+});
+
+
 console.log(`\n${passaram} testes passaram.`);

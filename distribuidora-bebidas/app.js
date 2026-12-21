@@ -491,7 +491,8 @@ $$;
 --   garcom:   só mesas e comandas do balcão (lançar), sem vendas/produtos/config
 --   estoque:  só produtos
 --   caixa:    mesas, comandas, vendas e caixa do dia, sem produtos/config
---   admin:    tudo
+--   admin:    tudo (inclusive usuariosLocais: cadastro local com senha,
+--             só o Administrador cria/troca senha/desativa)
 create or replace function public.bebidas_gravar_estado(p_data jsonb)
 returns timestamptz
 language plpgsql security definer set search_path = public as $$
@@ -518,7 +519,7 @@ begin
       when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
       else array[]::text[]
     end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas'] loop
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
           if exists (
@@ -751,7 +752,7 @@ function estadoPadrao() {
     },
     configAtualizadoEm: new Date().toISOString(),
     catalogoVersao: L.VERSAO_CATALOGO,
-    apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {} },
+    apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {}, usuariosLocais: {} },
     limpezaVendasInicialFeita: true,
     produtos: L.CATALOGO_EXEMPLOS.filter(item => !L.DUPLICADOS_CATALOGO[item.chave]).map(item => ({
       id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
@@ -764,6 +765,7 @@ function estadoPadrao() {
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
     clientes: [],    // seção antiga mantida só p/ compatibilidade de sincronização (não é mais mostrada nem alimentada)
+    usuariosLocais: [], // usuários locais com senha (só sal+hash, nunca a senha): { id, nome, papel, ativo, sal, hash, criadoEm, atualizadoEm }
     limpezasContas: [], // log de contas limpas: { id, em, origem, numero, cliente, itens, total, usuarioNome, usuarioEmail, papel }
     caixaDias: {},   // 'AAAA-MM-DD' -> { abertura, movimentos:[{id,tipo,valor,obs,em}], contado, fechadoEm, atualizadoEm }
     atualizadoEm: new Date().toISOString(),
@@ -782,11 +784,13 @@ function migrarEstado(dados) {
   dados.caixaDias = dados.caixaDias || {};
   dados.clientes = dados.clientes || [];
   dados.limpezasContas = Array.isArray(dados.limpezasContas) ? dados.limpezasContas : [];
+  dados.usuariosLocais = Array.isArray(dados.usuariosLocais) ? dados.usuariosLocais : [];
   dados.apagados = dados.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
   dados.apagados.balcoes = dados.apagados.balcoes || {};
   dados.apagados.vendas = dados.apagados.vendas || {};
+  dados.apagados.usuariosLocais = dados.apagados.usuariosLocais || {};
   let alterou = false;
   if (!dados.config.nomeEmpresa || dados.config.nomeEmpresa === 'Distribuidora de Bebidas') {
     dados.config.nomeEmpresa = NOME_PADRAO; alterou = true;
@@ -854,7 +858,35 @@ let sqlEquipePendente = false; // true quando o banco ainda não tem usuários/p
 let acessoCarregando = false;  // consultando bebidas_meu_acesso agora
 let acessoErro = '';           // erro da consulta de acesso (a seção mostra, nunca some)
 let usuariosEmpresa = null;    // lista carregada em Config (admin)
-function papelAtual() { return acesso.papel || 'admin'; }
+/* Usuário local com senha (Rosa etc.): entra na tela de acesso ao abrir,
+   sem e-mail. A sessão do dono no Supabase continua por trás para
+   sincronizar; quem manda nas permissões da tela é o papel local. */
+let sessaoLocal = null;        // { id, nome, papel } de quem entrou com senha local
+let donoLiberado = false;      // entrou como Administrador (e-mail) nesta abertura
+/* A tela de acesso vale na ABERTURA (e ao trocar de usuário): se o
+   cadastro chegar depois pela sincronização, não tranca quem já está
+   usando; vale na próxima abertura. */
+let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais);
+try {
+  const retomada = JSON.parse(sessionStorage.getItem('bebidasSessaoRetomada') || 'null');
+  sessionStorage.removeItem('bebidasSessaoRetomada');
+  if (retomada && Date.now() - retomada.quando < 5 * 60 * 1000) {
+    sessaoLocal = retomada.sessaoLocal || null;
+    donoLiberado = !!retomada.donoLiberado;
+  }
+} catch (e) {}
+function precisaGate() {
+  return gateArmado && L.precisaTelaAcessoLocal(estado.usuariosLocais) && !sessaoLocal && !donoLiberado;
+}
+function papelAtual() { return sessaoLocal ? sessaoLocal.papel : (acesso.papel || 'admin'); }
+function nomeUsuarioAtual() {
+  if (sessaoLocal) return sessaoLocal.nome;
+  return (acesso && acesso.nome) || '';
+}
+function emailUsuarioAtual() {
+  if (sessaoLocal) return ''; // funcionário local não é o e-mail do dono
+  return usuario ? (usuario.email || '') : '';
+}
 function pode(acao) { return L.pode(papelAtual(), acao); }
 function exigir(acao, mensagem) {
   if (pode(acao)) return true;
@@ -915,6 +947,7 @@ function carimbarAlteracoes() {
   estado.apagados.mesas = estado.apagados.mesas || {};
   estado.apagados.balcoes = estado.apagados.balcoes || {};
   estado.apagados.vendas = estado.apagados.vendas || {};
+  estado.apagados.usuariosLocais = estado.apagados.usuariosLocais || {};
   if (!snapshotSalvo) { snapshotSalvo = cloneEstado(estado); return; }
   const antesProd = new Map((snapshotSalvo.produtos || []).map(p => [p.id, p]));
   for (const p of estado.produtos || []) {
@@ -947,6 +980,13 @@ function carimbarAlteracoes() {
   for (const n of Object.keys(antesBalcoes)) {
     if (!estado.balcoes[n]) estado.apagados.balcoes[n] = agora;
   }
+  const antesUsuarios = new Map((snapshotSalvo.usuariosLocais || []).map(u => [u.id, u]));
+  for (const u of estado.usuariosLocais || []) {
+    const antes = antesUsuarios.get(u.id);
+    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(u))) u.atualizadoEm = agora;
+    antesUsuarios.delete(u.id);
+  }
+  for (const id of antesUsuarios.keys()) estado.apagados.usuariosLocais[id] = agora;
   const antesCaixa = snapshotSalvo.caixaDias || {};
   for (const [data, registro] of Object.entries(estado.caixaDias || {})) {
     const antes = antesCaixa[data];
@@ -990,6 +1030,7 @@ function iniciarSupabase() {
       else {
         acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
         acessoErro = ''; acessoCarregando = false; sqlEquipePendente = false;
+        donoLiberado = false; gateArmado = true;
         syncStatus = 'local'; atualizarTopo(); renderizarTudo();
       }
     }
@@ -1203,7 +1244,19 @@ function atualizarTopo() {
   if (c.logo) { logo.src = c.logo; logo.hidden = false; } else logo.hidden = true;
   const aviso = document.getElementById('avisoLocal');
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
-  if (!usuario) {
+  if (sessaoLocal) {
+    const syncTexto = !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
+      : syncStatus === 'sincronizando' || pendenteSync ? '☁️ Salvando…'
+      : syncStatus === 'erro' ? '⚠️ Não sincronizou · salvo no aparelho'
+      : '✅ Sincronizado' + horaSync;
+    definirStatusSync(syncTexto, '👤 ' + esc(sessaoLocal.nome) + ' · ' + esc(L.nomePapel(sessaoLocal.papel)));
+    aviso.hidden = false;
+    aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
+      esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
+      '<div class="faixaBotoes"><button class="btn claro cresce" id="trocarUsuarioTopo">🔄 Trocar usuário / Sair</button></div></div>';
+    const bt = document.getElementById('trocarUsuarioTopo');
+    if (bt) bt.onclick = trocarUsuario;
+  } else if (!usuario) {
     definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie sua conta ou entre para sincronizar no seu Supabase (celular + computador, sem perder nada).</div>' +
@@ -1379,8 +1432,10 @@ function telaSemAcesso(el, texto) {
     '</p></div>';
 }
 function renderizarTudo() {
+  validarSessaoLocal();
   renderBalcao(); renderMesas(); renderProdutos(); renderCaixa(); renderConfig();
   atualizarTopo();
+  atualizarGate();
 }
 
 function produtosAtivos() { return estado.produtos.filter(p => p.ativo !== false); }
@@ -1680,8 +1735,8 @@ async function limparContaComConfirmacao(origem, numero, aoLimpar) {
   if (!segunda) return;
   const resultado = L.limparConta(estado, {
     origem, numero, id: uid(),
-    usuarioNome: (acesso && acesso.nome) || '',
-    usuarioEmail: usuario ? (usuario.email || '') : '',
+    usuarioNome: nomeUsuarioAtual(),
+    usuarioEmail: emailUsuarioAtual(),
     papel: papelAtual(),
   });
   if (!resultado.log) return;
@@ -2166,7 +2221,7 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
     pagamentos: JSON.parse(JSON.stringify(pagamentos)),
     divisaoPessoas: pessoas > 1 ? pessoas : null,
     fechadaEm: new Date().toISOString(), cancelada: false,
-    vendidoPor: usuario ? (usuario.email || '') : '', papelVendedor: papelAtual(),
+    vendidoPor: sessaoLocal ? sessaoLocal.nome : (usuario ? (usuario.email || '') : ''), papelVendedor: papelAtual(),
   };
   estado.vendas.unshift(venda);
   if (opcoes.aoConcluir) opcoes.aoConcluir();
@@ -2853,6 +2908,281 @@ function renderCaixa() {
 }
 
 
+
+/* ---------------- Usuários locais com senha (sem e-mail) ----------------
+   O Administrador cadastra nome + senha básica + acesso em
+   Configurações. Ao abrir o sistema aparece a tela de acesso: a pessoa
+   toca no nome dela, digita a senha e entra com as permissões do
+   acesso. O dono entra pelo botão de e-mail, como sempre. A senha só
+   existe como sal + hash SHA-256 (WebCrypto, funciona offline). */
+function gerarSal() {
+  const bytes = new Uint8Array(16);
+  if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function hashSenhaLocal(sal, senha) {
+  const texto = sal + ':' + String(senha || '');
+  if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Reserva para navegador sem WebCrypto: mistura repetida, nunca texto puro.
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let volta = 0; volta < 2000; volta++) {
+    for (let i = 0; i < texto.length; i++) {
+      h1 = Math.imul(h1 ^ texto.charCodeAt(i), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + texto.charCodeAt(i) + volta, 0x85ebca6b) >>> 0;
+    }
+  }
+  return 'reserva-' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+function opcoesPapelLocal(selecionado) {
+  return L.PAPEIS_LOCAIS.map(id => {
+    const papel = L.PAPEIS.find(x => x.id === id);
+    return `<option value="${id}" ${id === selecionado ? 'selected' : ''}>${esc(papel ? papel.nome : id)}</option>`;
+  }).join('');
+}
+function htmlUsuariosLocais() {
+  if (sessaoLocal) return ''; // funcionário não vê cadastro de usuários
+  if (!pode('usuarios')) return '';
+  const lista = (estado.usuariosLocais || []).slice()
+    .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+  return `<div class="cartao destaqueEquipe"><h3>🔑 Usuários com senha (sem e-mail)</h3>
+    <p class="muted">Cadastre o <strong>nome</strong> da pessoa, uma <strong>senha básica</strong> e o
+    <strong>acesso</strong>. Não manda e-mail nem fica atrelado a ninguém: ao abrir o sistema aparece a
+    tela de acesso, a pessoa toca no nome dela, digita a senha e entra. Você, Administrador,
+    continua entrando com seu e-mail e sua senha.</p>
+    <div class="grade2">
+      <div class="campo"><label>Nome do usuário</label><input id="localNome" placeholder="Ex.: Rosa" autocomplete="off"></div>
+      <div class="campo"><label>Senha</label><input id="localSenha" type="password" placeholder="Senha básica" autocomplete="new-password"></div>
+      <div class="campo"><label>Acesso</label><select id="localPapel">${opcoesPapelLocal('garcom')}</select></div>
+    </div>
+    <p class="muted" id="localPapelDescricao"></p>
+    <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
+    <p class="muted" id="localAviso" style="margin-top:8px">${lista.length
+      ? '⚠️ Na próxima abertura o sistema pede usuário e senha. Teste a senha de cada um antes de sair (botão Trocar usuário).'
+      : 'Ao cadastrar o primeiro usuário, a tela de acesso passa a aparecer toda vez que abrir o sistema.'}</p>
+    ${lista.length ? `<h4 style="color:#ffc400;margin:16px 0 4px">Usuários cadastrados</h4>` +
+      lista.map(u => `<div class="usuarioLinha ${u.ativo === false ? 'pendente' : ''}">
+        <div class="cresce"><strong>👤 ${esc(u.nome)}</strong>
+          <span class="selo ${u.ativo === false ? 'cancelada' : 'ativo'}">${u.ativo === false ? 'desativado' : 'ativo'}</span><br>
+          <span class="muted">${esc(L.nomePapel(u.papel))} · senha guardada com segurança (não aparece)</span></div>
+        <select data-local-papel="${u.id}" aria-label="Acesso de ${esc(u.nome)}">${opcoesPapelLocal(u.papel)}</select>
+        <button class="btn claro" data-local-senha="${u.id}">Trocar senha</button>
+        ${u.ativo === false
+          ? `<button class="btn verdeBtn" data-local-ativar="${u.id}">Ativar</button>`
+          : `<button class="btn perigo" data-local-desativar="${u.id}">Desativar</button>`}
+        <button class="btn perigo" data-local-excluir="${u.id}">Excluir</button>
+      </div>`).join('') : ''}
+  </div>`;
+}
+function ligarUsuariosLocais() {
+  const papelSel = document.getElementById('localPapel');
+  const papelDescricao = document.getElementById('localPapelDescricao');
+  if (papelSel && papelDescricao) {
+    const mostrar = () => {
+      const papel = L.PAPEIS.find(x => x.id === papelSel.value);
+      papelDescricao.textContent = papel ? papel.nome + ': ' + papel.descricao : '';
+    };
+    papelSel.onchange = mostrar; mostrar();
+  }
+  const cadastrar = document.getElementById('cadastrarLocal');
+  if (cadastrar) cadastrar.onclick = async () => {
+    const nome = document.getElementById('localNome').value;
+    const senha = document.getElementById('localSenha').value;
+    const papel = document.getElementById('localPapel').value;
+    const erro = L.validarNovoUsuarioLocal({ nome, senha, papel }, estado.usuariosLocais);
+    if (erro) { toast(erro); return; }
+    cadastrar.disabled = true; cadastrar.textContent = 'Cadastrando…';
+    const sal = gerarSal();
+    const hash = await hashSenhaLocal(sal, senha);
+    const primeiro = !(estado.usuariosLocais || []).length;
+    estado.usuariosLocais = [...(estado.usuariosLocais || []),
+      L.registroUsuarioLocal({ id: uid(), nome, papel, sal, hash })];
+    salvar();
+    renderizarTudo();
+    toast(primeiro
+      ? '🔑 Usuário cadastrado! Na próxima abertura o sistema pede usuário e senha. Teste a senha antes de sair.'
+      : '🔑 Usuário ' + nome.trim() + ' cadastrado como ' + L.nomePapel(papel) + '.');
+  };
+  const achar = id => (estado.usuariosLocais || []).find(u => u.id === id);
+  document.querySelectorAll('[data-local-papel]').forEach(sel => sel.onchange = () => {
+    const u = achar(sel.dataset.localPapel);
+    if (!u) return;
+    u.papel = sel.value;
+    salvar(); renderizarTudo();
+    toast('Acesso de ' + u.nome + ' agora é ' + L.nomePapel(sel.value) + '.');
+  });
+  document.querySelectorAll('[data-local-senha]').forEach(btn => btn.onclick = () => {
+    const u = achar(btn.dataset.localSenha);
+    if (!u) return;
+    abrirModal('🔑 Trocar senha de ' + u.nome, `
+      <p class="muted">Digite a nova senha básica de <strong>${esc(u.nome)}</strong>. A antiga para de funcionar na hora.</p>
+      <div class="campo"><label>Nova senha</label><input id="novaSenhaLocal" type="password" autocomplete="new-password"></div>
+      <button class="btn verdeBtn bloco" id="salvarNovaSenhaLocal">Salvar nova senha</button>`);
+    document.getElementById('salvarNovaSenhaLocal').onclick = async () => {
+      const senha = document.getElementById('novaSenhaLocal').value;
+      if (!senha || senha.length < 4) { toast('A senha precisa ter pelo menos 4 caracteres.'); return; }
+      u.sal = gerarSal();
+      u.hash = await hashSenhaLocal(u.sal, senha);
+      salvar(); fecharModal(); renderizarTudo();
+      toast('🔑 Senha de ' + u.nome + ' trocada.');
+    };
+    setTimeout(() => { const c = document.getElementById('novaSenhaLocal'); if (c) c.focus(); }, 50);
+  });
+  document.querySelectorAll('[data-local-desativar]').forEach(btn => btn.onclick = async () => {
+    const u = achar(btn.dataset.localDesativar);
+    if (!u) return;
+    if (!(await confirmar('Desativar usuário',
+      'Desativar ' + u.nome + '? A pessoa não consegue mais entrar com nome e senha. Dá para ativar depois.',
+      'Desativar'))) return;
+    u.ativo = false;
+    salvar(); renderizarTudo();
+    toast('🔒 ' + u.nome + ' desativado.');
+  });
+  document.querySelectorAll('[data-local-ativar]').forEach(btn => btn.onclick = () => {
+    const u = achar(btn.dataset.localAtivar);
+    if (!u) return;
+    u.ativo = true;
+    salvar(); renderizarTudo();
+    toast('✅ ' + u.nome + ' ativado.');
+  });
+  document.querySelectorAll('[data-local-excluir]').forEach(btn => btn.onclick = async () => {
+    const u = achar(btn.dataset.localExcluir);
+    if (!u) return;
+    if (!(await confirmar('Excluir usuário',
+      'Excluir ' + u.nome + ' de vez? O cadastro some de todos os aparelhos. Vendas e logs antigos continuam.',
+      'Excluir'))) return;
+    estado.usuariosLocais = (estado.usuariosLocais || []).filter(x => x.id !== u.id);
+    salvar(); renderizarTudo();
+    toast('🗑️ ' + u.nome + ' excluído.');
+  });
+}
+
+/* Tela de acesso ao abrir: nome + senha do usuário local, ou e-mail do
+   Administrador. Não abre direto nas vendas quando há usuário local. */
+let gateErro = '';
+function htmlGateAcesso() {
+  const ativos = (estado.usuariosLocais || []).filter(u => u.ativo !== false)
+    .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+  const c = estado.config;
+  return `<div class="gateCaixa">
+    ${c.logo ? `<img class="gateLogo" src="${esc(c.logo)}" alt="">` : ''}
+    <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
+    <p class="muted">Quem vai usar o sistema? Toque no seu nome e digite sua senha.</p>
+    <div class="gateNomes">
+      ${ativos.map(u => `<button class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
+    </div>
+    <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username"></div>
+    <div class="campo"><label>Senha</label><input id="gateSenha" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
+    ${gateErro ? `<p class="gateErro">⚠️ ${esc(gateErro)}</p>` : ''}
+    <button class="btn verdeBtn bloco" id="gateEntrar">Entrar</button>
+    <hr class="separador">
+    <button class="btn claro bloco" id="gateAdmin">👑 Entrar como Administrador (e-mail)</button>
+    <div id="gateAdminForm" hidden>
+      <p class="muted" style="margin-top:10px">Administrador entra com o e-mail e a senha já cadastrados.</p>
+      <div class="campo"><label>E-mail</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+      <div class="campo"><label>Senha</label><input id="gateSenhaAdmin" type="password" autocomplete="current-password"></div>
+      <button class="btn primario bloco" id="gateEntrarAdmin">Entrar e sincronizar</button>
+      <p class="muted" id="gateAdminAviso" style="margin-top:8px"></p>
+    </div>
+  </div>`;
+}
+function atualizarGate() {
+  let gate = document.getElementById('gateAcesso');
+  if (!precisaGate()) { if (gate) gate.hidden = true; return; }
+  if (!gate) {
+    gate = document.createElement('div');
+    gate.id = 'gateAcesso';
+    gate.setAttribute('role', 'dialog');
+    gate.setAttribute('aria-modal', 'true');
+    gate.setAttribute('aria-label', 'Tela de acesso');
+    document.body.appendChild(gate);
+  }
+  gate.hidden = false;
+  gate.innerHTML = htmlGateAcesso();
+  const campoUsuario = document.getElementById('gateUsuario');
+  const campoSenha = document.getElementById('gateSenha');
+  gate.querySelectorAll('[data-gate-nome]').forEach(btn => btn.onclick = () => {
+    campoUsuario.value = btn.dataset.gateNome;
+    gateErro = '';
+    campoSenha.focus();
+  });
+  const entrar = async () => {
+    const nome = campoUsuario.value;
+    const senha = campoSenha.value;
+    if (!nome.trim() || !senha) { gateErro = 'Informe usuário e senha.'; atualizarGate(); return; }
+    const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, nome);
+    const hash = cadastro ? await hashSenhaLocal(cadastro.sal, senha) : '';
+    const resultado = L.autenticarUsuarioLocal(estado.usuariosLocais, nome, hash);
+    if (!resultado.ok) {
+      gateErro = resultado.motivo === 'desativado'
+        ? 'Seu usuário está desativado. Fale com o administrador.'
+        : 'Usuário ou senha não conferem. Confira e tente de novo.';
+      atualizarGate();
+      const s = document.getElementById('gateSenha');
+      if (s) s.focus();
+      return;
+    }
+    gateErro = '';
+    sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
+    donoLiberado = false;
+    aplicarAcessoNasAbas();
+    trocarAba(L.abasDoPapel(papelAtual())[0] || 'config');
+    renderizarTudo();
+    toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
+  };
+  document.getElementById('gateEntrar').onclick = entrar;
+  campoSenha.addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
+  campoUsuario.addEventListener('keydown', e => { if (e.key === 'Enter') campoSenha.focus(); });
+  document.getElementById('gateAdmin').onclick = () => {
+    if (usuario) {
+      // Sessão do dono já ativa neste aparelho: entra direto como admin.
+      donoLiberado = true;
+      sessaoLocal = null;
+      gateErro = '';
+      aplicarAcessoNasAbas();
+      renderizarTudo();
+      toast('👑 Administrador: ' + (usuario.email || '') + '.');
+      return;
+    }
+    const form = document.getElementById('gateAdminForm');
+    form.hidden = false;
+    ligarBotoesConta(
+      { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
+      () => { donoLiberado = true; sessaoLocal = null; gateErro = ''; renderizarTudo(); });
+    const campo = document.getElementById('gateEmail');
+    if (campo) campo.focus();
+  };
+}
+/* Trocar de usuário sem fechar conta aberta: volta para a tela de acesso. */
+function trocarUsuario() {
+  sessaoLocal = null;
+  donoLiberado = false;
+  gateArmado = true;
+  gateErro = '';
+  fecharModal();
+  renderizarTudo();
+}
+/* Se o cadastro mudar pela sincronização (desativado/excluído/papel
+   trocado), a sessão local acompanha na hora. */
+function validarSessaoLocal() {
+  if (!sessaoLocal) return;
+  const atual = (estado.usuariosLocais || []).find(u => u.id === sessaoLocal.id);
+  if (!atual || atual.ativo === false) {
+    sessaoLocal = null;
+    gateArmado = true;
+    gateErro = 'Seu usuário foi desativado pelo administrador.';
+    aplicarAcessoNasAbas();
+    return;
+  }
+  if (atual.papel !== sessaoLocal.papel || atual.nome !== sessaoLocal.nome) {
+    sessaoLocal = { id: atual.id, nome: atual.nome, papel: atual.papel };
+    aplicarAcessoNasAbas();
+  }
+}
+
 /* ---------------- Usuários e acessos (Configurações) ---------------- */
 function opcoesPapel(selecionado) {
   return L.PAPEIS.map(p =>
@@ -2863,6 +3193,12 @@ function htmlPapeisExplicacao() {
     `<li><strong>${esc(p.nome)}:</strong> ${esc(p.descricao)}</li>`).join('') + '</ul>';
 }
 function htmlUsuarios() {
+  if (sessaoLocal) {
+    return `<div class="cartao"><h3>👥 Meu acesso</h3>
+      <p>Você entrou como <strong>${esc(sessaoLocal.nome)}</strong> · ${esc(L.nomePapel(sessaoLocal.papel))}.</p>
+      <p class="muted">${esc((L.PAPEIS.find(p => p.id === sessaoLocal.papel) || {}).descricao || '')}</p>
+      <button class="btn claro bloco" id="trocarUsuarioConfig">🔄 Trocar usuário / Sair</button></div>`;
+  }
   // A seção NUNCA some: cada estado (deslogado, consultando, erro, sem
   // empresa, pendente, desativado, funcionário, admin) tem seu cartão.
   const secao = L.estadoSecaoUsuarios({
@@ -3199,7 +3535,7 @@ function renderConfig() {
         : '<p class="muted">🔒 Só o Administrador altera as configurações da empresa.</p>'}
     </div>
 
-    <div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
+    ${sessaoLocal ? '' : `<div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
       <p class="muted">Entrando com a <strong>mesma conta</strong> no celular e no computador, tudo sincroniza sozinho: vendas, mesas, comandas do balcão, produtos e configurações. Sem internet, continua salvando no aparelho e envia quando a internet voltar — nada se perde.</p>
       ${usuario ? `
         <p>Conectado como <strong>${esc(usuario.email || '')}</strong>.</p>
@@ -3218,7 +3554,9 @@ function renderConfig() {
         <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Criar conta</button>
         <button class="btn claro bloco" id="reenviarConfirmacao" style="margin-top:8px">Reenviar e-mail de confirmação</button>
         <p class="muted" id="avisoConta" style="margin-top:8px"></p>`}
-    </div>
+    </div>`}
+
+    ${htmlUsuariosLocais()}
 
     ${htmlUsuarios()}
 
@@ -3243,7 +3581,7 @@ function renderConfig() {
       ${pode('limparVendas') ? '<button class="btn perigo bloco" id="cfgLimparVendas" style="margin-top:8px">🧹 Limpar vendas (zerar histórico e relatório)</button>' : ''}
     </div>` : ''}
 
-    <div class="cartao"><details>
+    ${sessaoLocal ? '' : `<div class="cartao"><details>
       <summary style="font-weight:800;color:#ffc400;cursor:pointer;min-height:44px">🗄️ Banco de dados (referência)</summary>
       <p class="muted">${sqlEquipePendente
         ? 'Falta rodar este código uma vez no SQL Editor do projeto <strong>distribuidora-bebidas</strong> para liberar usuários e papéis. Depois toque em “Já rodei, verificar” na área de Usuários acima.'
@@ -3253,7 +3591,7 @@ function renderConfig() {
         <button class="btn claro cresce" id="copiarSql">📋 Copiar SQL</button>
         <button class="btn claro cresce" id="baixarSql">⬇️ Baixar supabase.sql</button>
       </div>
-    </details></div>`;
+    </details></div>`}`;
 
   const btnSalvarConfig = document.getElementById('salvarConfig');
   if (btnSalvarConfig) btnSalvarConfig.onclick = () => {
@@ -3343,7 +3681,10 @@ function renderConfig() {
     }
   };
 
+  ligarUsuariosLocais();
   ligarUsuarios();
+  const btnTrocarConfig = document.getElementById('trocarUsuarioConfig');
+  if (btnTrocarConfig) btnTrocarConfig.onclick = trocarUsuario;
   document.getElementById('verificarAtualizacao').onclick = verificarAtualizacaoAgora;
   const btnInstalar = document.getElementById('instalarApp');
   if (btnInstalar) btnInstalar.onclick = async () => {
@@ -3353,11 +3694,13 @@ function renderConfig() {
     eventoInstalarApp = null;
     renderConfig();
   };
-  document.getElementById('copiarSql').onclick = async () => {
+  const btnCopiarSql = document.getElementById('copiarSql');
+  if (btnCopiarSql) btnCopiarSql.onclick = async () => {
     try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado (referência).'); }
     catch (e) { document.getElementById('sqlTexto').select(); toast('Selecione o texto e copie.'); }
   };
-  document.getElementById('baixarSql').onclick = () => {
+  const btnBaixarSql = document.getElementById('baixarSql');
+  if (btnBaixarSql) btnBaixarSql.onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([SQL_SUPABASE], { type: 'text/plain' }));
     a.download = 'supabase.sql'; a.click();
@@ -3369,6 +3712,7 @@ function renderConfig() {
 document.addEventListener('keydown', e => {
   const alvo = e.target;
   const digitando = alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.tagName === 'SELECT');
+  if (precisaGate()) return;
   if (e.key === 'Escape') { fecharModal(); return; }
   if (digitando || e.ctrlKey || e.metaKey || e.altKey) return;
   const abasTecla = { 1: 'balcao', 2: 'mesas', 3: 'produtos', 4: 'caixa', 5: 'config' };
@@ -3420,6 +3764,8 @@ function aplicarAtualizacao(forcar) {
   recarregandoAtualizacao = true;
   try {
     sessionStorage.setItem('bebidasRecarregouAtualizacao', String(Date.now()));
+    sessionStorage.setItem('bebidasSessaoRetomada', JSON.stringify(
+      { quando: Date.now(), sessaoLocal, donoLiberado }));
     localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado));
   } catch (e) {}
   toast('✨ Atualizando o sistema…');

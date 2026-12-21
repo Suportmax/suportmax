@@ -73,6 +73,17 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   própria conta, digita o código, fica aguardando aprovação e só usa
   depois que o administrador aprova. Trocar acesso ou desativar vale na
   hora, na tela e no banco. Todos compartilham os mesmos dados.
+- **🔑 Usuários com senha, sem e-mail (Configurações):** o Administrador
+  cadastra nome + senha básica + acesso (Garçom/Atendente, Caixa,
+  Estoque ou Consulta) da pessoa, sem mandar e-mail nem convite. Ao
+  abrir o sistema aparece a tela de acesso: a pessoa toca no nome dela,
+  digita a senha e entra com as permissões do acesso; o dono entra pelo
+  botão de e-mail, como sempre. A senha nunca é guardada em texto puro
+  (só sal + hash SHA-256) e os cadastros sincronizam entre celular e
+  computador pelo estado da empresa. Trocar senha, desativar/ativar e
+  excluir ficam na mesma seção; botão **Trocar usuário / Sair** volta
+  para a tela de acesso sem fechar conta aberta. Sem nenhum usuário
+  local cadastrado, o sistema abre direto como antes.
 - **💵 Caixa do dia (no Relatório):** abertura/fundo, sangria, suprimento
   e conferência da gaveta (esperado × contado, diferença na hora).
   Atalho **⭐ Mais vendidos** na grade, alerta de estoque baixo no balcão,

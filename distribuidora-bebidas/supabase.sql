@@ -478,7 +478,8 @@ $$;
 --   garcom:   só mesas e comandas do balcão (lançar), sem vendas/produtos/config
 --   estoque:  só produtos
 --   caixa:    mesas, comandas, vendas e caixa do dia, sem produtos/config
---   admin:    tudo
+--   admin:    tudo (inclusive usuariosLocais: cadastro local com senha,
+--             só o Administrador cria/troca senha/desativa)
 create or replace function public.bebidas_gravar_estado(p_data jsonb)
 returns timestamptz
 language plpgsql security definer set search_path = public as $$
@@ -505,7 +506,7 @@ begin
       when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
       else array[]::text[]
     end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas'] loop
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
           if exists (
