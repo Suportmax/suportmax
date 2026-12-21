@@ -1,6 +1,9 @@
 -- Império das Bebidas — usuários, papéis e sincronização da equipe
--- Rodar UMA vez no SQL Editor do projeto Supabase "distribuidora-bebidas"
--- (o projeto separado do CRM). É idempotente: pode rodar de novo sem apagar nada.
+-- Rodar no SQL Editor do projeto Supabase "distribuidora-bebidas"
+-- (o projeto separado do CRM). É idempotente e é migração de verdade:
+-- pode rodar de novo sem apagar nada, inclusive se as tabelas já
+-- existirem de uma versão antiga do esquema (colunas que faltarem são
+-- adicionadas abaixo, sem tocar nos dados).
 --
 -- Modelo:
 --   bebidas_empresas       -> a empresa (uma por dono)
@@ -11,23 +14,20 @@
 -- Papéis: admin (tudo), caixa (balcão/mesas/fechar/relatório),
 --         garcom (só lança), estoque (produtos/estoque), consulta (só relatório).
 
+-- Versões antigas destas funções retornavam uuid; as atuais retornam
+-- jsonb, e o Postgres não troca o tipo de retorno com CREATE OR REPLACE
+-- (erro 42P13). Derruba as assinaturas antigas/conflitantes primeiro;
+-- elas são recriadas mais abaixo neste mesmo script. Não toca em
+-- tabelas nem dados.
+drop function if exists public.bebidas_criar_empresa(text);
+drop function if exists public.bebidas_aceitar_convite(text);
+
 -- Tabela antiga (um dono só) continua existindo para não perder nada.
 create table if not exists public.bebidas_state (
   owner_id uuid primary key references auth.users(id) on delete cascade,
   data jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
-alter table public.bebidas_state enable row level security;
-drop policy if exists "bebidas dono le" on public.bebidas_state;
-drop policy if exists "bebidas dono insere" on public.bebidas_state;
-drop policy if exists "bebidas dono atualiza" on public.bebidas_state;
-create policy "bebidas dono le" on public.bebidas_state
-  for select to authenticated using (auth.uid() = owner_id);
-create policy "bebidas dono insere" on public.bebidas_state
-  for insert to authenticated with check (auth.uid() = owner_id);
-create policy "bebidas dono atualiza" on public.bebidas_state
-  for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
-
 create table if not exists public.bebidas_empresas (
   id uuid primary key default gen_random_uuid(),
   dono_id uuid not null unique references auth.users(id) on delete cascade,
@@ -70,6 +70,226 @@ create table if not exists public.bebidas_empresa_state (
   atualizado_por uuid references auth.users(id) on delete set null,
   updated_at timestamptz not null default now()
 );
+
+-- ---------- migração de esquema antigo ----------
+-- Se alguma tabela já existia de uma versão anterior, o CREATE TABLE
+-- IF NOT EXISTS acima não fez nada e podem faltar colunas (foi o erro
+-- "column m.nome does not exist"). Adiciona todas as colunas esperadas
+-- que faltarem, com default seguro para linhas existentes. Colunas de
+-- chave (owner_id, empresa_id, user_id, dono_id) entram sem NOT NULL
+-- porque não há valor seguro para inventar; numa tabela antiga sadia
+-- elas já existem. Nada é apagado.
+alter table public.bebidas_state
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade,
+  add column if not exists data jsonb not null default '{}'::jsonb,
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.bebidas_empresas
+  add column if not exists id uuid not null default gen_random_uuid(),
+  add column if not exists dono_id uuid references auth.users(id) on delete cascade,
+  add column if not exists nome text not null default 'Império das Bebidas',
+  add column if not exists criado_em timestamptz not null default now();
+
+alter table public.bebidas_membros
+  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
+  add column if not exists user_id uuid references auth.users(id) on delete cascade,
+  add column if not exists email text not null default '',
+  add column if not exists nome text not null default '',
+  add column if not exists papel text not null default 'garcom',
+  add column if not exists status text not null default 'pendente',
+  add column if not exists ultimo_acesso timestamptz,
+  add column if not exists criado_em timestamptz not null default now();
+
+alter table public.bebidas_convites
+  add column if not exists id uuid not null default gen_random_uuid(),
+  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
+  add column if not exists email text not null default '',
+  add column if not exists nome text not null default '',
+  add column if not exists papel text not null default 'garcom',
+  add column if not exists codigo text,
+  add column if not exists status text not null default 'aberto',
+  add column if not exists criado_por uuid references auth.users(id) on delete set null,
+  add column if not exists usado_por uuid references auth.users(id) on delete set null,
+  add column if not exists expira_em timestamptz not null default (now() + interval '7 days'),
+  add column if not exists criado_em timestamptz not null default now();
+
+alter table public.bebidas_empresa_state
+  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
+  add column if not exists data jsonb not null default '{}'::jsonb,
+  add column if not exists atualizado_por uuid references auth.users(id) on delete set null,
+  add column if not exists updated_at timestamptz not null default now();
+
+-- Linhas antigas com NULL nas colunas que o sistema espera preenchidas.
+update public.bebidas_state
+  set data = coalesce(data, '{}'::jsonb),
+      updated_at = coalesce(updated_at, now())
+  where data is null or updated_at is null;
+update public.bebidas_empresas
+  set nome = coalesce(nome, 'Império das Bebidas'),
+      criado_em = coalesce(criado_em, now())
+  where nome is null or criado_em is null;
+update public.bebidas_membros
+  set email = coalesce(email, ''),
+      nome = coalesce(nome, ''),
+      papel = coalesce(papel, 'garcom'),
+      status = coalesce(status, 'pendente'),
+      criado_em = coalesce(criado_em, now())
+  where email is null or nome is null or papel is null
+     or status is null or criado_em is null;
+update public.bebidas_convites
+  set email = coalesce(email, ''),
+      nome = coalesce(nome, ''),
+      papel = coalesce(papel, 'garcom'),
+      status = coalesce(status, 'aberto'),
+      expira_em = coalesce(expira_em, now() + interval '7 days'),
+      criado_em = coalesce(criado_em, now())
+  where email is null or nome is null or papel is null
+     or status is null or expira_em is null or criado_em is null;
+update public.bebidas_empresa_state
+  set data = coalesce(data, '{}'::jsonb),
+      updated_at = coalesce(updated_at, now())
+  where data is null or updated_at is null;
+
+-- Convite antigo sem código ganha um código novo (se colidir com um
+-- código existente, avisa e segue sem quebrar a migração).
+do $$
+begin
+  update public.bebidas_convites
+    set codigo = upper(substr(md5(random()::text || clock_timestamp()::text || id::text), 1, 4)
+                 || '-' || substr(md5(random()::text || clock_timestamp()::text), 1, 4))
+    where codigo is null;
+exception when others then
+  raise notice 'Convites sem código não foram preenchidos: %', sqlerrm;
+end;
+$$;
+
+-- Defaults também nas colunas que já existiam sem default.
+alter table public.bebidas_state
+  alter column data set default '{}'::jsonb,
+  alter column updated_at set default now();
+alter table public.bebidas_empresas
+  alter column id set default gen_random_uuid(),
+  alter column nome set default 'Império das Bebidas',
+  alter column criado_em set default now();
+alter table public.bebidas_membros
+  alter column email set default '',
+  alter column nome set default '',
+  alter column papel set default 'garcom',
+  alter column status set default 'pendente',
+  alter column criado_em set default now();
+alter table public.bebidas_convites
+  alter column id set default gen_random_uuid(),
+  alter column email set default '',
+  alter column nome set default '',
+  alter column papel set default 'garcom',
+  alter column status set default 'aberto',
+  alter column expira_em set default (now() + interval '7 days'),
+  alter column criado_em set default now();
+alter table public.bebidas_empresa_state
+  alter column data set default '{}'::jsonb,
+  alter column updated_at set default now();
+
+-- NOT NULL, unicidade e checks: tenta adicionar sem quebrar dados
+-- existentes. Se alguma linha antiga impedir (duplicado, valor fora da
+-- lista), o item é pulado com aviso em vez de derrubar o script todo;
+-- nesse caso a constraint antiga divergente continua valendo e deve
+-- ser conferida na mão. Chaves estrangeiras de colunas que já existiam
+-- sem FK também não são forçadas aqui (linha órfã derrubaria a
+-- migração); as funções abaixo não dependem delas.
+do $$
+declare
+  stmt text;
+begin
+  foreach stmt in array array[
+    'alter table public.bebidas_state alter column data set not null',
+    'alter table public.bebidas_state alter column updated_at set not null',
+    'alter table public.bebidas_empresas alter column nome set not null',
+    'alter table public.bebidas_empresas alter column criado_em set not null',
+    'alter table public.bebidas_membros alter column email set not null',
+    'alter table public.bebidas_membros alter column nome set not null',
+    'alter table public.bebidas_membros alter column papel set not null',
+    'alter table public.bebidas_membros alter column status set not null',
+    'alter table public.bebidas_membros alter column criado_em set not null',
+    'alter table public.bebidas_convites alter column email set not null',
+    'alter table public.bebidas_convites alter column nome set not null',
+    'alter table public.bebidas_convites alter column papel set not null',
+    'alter table public.bebidas_convites alter column status set not null',
+    'alter table public.bebidas_convites alter column expira_em set not null',
+    'alter table public.bebidas_convites alter column criado_em set not null',
+    'alter table public.bebidas_empresa_state alter column data set not null',
+    'alter table public.bebidas_empresa_state alter column updated_at set not null',
+    'create unique index if not exists bebidas_state_owner_id_key on public.bebidas_state (owner_id)',
+    'create unique index if not exists bebidas_empresas_id_key on public.bebidas_empresas (id)',
+    'create unique index if not exists bebidas_empresas_dono_id_key on public.bebidas_empresas (dono_id)',
+    'create unique index if not exists bebidas_membros_empresa_user_key on public.bebidas_membros (empresa_id, user_id)',
+    'create unique index if not exists bebidas_convites_id_key on public.bebidas_convites (id)',
+    'create unique index if not exists bebidas_convites_codigo_key on public.bebidas_convites (codigo)',
+    'create unique index if not exists bebidas_empresa_state_empresa_id_key on public.bebidas_empresa_state (empresa_id)'
+  ] loop
+    begin
+      execute stmt;
+    exception when others then
+      raise notice 'Pulado (dados antigos impedem): % -> %', stmt, sqlerrm;
+    end;
+  end loop;
+
+  if not exists (select 1 from pg_constraint
+                 where conname = 'bebidas_membros_papel_check'
+                   and conrelid = 'public.bebidas_membros'::regclass) then
+    begin
+      alter table public.bebidas_membros
+        add constraint bebidas_membros_papel_check
+        check (papel in ('admin','caixa','garcom','estoque','consulta'));
+    exception when others then
+      raise notice 'Check de papel em bebidas_membros pulado: %', sqlerrm;
+    end;
+  end if;
+  if not exists (select 1 from pg_constraint
+                 where conname = 'bebidas_membros_status_check'
+                   and conrelid = 'public.bebidas_membros'::regclass) then
+    begin
+      alter table public.bebidas_membros
+        add constraint bebidas_membros_status_check
+        check (status in ('ativo','pendente','desativado'));
+    exception when others then
+      raise notice 'Check de status em bebidas_membros pulado: %', sqlerrm;
+    end;
+  end if;
+  if not exists (select 1 from pg_constraint
+                 where conname = 'bebidas_convites_papel_check'
+                   and conrelid = 'public.bebidas_convites'::regclass) then
+    begin
+      alter table public.bebidas_convites
+        add constraint bebidas_convites_papel_check
+        check (papel in ('admin','caixa','garcom','estoque','consulta'));
+    exception when others then
+      raise notice 'Check de papel em bebidas_convites pulado: %', sqlerrm;
+    end;
+  end if;
+  if not exists (select 1 from pg_constraint
+                 where conname = 'bebidas_convites_status_check'
+                   and conrelid = 'public.bebidas_convites'::regclass) then
+    begin
+      alter table public.bebidas_convites
+        add constraint bebidas_convites_status_check
+        check (status in ('aberto','usado','cancelado'));
+    exception when others then
+      raise notice 'Check de status em bebidas_convites pulado: %', sqlerrm;
+    end;
+  end if;
+end;
+$$;
+
+alter table public.bebidas_state enable row level security;
+drop policy if exists "bebidas dono le" on public.bebidas_state;
+drop policy if exists "bebidas dono insere" on public.bebidas_state;
+drop policy if exists "bebidas dono atualiza" on public.bebidas_state;
+create policy "bebidas dono le" on public.bebidas_state
+  for select to authenticated using (auth.uid() = owner_id);
+create policy "bebidas dono insere" on public.bebidas_state
+  for insert to authenticated with check (auth.uid() = owner_id);
+create policy "bebidas dono atualiza" on public.bebidas_state
+  for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
 
 alter table public.bebidas_empresas enable row level security;
 alter table public.bebidas_membros enable row level security;
