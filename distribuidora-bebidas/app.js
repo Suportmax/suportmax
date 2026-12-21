@@ -937,7 +937,10 @@ function abrirModal(titulo, html) {
   document.getElementById('modalCorpo').innerHTML = html;
   document.getElementById('modalFundo').hidden = false;
 }
-function fecharModal() { document.getElementById('modalFundo').hidden = true; }
+function fecharModal() {
+  document.getElementById('modalFundo').hidden = true;
+  if (atualizacaoPendente) setTimeout(aplicarAtualizacao, 350);
+}
 document.getElementById('modalFechar').addEventListener('click', fecharModal);
 document.getElementById('modalFundo').addEventListener('click', e => { if (e.target.id === 'modalFundo') fecharModal(); });
 
@@ -2635,6 +2638,16 @@ function renderConfig() {
 
     ${htmlUsuarios()}
 
+    <div class="cartao"><h3>📱 Aplicativo e atualizações</h3>
+      <p class="muted">Versão do sistema: <strong>${esc(VERSAO_SISTEMA)}</strong>. O sistema fica guardado no cache do aparelho, abre rápido e até sem internet, e a cada atualização publicada ele baixa e recarrega sozinho — sem apagar vendas, mesas nem comandas.</p>
+      <p class="muted" id="statusApp">${esc(textoStatusApp())}</p>
+      <div class="linha-flex">
+        <button class="btn claro cresce" id="verificarAtualizacao">🔄 Verificar atualização agora</button>
+        ${eventoInstalarApp && !appInstalado() ? '<button class="btn primario cresce" id="instalarApp">📲 Instalar o app</button>' : ''}
+      </div>
+      <p class="muted" style="margin-top:10px">Para deixar na tela inicial: no <strong>iPhone</strong>, Compartilhar → “Adicionar à Tela de Início”; no <strong>Android</strong>, menu ⋮ → “Instalar app”.</p>
+    </div>
+
     ${pode('backup') ? `<div class="cartao"><h3>💾 Backup de segurança</h3>
       <p class="muted">Baixe uma cópia de tudo (produtos, mesas, comandas do balcão, vendas e configurações) ou restaure de um arquivo de backup. Antes de aplicar dados vindos da nuvem, o sistema guarda sozinho a versão anterior neste aparelho.</p>
       <div class="linha-flex">
@@ -2747,6 +2760,15 @@ function renderConfig() {
   };
 
   ligarUsuarios();
+  document.getElementById('verificarAtualizacao').onclick = verificarAtualizacaoAgora;
+  const btnInstalar = document.getElementById('instalarApp');
+  if (btnInstalar) btnInstalar.onclick = async () => {
+    if (!eventoInstalarApp) return;
+    eventoInstalarApp.prompt();
+    try { await eventoInstalarApp.userChoice; } catch (e) {}
+    eventoInstalarApp = null;
+    renderConfig();
+  };
   document.getElementById('copiarSql').onclick = async () => {
     try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado (referência).'); }
     catch (e) { document.getElementById('sqlTexto').select(); toast('Selecione o texto e copie.'); }
@@ -2773,8 +2795,114 @@ document.addEventListener('keydown', e => {
   }
 });
 
+/* ---------------- Aplicativo no cache e atualização automática ----------------
+   O sistema fica guardado no aparelho (service worker só desta pasta):
+   abre rápido e sem internet. A cada atualização publicada, baixa a
+   versão nova e recarrega sozinho uma vez, preservando dados locais,
+   conta aberta e sessão. No meio de fechamento/formulário, mostra a
+   faixa "Nova versão pronta" em vez de recarregar por cima. */
+const VERSAO_SISTEMA = window.BEBIDAS_VERSAO || 'dev';
+let registroSW = null;
+let atualizacaoPendente = false;
+let recarregandoAtualizacao = false;
+let eventoInstalarApp = null;
+const tinhaControladorSW = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+
+function appInstalado() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+function textoStatusApp() {
+  if (!('serviceWorker' in navigator)) return 'Este navegador não guarda o app em cache; o sistema funciona normalmente online.';
+  if (!navigator.onLine) return '📴 Sem internet: o sistema abriu do cache do aparelho e continua vendendo; sincroniza quando a internet voltar.';
+  if (navigator.serviceWorker.controller) return '✅ App guardado neste aparelho: abre rápido e sem internet, e se atualiza sozinho.';
+  return 'Guardando o app neste aparelho para abrir rápido e sem internet…';
+}
+function telaCritica() {
+  if (!document.getElementById('modalFundo').hidden) return true;
+  const ativo = document.activeElement;
+  return !!(ativo && (ativo.tagName === 'TEXTAREA' ||
+    (ativo.tagName === 'INPUT' && ativo.type !== 'search' && ativo.value)));
+}
+function mostrarFaixaAtualizacao() {
+  atualizacaoPendente = true;
+  document.getElementById('avisoAtualizacao').hidden = false;
+}
+function aplicarAtualizacao(forcar) {
+  if (recarregandoAtualizacao) return;
+  if (!forcar && telaCritica()) { mostrarFaixaAtualizacao(); return; }
+  let ultima = 0;
+  try { ultima = Number(sessionStorage.getItem('bebidasRecarregouAtualizacao') || 0); } catch (e) {}
+  if (Date.now() - ultima < 60000) { mostrarFaixaAtualizacao(); return; } // nunca entra em loop
+  recarregandoAtualizacao = true;
+  try {
+    sessionStorage.setItem('bebidasRecarregouAtualizacao', String(Date.now()));
+    localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado));
+  } catch (e) {}
+  toast('✨ Atualizando o sistema…');
+  setTimeout(() => window.location.reload(), 400);
+}
+document.getElementById('btnAtualizarAgora').addEventListener('click', () => {
+  document.getElementById('avisoAtualizacao').hidden = true;
+  atualizacaoPendente = false;
+  recarregandoAtualizacao = false;
+  try { sessionStorage.removeItem('bebidasRecarregouAtualizacao'); } catch (e) {}
+  aplicarAtualizacao(true); // ele tocou: atualiza mesmo com a tela aberta
+});
+window.addEventListener('beforeinstallprompt', evento => {
+  evento.preventDefault();
+  eventoInstalarApp = evento;
+  if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
+});
+
+async function verificarAtualizacaoAgora() {
+  if (!navigator.onLine) { toast('📴 Sem internet: não dá para verificar agora. O sistema continua do cache.'); return; }
+  toast('🔄 Verificando atualização…');
+  try {
+    if (registroSW) await registroSW.update();
+    const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
+    const texto = await resposta.text();
+    const achada = texto.match(/BEBIDAS_VERSAO = '([^']+)'/);
+    if (achada && achada[1] !== VERSAO_SISTEMA) {
+      toast('✨ Versão nova encontrada: ' + achada[1]);
+      aplicarAtualizacao();
+      return;
+    }
+    toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
+  } catch (e) {
+    toast('Não consegui verificar agora. Tente de novo com internet.');
+  }
+}
+
+function iniciarAppCache() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!tinhaControladorSW) {
+      toast('📱 App guardado neste aparelho: abre rápido e sem internet.');
+      return;
+    }
+    aplicarAtualizacao();
+  });
+  navigator.serviceWorker.addEventListener('message', evento => {
+    if (evento.data && evento.data.tipo === 'nova-versao' &&
+        evento.data.versao && evento.data.versao !== VERSAO_SISTEMA) {
+      aplicarAtualizacao();
+    }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(registro => {
+      registroSW = registro;
+      const conferir = () => { if (navigator.onLine) registro.update().catch(() => {}); };
+      conferir();
+      setInterval(conferir, 5 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
+      window.addEventListener('online', conferir);
+    })
+    .catch(() => { /* sem cache o sistema continua funcionando online */ });
+}
+
 /* ---------------- Início ---------------- */
 aplicarAcessoNasAbas();
 renderizarTudo();
 iniciarSupabase();
+iniciarAppCache();
 setInterval(() => { if (document.getElementById('tela-mesas').classList.contains('ativa') && mesaAbertaDetalhe === null) renderMesas(); }, 60000);

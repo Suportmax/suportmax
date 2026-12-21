@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const pasta = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ler = arquivo => readFileSync(join(pasta, arquivo), 'utf8');
+let passaram = 0;
+function teste(nome, fn) { fn(); passaram++; console.log('ok -', nome); }
+
+teste('manifest do app Império das Bebidas, escopo só desta pasta', () => {
+  const manifest = JSON.parse(ler('manifest.webmanifest'));
+  assert.equal(manifest.name, 'Império das Bebidas');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.scope, '/suportmax/distribuidora-bebidas/');
+  assert.equal(manifest.start_url, '/suportmax/distribuidora-bebidas/');
+  assert.equal(manifest.theme_color, '#000000');
+  assert.ok(manifest.icons.length >= 1);
+});
+
+teste('versão do versao.js é a mesma do service worker', () => {
+  const versao = ler('versao.js').match(/BEBIDAS_VERSAO = '([^']+)'/)[1];
+  const sw = ler('sw.js').match(/const VERSAO_APP = '([^']+)'/)[1];
+  assert.notEqual(versao, 'dev');
+  assert.equal(sw, versao);
+});
+
+teste('service worker guarda o app e nunca cacheia Supabase/dados', () => {
+  const sw = ler('sw.js');
+  for (const arquivo of ['index.html', 'app.js', 'logic.js', 'styles.css', 'versao.js', 'img/fotos.js', 'img/logo.svg']) {
+    assert.ok(sw.includes("'" + arquivo + "'"), arquivo + ' no cache do app');
+  }
+  assert.ok(!sw.includes('supabase.co'), 'sem cache de Supabase/Auth/dados');
+  assert.ok(sw.includes('skipWaiting') && sw.includes('clients.claim'));
+  assert.ok(sw.includes('ESCOPO'), 'só intercepta dentro da pasta do sistema');
+});
+
+teste('página liga manifest, versão e faixa de atualização', () => {
+  const html = ler('index.html');
+  assert.ok(html.includes('rel="manifest"'));
+  assert.ok(html.includes('src="versao.js"'));
+  assert.ok(html.includes('id="avisoAtualizacao"'));
+  assert.ok(html.includes('id="btnAtualizarAgora"'));
+});
+
+teste('app registra o service worker e recarrega uma vez, sem loop', () => {
+  const app = ler('app.js');
+  assert.ok(app.includes("serviceWorker.register('sw.js'"));
+  assert.ok(app.includes('updateViaCache'));
+  assert.ok(app.includes('bebidasRecarregouAtualizacao'), 'trava anti-loop');
+  assert.ok(app.includes('telaCritica'), 'não recarrega no meio do fechamento');
+  assert.ok(app.includes('verificarAtualizacaoAgora'));
+  assert.ok(app.includes('VERSAO_SISTEMA'));
+});
+
+console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

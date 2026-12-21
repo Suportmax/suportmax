@@ -126,3 +126,25 @@ whisky, gin, vinho, espumante, gelo, carvão, petiscos) mostram uma
 embalagem real típica da categoria. O dono pode trocar qualquer foto
 pela câmera/galeria no cadastro do produto; a migração de fotos nunca
 sobrescreve foto colocada por ele.
+
+## Aplicativo no cache e atualização automática (PWA)
+
+O sistema é um app instalável (`manifest.webmanifest` + `sw.js`, só dentro
+desta pasta — não interfere no CRM nem no site). Depois de abrir uma vez,
+fica guardado no cache do aparelho: abre rápido e sem internet, continua
+vendendo local e sincroniza quando a internet volta. O service worker
+nunca cacheia Supabase/autenticação nem dados de venda.
+
+A cada atualização publicada, o aparelho percebe a versão nova (ao abrir,
+ao voltar para o app, ao recuperar internet e a cada 5 minutos), baixa e
+recarrega sozinho uma vez, preservando dados, conta aberta e sessão. Se
+estiver no meio de um fechamento ou formulário, mostra a faixa
+"Nova versão pronta" em vez de recarregar por cima. Em Configurações →
+Aplicativo e atualizações dá para ver a versão e verificar na hora.
+
+**Antes de publicar qualquer atualização, rode:**
+
+    node distribuidora-bebidas/tools/gerar-versao.mjs
+
+Isso gera a versão nova a partir do hash dos arquivos (`versao.js` +
+`sw.js`). Sem esse passo, o aparelho pode não perceber a atualização.
