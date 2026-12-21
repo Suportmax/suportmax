@@ -465,3 +465,21 @@ html, body { overflow-x: clip; }
   .comandaBalcao strong { font-size: 13.5px; }
   .comandaBalcao small { font-size: 10.5px; }
 }
+
+/* Destilados e vinhos: lançar dose ou garrafa direto do card */
+.doseGarrafaBotoes { display: flex; gap: 5px; padding: 0 6px 7px; }
+.doseGarrafaBotoes button {
+  flex: 1 1 0; min-width: 0; min-height: 40px; border-radius: 9px;
+  border: 2px solid #ffc400; background: #2c2403; color: #ffc400;
+  font-weight: 900; font-size: 12.5px; padding: 6px 2px; white-space: nowrap;
+}
+.doseGarrafaBotoes button:active { background: #ffc400; color: #111; transform: scale(.97); }
+.gradeFoto .doseGarrafaBotoes button { font-size: 14px; min-height: 44px; }
+@media (max-width: 560px) {
+  .doseGarrafaBotoes { gap: 4px; padding: 0 5px 6px; }
+  .doseGarrafaBotoes button { font-size: 11px; letter-spacing: -.2px; padding: 6px 0; }
+  .gradeCompacta .precoUn { font-size: 14.5px; }
+}
+@media (max-width: 560px) {
+  .doseGarrafaBotoes button { font-size: 10.5px; border-width: 1.5px; }
+}

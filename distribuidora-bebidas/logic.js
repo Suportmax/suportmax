@@ -30,13 +30,37 @@
     return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   }
 
+  const CATEGORIA_DESTILADOS = 'Destilados e vinhos';
+
+  function ehDestilado(produtoOuCategoria) {
+    const categoria = typeof produtoOuCategoria === 'string'
+      ? produtoOuCategoria : (produtoOuCategoria && produtoOuCategoria.categoria);
+    return String(categoria || '').trim().toLowerCase() === CATEGORIA_DESTILADOS.toLowerCase();
+  }
+  function dosesPorGarrafaDe(produtoOuItem) {
+    return Math.max(1, Math.floor((produtoOuItem && produtoOuItem.dosesPorGarrafa) || 1));
+  }
+  function tipoPadraoProduto(produto) {
+    return ehDestilado(produto) ? 'dose' : 'unidade';
+  }
+  function normalizarTipoItem(produto, tipo) {
+    if (ehDestilado(produto)) {
+      if (tipo === 'garrafa' || tipo === 'caixa') return 'garrafa';
+      return 'dose';
+    }
+    if (tipo === 'caixa' || tipo === 'garrafa') return 'caixa';
+    return 'unidade';
+  }
   function precoItem(produto, tipo) {
     if (!produto) return 0;
-    return tipo === 'caixa' ? (produto.precoCaixa || 0) : (produto.precoUnidade || 0);
+    const t = normalizarTipoItem(produto, tipo);
+    if (t === 'dose') return produto.precoDose || 0;
+    if (t === 'garrafa') return produto.precoGarrafa || produto.precoUnidade || 0;
+    return t === 'caixa' ? (produto.precoCaixa || 0) : (produto.precoUnidade || 0);
   }
 
   function criarItem(produto, tipo, quantidade) {
-    const t = tipo === 'caixa' ? 'caixa' : 'unidade';
+    const t = normalizarTipoItem(produto, tipo);
     return {
       produtoId: produto.id,
       nome: produto.nome,
@@ -45,7 +69,30 @@
       quantidade: Math.max(1, Math.floor(quantidade || 1)),
       precoUnitario: precoItem(produto, t),
       unidadesPorCaixa: Math.max(1, Math.floor(produto.unidadesPorCaixa || 1)),
+      dosesPorGarrafa: dosesPorGarrafaDe(produto),
     };
+  }
+
+  function rotuloTipoItem(item, curto) {
+    const destilado = ehDestilado(item) || item.tipo === 'dose' || item.tipo === 'garrafa';
+    if (destilado) {
+      if (item.tipo === 'dose') return curto ? 'dose' : 'Dose';
+      return curto ? 'garrafa' : 'Garrafa';
+    }
+    if (item.tipo === 'caixa') return curto ? 'caixa c/ ' + Math.max(1, item.unidadesPorCaixa || 1) : 'Caixa c/ ' + Math.max(1, item.unidadesPorCaixa || 1);
+    return curto ? 'un.' : 'Unidade';
+  }
+  function detalheLancado(itens) {
+    const qtd = tipo => (itens || []).filter(i => i.tipo === tipo)
+      .reduce((soma, i) => soma + (i.quantidade || 0), 0);
+    const partes = [];
+    const doses = qtd('dose'), garrafas = qtd('garrafa');
+    const unidades = qtd('unidade'), caixas = qtd('caixa');
+    if (doses) partes.push(doses + (doses === 1 ? ' dose' : ' doses'));
+    if (garrafas) partes.push(garrafas + (garrafas === 1 ? ' garrafa' : ' garrafas'));
+    if (unidades) partes.push(unidades + ' un');
+    if (caixas) partes.push(caixas + ' cx');
+    return partes.join(' + ');
   }
 
   function totalItem(item) {
@@ -56,10 +103,39 @@
     return (itens || []).reduce((soma, item) => soma + totalItem(item), 0);
   }
 
+  /* Quantidade que o item baixa do estoque. Em destilados/vinhos o estoque
+     é contado em GARRAFAS: dose baixa 1/dosesPorGarrafa, garrafa baixa 1.
+     Item antigo de destilado como "unidade" era a garrafa inteira. */
   function unidadesDoItem(item) {
+    if (item.tipo === 'dose') return (item.quantidade || 0) / dosesPorGarrafaDe(item);
+    if (item.tipo === 'garrafa') return item.quantidade || 0;
     return item.tipo === 'caixa'
       ? (item.quantidade || 0) * Math.max(1, item.unidadesPorCaixa || 1)
       : (item.quantidade || 0);
+  }
+  function arredondarEstoque(valor) {
+    return Math.round((Number(valor) || 0) * 10000) / 10000;
+  }
+  function formatarNumero(valor) {
+    const n = arredondarEstoque(valor);
+    return n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  }
+  function formatarEstoque(produto) {
+    const estoque = Number(produto && produto.estoque) || 0;
+    if (!ehDestilado(produto)) return formatarNumero(estoque) + ' un';
+    const doses = dosesPorGarrafaDe(produto);
+    const totalDoses = Math.round(estoque * doses);
+    if (estoque < 0) return formatarNumero(estoque) + ' garrafa(s) (' + totalDoses + ' doses)';
+    const garrafas = Math.floor(totalDoses / doses);
+    const resto = totalDoses - garrafas * doses;
+    const partes = [];
+    if (garrafas) partes.push(garrafas + (garrafas === 1 ? ' garrafa' : ' garrafas'));
+    if (resto) partes.push(resto + (resto === 1 ? ' dose' : ' doses'));
+    return partes.length ? partes.join(' + ') : '0 garrafas';
+  }
+  function estoqueBaixoProduto(produto) {
+    const estoque = Number(produto && produto.estoque) || 0;
+    return estoque > 0 && estoque <= (ehDestilado(produto) ? 2 : 12);
   }
 
   function calcularConta(itens, opcoes) {
@@ -99,7 +175,7 @@
     for (const item of itens || []) {
       const produto = porId.get(item.produtoId);
       if (!produto) continue;
-      produto.estoque = (produto.estoque || 0) + sinal * unidadesDoItem(item);
+      produto.estoque = arredondarEstoque((produto.estoque || 0) + sinal * unidadesDoItem(item));
     }
     return (produtos || []).map(p => porId.get(p.id));
   }
@@ -178,10 +254,16 @@
       }
       for (const item of venda.itens || []) {
         const chave = item.produtoId || item.nome;
-        const atual = produtosMap.get(chave) || { nome: item.nome, quantidade: 0, unidades: 0, valor: 0 };
+        const atual = produtosMap.get(chave) || {
+          nome: item.nome, categoria: item.categoria || '', quantidade: 0, unidades: 0, valor: 0,
+          doses: 0, garrafas: 0, itens: [],
+        };
         atual.quantidade += item.quantidade || 0;
-        atual.unidades += unidadesDoItem(item);
+        atual.unidades = arredondarEstoque(atual.unidades + unidadesDoItem(item));
         atual.valor += totalItem(item);
+        if (item.tipo === 'dose') atual.doses += item.quantidade || 0;
+        else if (item.tipo === 'garrafa' || (ehDestilado(item) && item.tipo === 'unidade')) atual.garrafas += item.quantidade || 0;
+        atual.itens.push(item);
         produtosMap.set(chave, atual);
       }
       const hora = new Date(venda.fechadaEm).getHours();
@@ -192,8 +274,12 @@
         horasMap.set(hora, atual);
       }
     }
-    const maisVendidos = [...produtosMap.values()]
-      .sort((a, b) => b.unidades - a.unidades || b.valor - a.valor || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const maisVendidos = [...produtosMap.values()].map(p => ({
+      ...p,
+      detalhe: (p.doses || p.garrafas)
+        ? detalheLancado(p.itens)
+        : formatarNumero(p.unidades) + ' unidade(s)' + (p.quantidade !== p.unidades ? ' · ' + p.quantidade + ' lançamento(s)' : ''),
+    })).sort((a, b) => b.unidades - a.unidades || b.valor - a.valor || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
     const porHora = [...horasMap.values()].sort((a, b) => a.hora - b.hora);
     const anterior = resumoDia(vendas, diaAnteriorISO(dataISO));
     const diferenca = total - anterior.total;
@@ -236,12 +322,15 @@
     for (const m of METODOS) linhas.push([m.nome, csvValor(rel.porMetodo[m.id] || 0)].join(';'));
     linhas.push('');
     linhas.push(['Produto mais vendido', 'Quantidade', 'Unidades', 'Valor (R$)'].join(';'));
-    for (const p of rel.maisVendidos) linhas.push([csvCelula(p.nome), p.quantidade, p.unidades, csvValor(p.valor)].join(';'));
+    for (const p of rel.maisVendidos) {
+      const nome = (p.doses || p.garrafas) ? p.nome + ' (' + p.detalhe + ')' : p.nome;
+      linhas.push([csvCelula(nome), p.quantidade, formatarNumero(p.unidades), csvValor(p.valor)].join(';'));
+    }
     linhas.push('');
     linhas.push(['Hora', 'Cliente/Mesa', 'Origem', 'Itens', 'Pagamentos', 'Total (R$)'].join(';'));
     for (const v of rel.vendas.slice().reverse()) {
       const hora = new Date(v.fechadaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      const itens = (v.itens || []).map(i => i.quantidade + 'x ' + i.nome + (i.tipo === 'caixa' ? ' (caixa)' : '')).join(', ');
+      const itens = (v.itens || []).map(i => i.quantidade + 'x ' + i.nome + ' (' + rotuloTipoItem(i, true) + ')').join(', ');
       const pags = (v.pagamentos || []).map(pg => {
         const m = METODOS.find(x => x.id === pg.metodo);
         return (m ? m.nome : pg.metodo) + ' ' + csvValor(pg.valor);
@@ -477,9 +566,26 @@
     ['linguica-calabresa', 'Linguiça calabresa 1kg', 'Petiscos', 3500, 0, 1, 20, 'exemplo:linguica-calabresa', 1],
     ['espetinho-congelado', 'Espetinho congelado pacote', 'Petiscos', 3000, 0, 1, 20, 'exemplo:espetinho-congelado', 1],
   ];
-  const CATALOGO_EXEMPLOS = CATALOGO_BRUTO.map(([chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo]) => ({
-    chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo: !!novo,
-  }));
+  /* Destilados e vinhos vendem por DOSE ou GARRAFA (não unidade/caixa).
+     Valores iniciais editáveis: [preço da dose, doses por garrafa].
+     Dose de destilado = 50ml; taça de vinho/espumante = 150ml. */
+  const DOSES_CATALOGO = {
+    'cachaca': [500, 20],    // Cachaça 51 1L — dose R$ 5,00
+    'vodka': [1000, 20],     // Vodka Smirnoff 998ml — dose R$ 10,00
+    'whisky': [1500, 20],    // Whisky Johnnie Walker 1L — dose R$ 15,00
+    'gin': [1500, 15],       // Gin Tanqueray 750ml — dose R$ 15,00
+    'campari': [1200, 20],   // Campari 998ml — dose R$ 12,00
+    'aperol': [1200, 15],    // Aperol 750ml — dose R$ 12,00
+    'vinho': [1200, 5],      // Vinho Pérgola 750ml — taça R$ 12,00
+    'espumante': [1500, 5],  // Espumante Salton 750ml — taça R$ 15,00
+  };
+  const CATALOGO_EXEMPLOS = CATALOGO_BRUTO.map(([chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo]) => {
+    const dose = DOSES_CATALOGO[chave];
+    return {
+      chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo: !!novo,
+      ...(dose ? { precoDose: dose[0], precoGarrafa: precoUnidade, dosesPorGarrafa: dose[1] } : {}),
+    };
+  });
   const VERSAO_CATALOGO = 3;
   const CATEGORIAS_ORDEM = ['Cervejas', 'Refrigerantes', 'Água e sucos', 'Energéticos', 'Destilados e vinhos', 'Gelo e churrasco', 'Petiscos'];
   const CATEGORIA_ANTIGA = { 'Cerveja': 'Cervejas', 'Refrigerante': 'Refrigerantes', 'Água': 'Água e sucos', 'Energético': 'Energéticos', 'Gelo': 'Gelo e churrasco' };
@@ -514,6 +620,10 @@
       lista.push({
         id: gerarId(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
         precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
+        ...(item.precoDose ? {
+          precoDose: item.precoDose, precoGarrafa: item.precoGarrafa,
+          dosesPorGarrafa: item.dosesPorGarrafa,
+        } : {}),
         unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque,
         codigoBarras: '', ativo: true, exemplo: true, foto: item.foto,
       });
@@ -544,6 +654,72 @@
     return { produtos: novos, alterados };
   }
 
+
+  /* ---- Dose e garrafa em destilados e vinhos ---- */
+  function padraoDoseProduto(produto) {
+    const porChave = produto.chaveExemplo && DOSES_CATALOGO[produto.chaveExemplo];
+    if (porChave) return { precoDose: porChave[0], dosesPorGarrafa: porChave[1] };
+    const nome = normalizarNome(produto.nome);
+    const porNome = CATALOGO_EXEMPLOS.find(i => i.precoDose && normalizarNome(i.nome) === nome);
+    if (porNome) return { precoDose: porNome.precoDose, dosesPorGarrafa: porNome.dosesPorGarrafa };
+    const doses = /vinho|espumante|champagne/.test(nome) ? 5
+      : /750\s*ml/.test(nome) ? 15 : 20;
+    return { precoDose: 1000, dosesPorGarrafa: doses };
+  }
+  /* Migração: produto de Destilados e vinhos ganha preço da dose, preço da
+     garrafa e doses por garrafa. Preço da garrafa nasce do preço da unidade
+     que já estava cadastrado (editado pelo dono é mantido); dose e doses só
+     entram se ainda não existirem. precoUnidade fica espelhando a garrafa
+     para aparelho antigo não quebrar. Não carimba updatedAt: a migração roda
+     de novo após o merge, então edição mais nova do outro aparelho não perde. */
+  function aplicarDoseGarrafa(produtos) {
+    let alterados = 0;
+    const novos = (produtos || []).map(p => {
+      if (!p || !ehDestilado(p)) return p;
+      const padrao = padraoDoseProduto(p);
+      const precoGarrafa = p.precoGarrafa || p.precoUnidade || 0;
+      const precoDose = p.precoDose || padrao.precoDose;
+      const doses = Math.max(1, Math.floor(p.dosesPorGarrafa || padrao.dosesPorGarrafa || 1));
+      if (p.precoGarrafa === precoGarrafa && p.precoDose === precoDose
+        && p.dosesPorGarrafa === doses && p.precoUnidade === precoGarrafa) return p;
+      alterados++;
+      return { ...p, precoGarrafa, precoDose, dosesPorGarrafa: doses, precoUnidade: precoGarrafa };
+    });
+    return { produtos: novos, alterados };
+  }
+  /* Conta aberta antiga com destilado em "unidade"/"caixa" vira garrafa,
+     sem mudar o total: unidade já era a garrafa; caixa vira as garrafas
+     dela, com o preço da caixa dividido pelas garrafas. */
+  function migrarItensDoseGarrafa(estado) {
+    const porId = new Map((estado.produtos || []).map(p => [p.id, p]));
+    let alterados = 0;
+    const converterItens = itens => (itens || []).map(item => {
+      const produto = porId.get(item.produtoId);
+      const destilado = ehDestilado(produto) || ehDestilado(item);
+      if (!destilado || item.tipo === 'dose' || item.tipo === 'garrafa') return item;
+      alterados++;
+      if (item.tipo === 'caixa') {
+        const garrafas = Math.max(1, item.unidadesPorCaixa || 1);
+        return {
+          ...item, tipo: 'garrafa', quantidade: (item.quantidade || 0) * garrafas,
+          precoUnitario: Math.round((item.precoUnitario || 0) / garrafas),
+          dosesPorGarrafa: dosesPorGarrafaDe(produto || item),
+        };
+      }
+      return { ...item, tipo: 'garrafa', dosesPorGarrafa: dosesPorGarrafaDe(produto || item) };
+    });
+    const converterContas = contas => {
+      const saida = {};
+      for (const [n, conta] of Object.entries(contas || {})) {
+        saida[n] = { ...conta, itens: converterItens(conta.itens) };
+      }
+      return saida;
+    };
+    return {
+      estado: { ...estado, mesas: converterContas(estado.mesas), balcoes: converterContas(estado.balcoes) },
+      alterados,
+    };
+  }
 
   /* ---- Limpeza de duplicados do catálogo ---- */
   // Genéricos que duplicam os de marca (mesmo formato vendável): saem do
@@ -745,8 +921,23 @@
     const limpezaLocal = local.vendasLimpeza && local.vendasLimpeza.ate || '';
     const limpezaRemota = remoto.vendasLimpeza && remoto.vendasLimpeza.ate || '';
     const vendasLimpeza = limpezaLocal >= limpezaRemota ? local.vendasLimpeza : remoto.vendasLimpeza;
-    const produtos = mesclarLista(local.produtos, remoto.produtos, tsLocal, tsRemoto,
+    let produtos = mesclarLista(local.produtos, remoto.produtos, tsLocal, tsRemoto,
       apagados.produtos, ['updatedAt', 'atualizadoEm']);
+    // Aparelho antigo pode vencer no merge sem os campos de dose/garrafa:
+    // completa a partir da outra versão em vez de voltar ao preço inicial.
+    const versoesProduto = new Map();
+    for (const p of [...(remoto.produtos || []), ...(local.produtos || [])]) {
+      if (p && p.id && (p.precoDose || p.precoGarrafa || p.dosesPorGarrafa)) versoesProduto.set(p.id, p);
+    }
+    produtos = produtos.map(p => {
+      const outra = versoesProduto.get(p.id);
+      if (!outra || outra === p || !ehDestilado(p)) return p;
+      const completo = { ...p };
+      if (!completo.precoDose && outra.precoDose) completo.precoDose = outra.precoDose;
+      if (!completo.precoGarrafa && outra.precoGarrafa) completo.precoGarrafa = outra.precoGarrafa;
+      if (!completo.dosesPorGarrafa && outra.dosesPorGarrafa) completo.dosesPorGarrafa = outra.dosesPorGarrafa;
+      return completo;
+    });
     let vendas = mesclarLista(local.vendas, remoto.vendas, tsLocal, tsRemoto, apagados.vendas,
       ['updatedAt', 'canceladaEm', 'fechadaEm'],
       (novo, atual) => !!novo.cancelada && !atual.cancelada);
@@ -789,13 +980,16 @@
   }
 
   return {
-    METODOS, paraCentavos, formatarReais, precoItem, criarItem, totalItem,
+    METODOS, CATEGORIA_DESTILADOS, DOSES_CATALOGO, ehDestilado, tipoPadraoProduto,
+    normalizarTipoItem, rotuloTipoItem, detalheLancado, formatarNumero, formatarEstoque,
+    estoqueBaixoProduto, paraCentavos, formatarReais, precoItem, criarItem, totalItem,
     FOTOS_EXEMPLOS, fotoDoExemplo, fotoValida, aplicarFotosExemplos,
     subtotalItens, unidadesDoItem, calcularConta, dividirIgual, totalPagamentos,
     saldoRestante, troco, movimentarEstoque, estoqueInsuficiente, resumoDia,
     dataLocalISO, diaAnteriorISO, relatorioDia, csvRelatorioDia,
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
-    normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, estadoVazio, mesclarEstados,
+    normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, aplicarDoseGarrafa,
+    migrarItensDoseGarrafa, estadoVazio, mesclarEstados,
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
   };
 });

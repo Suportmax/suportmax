@@ -446,4 +446,97 @@ teste('limpeza de vendas: relatório zera, estoque volta uma vez, antiga não vo
   assert.deepEqual(mesclado3.vendas.map(v => v.id), ['v3']);
 });
 
+teste('destilados: dose e garrafa na mesma conta, total e baixa fracionada', () => {
+  const whisky = {
+    id: 'w1', nome: 'Whisky Johnnie Walker 1L', categoria: 'Destilados e vinhos',
+    precoUnidade: 9000, precoGarrafa: 9000, precoDose: 1500, dosesPorGarrafa: 20, estoque: 3,
+  };
+  const itens = [L.criarItem(whisky, 'dose', 2), L.criarItem(whisky, 'garrafa', 1)];
+  assert.equal(itens[0].precoUnitario, 1500);
+  assert.equal(itens[1].precoUnitario, 9000);
+  assert.equal(L.subtotalItens(itens), 12000); // 2 doses + 1 garrafa
+  assert.equal(L.detalheLancado(itens), '2 doses + 1 garrafa');
+  assert.equal(L.unidadesDoItem(itens[0]), 0.1);
+  const depois = L.movimentarEstoque([whisky], itens, -1);
+  assert.equal(depois[0].estoque, 1.9); // 3 - 1 garrafa - 2/20
+  assert.equal(L.formatarEstoque(depois[0]), '1 garrafa + 18 doses');
+  const restaurado = L.movimentarEstoque(depois, itens, +1); // cancelamento devolve igual
+  assert.equal(restaurado[0].estoque, 3);
+  assert.equal(L.formatarEstoque({ ...whisky, estoque: 0.35 }), '7 doses');
+  assert.equal(L.estoqueBaixoProduto({ ...whisky, estoque: 2 }), true);
+  assert.equal(L.estoqueBaixoProduto({ ...whisky, estoque: 3 }), false);
+  // estoque insuficiente conta a fração: 1 dose não cabe em 0,04 garrafa (20 doses/garrafa)
+  const faltas = L.estoqueInsuficiente([{ ...whisky, estoque: 0.04 }], [L.criarItem(whisky, 'dose', 1)]);
+  assert.equal(faltas.length, 1);
+  assert.equal(faltas[0].precisa, 0.05);
+});
+
+teste('migração dose/garrafa: 8 produtos ganham dose sem sobrescrever garrafa editada', () => {
+  const antigos = L.CATALOGO_EXEMPLOS.filter(i => i.categoria === 'Destilados e vinhos').map(item => ({
+    id: item.chave, chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
+    precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
+    unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque, exemplo: true, foto: item.foto,
+  }));
+  assert.equal(antigos.length, 8);
+  antigos.find(p => p.chaveExemplo === 'whisky').precoUnidade = 12345; // dono já ajustou a garrafa
+  const r = L.aplicarDoseGarrafa(antigos);
+  assert.equal(r.alterados, 8);
+  const porChave = Object.fromEntries(r.produtos.map(p => [p.chaveExemplo, p]));
+  assert.deepEqual(
+    Object.fromEntries(r.produtos.map(p => [p.chaveExemplo, [p.precoDose, p.dosesPorGarrafa]])),
+    { cachaca: [500, 20], vodka: [1000, 20], whisky: [1500, 20], gin: [1500, 15],
+      campari: [1200, 20], aperol: [1200, 15], vinho: [1200, 5], espumante: [1500, 5] });
+  assert.equal(porChave.whisky.precoGarrafa, 12345); // preço editado mantido
+  assert.equal(porChave.cachaca.precoGarrafa, 2500);
+  assert.equal(L.aplicarDoseGarrafa(r.produtos).alterados, 0); // idempotente
+  // dose já editada pelo dono não volta ao inicial
+  const editado = r.produtos.map(p => p.chaveExemplo === 'vodka' ? { ...p, precoDose: 1777 } : p);
+  assert.equal(L.aplicarDoseGarrafa(editado).produtos.find(p => p.chaveExemplo === 'vodka').precoDose, 1777);
+  // conta aberta antiga em unidade/caixa vira garrafa sem mudar o total
+  const estado = {
+    produtos: r.produtos, vendas: [],
+    mesas: { 1: { nome: 'João', itens: [
+      { produtoId: 'whisky', nome: 'Whisky Johnnie Walker 1L', categoria: 'Destilados e vinhos', tipo: 'unidade', quantidade: 1, precoUnitario: 12345, unidadesPorCaixa: 1 },
+      { produtoId: 'vinho', nome: 'Vinho Pérgola tinto suave 750ml', categoria: 'Destilados e vinhos', tipo: 'caixa', quantidade: 1, precoUnitario: 32400, unidadesPorCaixa: 12 },
+    ] } },
+    balcoes: {},
+  };
+  const convertido = L.migrarItensDoseGarrafa(estado);
+  assert.equal(convertido.alterados, 2);
+  assert.deepEqual(convertido.estado.mesas[1].itens.map(i => [i.tipo, i.quantidade]),
+    [['garrafa', 1], ['garrafa', 12]]);
+  assert.equal(L.subtotalItens(convertido.estado.mesas[1].itens), 12345 + 32400);
+});
+
+teste('relatório e merge com dose/garrafa: detalhe claro e campo não se perde', () => {
+  const venda = {
+    id: 'vd', origem: 'mesa', mesa: 2, total: 12000, fechadaEm: '2026-12-20T20:00:00', cancelada: false,
+    itens: [
+      { produtoId: 'w1', nome: 'Whisky Johnnie Walker 1L', categoria: 'Destilados e vinhos', tipo: 'dose', quantidade: 2, precoUnitario: 1500, dosesPorGarrafa: 20 },
+      { produtoId: 'w1', nome: 'Whisky Johnnie Walker 1L', categoria: 'Destilados e vinhos', tipo: 'garrafa', quantidade: 1, precoUnitario: 9000, dosesPorGarrafa: 20 },
+    ],
+    pagamentos: [{ metodo: 'pix', valor: 12000 }],
+  };
+  const rel = L.relatorioDia([venda], '2026-12-20');
+  assert.equal(rel.maisVendidos[0].doses, 2);
+  assert.equal(rel.maisVendidos[0].garrafas, 1);
+  assert.equal(rel.maisVendidos[0].detalhe, '2 doses + 1 garrafa');
+  assert.equal(rel.maisVendidos[0].unidades, 1.1);
+  assert.ok(L.csvRelatorioDia(rel).includes('Whisky Johnnie Walker 1L (2 doses + 1 garrafa);3;1,1;120,00'));
+  assert.ok(L.csvRelatorioDia(rel).includes('2x Whisky Johnnie Walker 1L (dose)'));
+  // aparelho antigo vence no merge sem campos de dose: completa da outra versão
+  const novo = {
+    produtos: [{ id: 'w1', nome: 'Whisky', categoria: 'Destilados e vinhos', precoUnidade: 9000, precoGarrafa: 9000, precoDose: 1777, dosesPorGarrafa: 20, estoque: 3, updatedAt: '2026-12-20T10:00:00Z' }],
+    mesas: {}, balcoes: {}, vendas: [], apagados: {}, atualizadoEm: '2026-12-20T10:00:00Z',
+  };
+  const antigo = {
+    produtos: [{ id: 'w1', nome: 'Whisky', categoria: 'Destilados e vinhos', precoUnidade: 9000, estoque: 2, updatedAt: '2026-12-20T11:00:00Z' }],
+    mesas: {}, balcoes: {}, vendas: [], apagados: {}, atualizadoEm: '2026-12-20T11:00:00Z',
+  };
+  const mesclado = L.mesclarEstados(novo, antigo);
+  assert.equal(mesclado.produtos[0].estoque, 2); // edição mais nova vence
+  assert.equal(mesclado.produtos[0].precoDose, 1777); // dose editada não se perde
+  assert.equal(mesclado.produtos[0].dosesPorGarrafa, 20);
+});
+
 console.log(`\n${passaram} testes passaram.`);

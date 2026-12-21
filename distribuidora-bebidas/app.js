@@ -54,6 +54,7 @@ function estadoPadrao() {
     produtos: L.CATALOGO_EXEMPLOS.filter(item => !L.DUPLICADOS_CATALOGO[item.chave]).map(item => ({
       id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
       precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
+      ...(item.precoDose ? { precoDose: item.precoDose, precoGarrafa: item.precoGarrafa, dosesPorGarrafa: item.dosesPorGarrafa } : {}),
       unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque,
       codigoBarras: '', ativo: true, exemplo: true, foto: item.foto,
     })),
@@ -90,6 +91,8 @@ function migrarEstado(dados) {
   if (dados.catalogoVersao !== catalogo.versao) { dados.catalogoVersao = catalogo.versao; alterou = true; }
   const fotos = L.aplicarFotosExemplos(dados.produtos);
   if (fotos.alterados) { dados.produtos = fotos.produtos; alterou = true; }
+  const doseGarrafa = L.aplicarDoseGarrafa(dados.produtos);
+  if (doseGarrafa.alterados) { dados.produtos = doseGarrafa.produtos; alterou = true; }
   const limpezaDup = L.limparDuplicados(dados);
   if (limpezaDup.removidos.length || JSON.stringify(limpezaDup.estado.produtos) !== JSON.stringify(dados.produtos)) {
     Object.assign(dados, limpezaDup.estado); alterou = true;
@@ -100,6 +103,8 @@ function migrarEstado(dados) {
     Object.assign(dados, L.limparVendas(dados).estado);
     alterou = true;
   }
+  const itensDose = L.migrarItensDoseGarrafa(dados);
+  if (itensDose.alterados) { Object.assign(dados, itensDose.estado); alterou = true; }
   // Carrinho único antigo (se algum aparelho tiver guardado) vira Balcão 1.
   if (Array.isArray(dados.carrinhoBalcao) && dados.carrinhoBalcao.length && !dados.balcoes[1]) {
     dados.balcoes[1] = { nome: dados.clienteBalcao || '', abertaEm: new Date().toISOString(), itens: dados.carrinhoBalcao };
@@ -533,7 +538,13 @@ function htmlFotoProduto(p, classe) {
 }
 
 function estoqueBaixo(p) {
-  return estado.config.controlarEstoque && (p.estoque || 0) > 0 && (p.estoque || 0) <= 12;
+  return estado.config.controlarEstoque && L.estoqueBaixoProduto(p);
+}
+function htmlPrecosProduto(p) {
+  if (L.ehDestilado(p)) {
+    return `<span class="precoUn">Dose ${reais(p.precoDose)}</span><span class="precoCx">Garrafa ${reais(p.precoGarrafa || p.precoUnidade)}</span>`;
+  }
+  return `<span class="precoUn">${reais(p.precoUnidade)}</span>${p.precoCaixa ? `<span class="precoCx">Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)</span>` : ''}`;
 }
 /* Grade de produtos: item já lançado fica MARCADO (fundo/borda amarela,
    selo ✓ com a quantidade e controles −/+ no próprio card). */
@@ -544,19 +555,21 @@ function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
   return `<div class="gradeProdutos ${visaoGrade === 'foto' ? 'gradeFoto' : 'gradeCompacta'}">` + lista.map(p => {
     const semEstoque = estado.config.controlarEstoque && (p.estoque || 0) <= 0;
     const lancados = lancadosDe(p.id);
-    const qtdUn = lancados.filter(i => i.tipo !== 'caixa').reduce((soma, i) => soma + i.quantidade, 0);
-    const qtdCx = lancados.filter(i => i.tipo === 'caixa').reduce((soma, i) => soma + i.quantidade, 0);
-    const totalLancado = qtdUn + qtdCx;
-    const detalhe = [qtdUn ? qtdUn + ' un' : '', qtdCx ? qtdCx + ' cx' : ''].filter(Boolean).join(' + ');
+    const totalLancado = lancados.reduce((soma, i) => soma + i.quantidade, 0);
+    const detalhe = L.detalheLancado(lancados);
     return `<div class="produtoBtn ${semEstoque ? 'semEstoque' : ''} ${totalLancado ? 'lancado' : ''}">
       <button class="produtoPrincipal" data-acao="${acao}" data-id="${p.id}" aria-label="Adicionar ${esc(p.nome)}">
         ${htmlFotoProduto(p, 'fotoGrade')}
         ${totalLancado ? `<span class="seloQtd">✓ ${totalLancado}</span>` : ''}
         <span class="nome">${esc(p.nome)}</span>
         <span class="cat">${esc(p.categoria || '')}</span>
-        <span class="precos"><span class="precoUn">${reais(p.precoUnidade)}</span>${p.precoCaixa ? `<span class="precoCx">Cx ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)</span>` : ''}</span>
-        ${estado.config.controlarEstoque ? `<span class="estoque ${semEstoque ? 'vermelho alertaEstoque' : estoqueBaixo(p) ? 'laranja alertaEstoque' : 'estoqueNormal'}">${semEstoque ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo: ' + (p.estoque || 0) + ' un' : 'Estoque: ' + (p.estoque || 0) + ' un'}</span>` : ''}
+        <span class="precos">${htmlPrecosProduto(p)}</span>
+        ${estado.config.controlarEstoque ? `<span class="estoque ${semEstoque ? 'vermelho alertaEstoque' : estoqueBaixo(p) ? 'laranja alertaEstoque' : 'estoqueNormal'}">${semEstoque ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo: ' + L.formatarEstoque(p) : 'Estoque: ' + L.formatarEstoque(p)}</span>` : ''}
       </button>
+      ${L.ehDestilado(p) ? `<div class="doseGarrafaBotoes">
+        <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="dose">+ Dose</button>
+        <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="garrafa">+ Garrafa</button>
+      </div>` : ''}
       ${totalLancado ? `<div class="marcadoBarra">
         <button data-grade-menos="${acao}" data-id="${p.id}" aria-label="Tirar 1 de ${esc(p.nome)}">−</button>
         <span>✓ ${detalhe} na conta</span>
@@ -565,9 +578,9 @@ function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
     </div>`;
   }).join('') + '</div>';
 }
-/* − no card marcado: tira primeiro da unidade; se só houver caixa, tira da caixa. */
+/* − no card marcado: tira primeiro da dose/unidade; se só houver garrafa/caixa, tira dela. */
 function diminuirItemLancado(itens, produtoId) {
-  let idx = itens.findIndex(i => i.produtoId === produtoId && i.tipo !== 'caixa');
+  let idx = itens.findIndex(i => i.produtoId === produtoId && i.tipo !== 'caixa' && i.tipo !== 'garrafa');
   if (idx === -1) idx = itens.findIndex(i => i.produtoId === produtoId);
   if (idx === -1) return;
   itens[idx].quantidade -= 1;
@@ -580,6 +593,9 @@ function ligarControlesGrade(gradeId, acao, obterItens, aoMudar) {
   document.querySelectorAll(`#${gradeId} [data-grade-mais="${acao}"]`).forEach(btn => btn.onclick = () => {
     adicionarItem(obterItens(), btn.dataset.id); aoMudar();
   });
+  document.querySelectorAll(`#${gradeId} [data-grade-tipo="${acao}"]`).forEach(btn => btn.onclick = () => {
+    adicionarItem(obterItens(), btn.dataset.id, btn.dataset.tipoAdd); aoMudar();
+  });
   document.querySelectorAll(`#${gradeId} [data-grade-menos="${acao}"]`).forEach(btn => btn.onclick = () => {
     diminuirItemLancado(obterItens(), btn.dataset.id); aoMudar();
   });
@@ -587,13 +603,18 @@ function ligarControlesGrade(gradeId, acao, obterItens, aoMudar) {
 
 function htmlItens(itens, contexto) {
   if (!itens.length) return '<p class="muted">Nenhum item ainda. Toque num produto para lançar.</p>';
-  return itens.map((item, i) => `
+  return itens.map((item, i) => {
+    const produto = estado.produtos.find(x => x.id === item.produtoId);
+    const destilado = L.ehDestilado(produto || item) || item.tipo === 'dose' || item.tipo === 'garrafa';
+    const tipos = destilado
+      ? [['dose', 'Dose'], ['garrafa', 'Garrafa']]
+      : [['unidade', 'Un.'], ['caixa', 'Caixa']];
+    return `
     <div class="itemLinha">
       <div class="info"><strong>${esc(item.nome)}</strong><br>
-        <span class="muted">${item.tipo === 'caixa' ? 'Caixa c/ ' + item.unidadesPorCaixa : 'Unidade'} · ${reais(item.precoUnitario)}</span></div>
+        <span class="muted">${L.rotuloTipoItem(item)} · ${reais(item.precoUnitario)}</span></div>
       <div class="alternaTipo">
-        <button data-ctx="${contexto}" data-item="${i}" data-tipo="unidade" class="${item.tipo === 'unidade' ? 'sel' : ''}">Un.</button>
-        <button data-ctx="${contexto}" data-item="${i}" data-tipo="caixa" class="${item.tipo === 'caixa' ? 'sel' : ''}">Caixa</button>
+        ${tipos.map(([tipo, rotulo]) => `<button data-ctx="${contexto}" data-item="${i}" data-tipo="${tipo}" class="${item.tipo === tipo ? 'sel' : ''}">${rotulo}</button>`).join('')}
       </div>
       <div class="qtd">
         <button data-ctx="${contexto}" data-item="${i}" data-delta="-1" aria-label="Diminuir">−</button>
@@ -601,7 +622,8 @@ function htmlItens(itens, contexto) {
         <button data-ctx="${contexto}" data-item="${i}" data-delta="1" aria-label="Aumentar">+</button>
       </div>
       <strong>${reais(L.totalItem(item))}</strong>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 function ligarItens(container, obterItens, aoMudar) {
@@ -616,18 +638,26 @@ function ligarItens(container, obterItens, aoMudar) {
     const produto = estado.produtos.find(p => p.id === item.produtoId);
     if (!produto) return;
     if (btn.dataset.tipo === 'caixa' && !produto.precoCaixa) { toast('Esse produto não tem preço de caixa cadastrado.'); return; }
+    if (btn.dataset.tipo === 'dose' && !produto.precoDose) { toast('Esse produto não tem preço da dose cadastrado.'); return; }
+    if (btn.dataset.tipo === 'garrafa' && !(produto.precoGarrafa || produto.precoUnidade)) { toast('Esse produto não tem preço da garrafa cadastrado.'); return; }
     const novo = L.criarItem(produto, btn.dataset.tipo, item.quantidade);
-    itens[Number(btn.dataset.item)] = novo;
+    const idx = Number(btn.dataset.item);
+    const igual = itens.findIndex((x, j) => j !== idx && x.produtoId === novo.produtoId && x.tipo === novo.tipo);
+    if (igual >= 0) { itens[igual].quantidade += novo.quantidade; itens.splice(idx, 1); }
+    else itens[idx] = novo;
     aoMudar();
   });
 }
 
-function adicionarItem(itens, produtoId) {
+function adicionarItem(itens, produtoId, tipo) {
   const produto = estado.produtos.find(p => p.id === produtoId);
   if (!produto) return;
-  const existente = itens.find(i => i.produtoId === produtoId && i.tipo === 'unidade');
+  const t = L.normalizarTipoItem(produto, tipo || L.tipoPadraoProduto(produto));
+  if (t === 'dose' && !produto.precoDose) { toast('Esse produto não tem preço da dose cadastrado.'); return; }
+  if (t === 'garrafa' && !(produto.precoGarrafa || produto.precoUnidade)) { toast('Esse produto não tem preço da garrafa cadastrado.'); return; }
+  const existente = itens.find(i => i.produtoId === produtoId && i.tipo === t);
   if (existente) existente.quantidade += 1;
-  else itens.push(L.criarItem(produto, 'unidade', 1));
+  else itens.push(L.criarItem(produto, t, 1));
 }
 
 
@@ -974,7 +1004,7 @@ function abrirFechamento(opcoes) {
     const partes = L.dividirIgual(c.total, pessoas);
     const valorSugerido = saldo > 0 ? saldo : 0;
     abrirModal(opcoes.titulo, `
-      ${opcoes.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${i.tipo === 'caixa' ? 'caixa' : 'un.'})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
+      ${opcoes.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${L.rotuloTipoItem(i, true)})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
       <div class="totalLinha"><span>Subtotal</span><span>${reais(c.subtotal)}</span></div>
       ${c.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço</span><span>${reais(c.taxaServico)}</span></div>` : ''}
       <div class="campo" style="margin-top:8px"><label>Desconto (R$)</label>
@@ -1084,7 +1114,7 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
   if (estado.config.controlarEstoque) {
     const faltas = L.estoqueInsuficiente(estado.produtos, opcoes.itens);
     if (faltas.length) {
-      const nomes = faltas.map(f => `${f.nome} (estoque ${f.estoque}, precisa ${f.precisa})`).join('; ');
+      const nomes = faltas.map(f => `${f.nome} (estoque ${L.formatarNumero(f.estoque)}, precisa ${L.formatarNumero(f.precisa)})`).join('; ');
       if (!confirm('Estoque insuficiente: ' + nomes + '.\n\nFinalizar mesmo assim, deixando o estoque negativo?')) return;
     }
     estado.produtos = L.movimentarEstoque(estado.produtos, opcoes.itens, -1);
@@ -1150,7 +1180,7 @@ function htmlCupom(venda) {
     <table>
       <tr><th class="esq">Item</th><th class="dir">Valor</th></tr>
       ${venda.itens.map(i => linha(
-        `${i.quantidade}x ${esc(i.nome)}<br><span class="cupomDetalhe">${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'unidade'} · ${reais(i.precoUnitario)}</span>`,
+        `${i.quantidade}x ${esc(i.nome)}<br><span class="cupomDetalhe">${L.rotuloTipoItem(i, true)} · ${reais(i.precoUnitario)}</span>`,
         reais(L.totalItem(i)))).join('')}
     </table>
     <hr>
@@ -1194,7 +1224,7 @@ function mostrarDetalheVenda(venda) {
   abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão' + (venda.balcao ? ' ' + venda.balcao : '')) + ' · ' + reais(venda.total), `
     <p class="muted">${new Date(venda.fechadaEm).toLocaleString('pt-BR')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
       ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}</p>
-    ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${i.tipo === 'caixa' ? 'caixa c/ ' + i.unidadesPorCaixa : 'un.'})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
+    ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${L.rotuloTipoItem(i, true)})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
     <div class="totalLinha"><span>Subtotal</span><span>${reais(venda.subtotal)}</span></div>
     ${venda.taxaServico ? `<div class="totalLinha"><span>Taxa de serviço</span><span>${reais(venda.taxaServico)}</span></div>` : ''}
     ${venda.desconto ? `<div class="totalLinha"><span>Desconto</span><span>-${reais(venda.desconto)}</span></div>` : ''}
@@ -1222,7 +1252,7 @@ function renderProdutos() {
   const el = document.getElementById('tela-produtos');
   const lista = ordenarProdutos(filtrarProdutos(estado.produtos, buscaProdutos, categoriaProdutos));
   const baixos = estado.config.controlarEstoque
-    ? estado.produtos.filter(p => p.ativo !== false && (p.estoque || 0) <= 12) : [];
+    ? estado.produtos.filter(p => p.ativo !== false && ((p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p))) : [];
   const grupos = [];
   for (const p of lista) {
     const cat = p.categoria || 'Sem categoria';
@@ -1250,8 +1280,10 @@ function renderProdutos() {
         <div class="vendaLinha">
           ${htmlFotoProduto(p, 'fotoMini')}
           <div class="cresce"><strong>${esc(p.nome)}</strong> ${p.ativo === false ? '<span class="selo cancelada">inativo</span>' : ''}
-            <br><span class="muted">Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Caixa ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}</span>
-            ${estado.config.controlarEstoque ? `<br><span class="${(p.estoque || 0) <= 0 ? 'vermelho' : estoqueBaixo(p) ? 'laranja' : 'muted'}">${(p.estoque || 0) <= 0 ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo' : 'Estoque'}: ${p.estoque || 0} un</span>` : ''}</div>
+            <br><span class="muted">${L.ehDestilado(p)
+              ? `Dose ${reais(p.precoDose)} · Garrafa ${reais(p.precoGarrafa || p.precoUnidade)} · ${p.dosesPorGarrafa || 1} doses/garrafa`
+              : `Un. ${reais(p.precoUnidade)}${p.precoCaixa ? ` · Caixa ${reais(p.precoCaixa)} (${p.unidadesPorCaixa} un)` : ''}`}</span>
+            ${estado.config.controlarEstoque ? `<br><span class="${(p.estoque || 0) <= 0 ? 'vermelho' : estoqueBaixo(p) ? 'laranja' : 'muted'}">${(p.estoque || 0) <= 0 ? '⚠️ Sem estoque' : estoqueBaixo(p) ? '⚠️ Estoque baixo' : 'Estoque'}: ${L.formatarEstoque(p)}</span>` : ''}</div>
           ${estado.config.controlarEstoque ? `<div class="qtd qtdEstoque" title="Ajustar estoque">
             <button data-estoque-delta="-1" data-id="${p.id}" aria-label="Tirar 1 do estoque">−</button>
             <button data-estoque-delta="1" data-id="${p.id}" aria-label="Pôr 1 no estoque">+</button>
@@ -1272,7 +1304,7 @@ function renderProdutos() {
   el.querySelectorAll('[data-estoque-delta]').forEach(btn => btn.onclick = () => {
     const produto = estado.produtos.find(p => p.id === btn.dataset.id);
     if (!produto) return;
-    produto.estoque = (produto.estoque || 0) + Number(btn.dataset.estoqueDelta);
+    produto.estoque = Math.round(((produto.estoque || 0) + Number(btn.dataset.estoqueDelta)) * 10000) / 10000;
     salvar(); renderProdutos();
   });
 }
@@ -1283,7 +1315,7 @@ function campoValor(rotulo, id, centavos) {
 }
 
 function formularioProduto(produto) {
-  const p = produto || { nome: '', categoria: '', precoUnidade: 0, precoCaixa: 0, unidadesPorCaixa: 12, estoque: 0, codigoBarras: '', ativo: true, foto: '' };
+  const p = produto || { nome: '', categoria: '', precoUnidade: 0, precoCaixa: 0, precoDose: 0, precoGarrafa: 0, dosesPorGarrafa: 20, unidadesPorCaixa: 12, estoque: 0, codigoBarras: '', ativo: true, foto: '' };
   let fotoAtual = L.fotoValida(p.foto) ? p.foto : '';
   let fotoRemovida = !!p.fotoRemovida;
   abrirModal(produto ? 'Editar produto' : 'Novo produto', `
@@ -1299,18 +1331,37 @@ function formularioProduto(produto) {
       <input id="prodFotoUrl" placeholder="…ou cole o endereço (URL) de uma imagem" value="${fotoAtual && /^https?:\/\//i.test(fotoAtual) ? esc(fotoAtual) : ''}" style="margin-top:8px">
     </div>
     <div class="campo"><label>Nome *</label><input id="prodNome" value="${esc(p.nome)}" placeholder="Ex.: Cerveja lata 350ml"></div>
-    <div class="campo"><label>Categoria</label><input id="prodCategoria" value="${esc(p.categoria || '')}" placeholder="Ex.: Cerveja"></div>
-    <div class="grade2">
+    <div class="campo"><label>Categoria</label><input id="prodCategoria" value="${esc(p.categoria || '')}" placeholder="Ex.: Cervejas ou Destilados e vinhos" list="categoriasProduto">
+      <datalist id="categoriasProduto">${L.CATEGORIAS_ORDEM.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+    <div class="grade2" id="camposUnidadeCaixa">
       ${campoValor('Preço da unidade (R$)', 'prodPrecoUnidade', p.precoUnidade)}
       ${campoValor('Preço da caixa (R$) — 0 se não vende caixa', 'prodPrecoCaixa', p.precoCaixa)}
       <div class="campo"><label>Unidades por caixa</label><input id="prodUnidadesCaixa" type="number" min="1" value="${p.unidadesPorCaixa || 1}"></div>
-      <div class="campo"><label>Estoque (unidades)</label><input id="prodEstoque" type="number" value="${p.estoque || 0}"></div>
     </div>
+    <div class="grade2" id="camposDoseGarrafa">
+      ${campoValor('Preço da dose (R$)', 'prodPrecoDose', p.precoDose)}
+      ${campoValor('Preço da garrafa (R$)', 'prodPrecoGarrafa', p.precoGarrafa || p.precoUnidade)}
+      <div class="campo"><label>Doses por garrafa</label><input id="prodDosesGarrafa" type="number" min="1" step="1" value="${p.dosesPorGarrafa || 20}"></div>
+    </div>
+    <div class="campo"><label id="prodEstoqueRotulo">Estoque (unidades)</label>
+      <input id="prodEstoque" type="number" step="any" value="${p.estoque || 0}">
+      <p class="muted" id="prodEstoqueAjuda" style="margin:4px 0 0"></p></div>
     <div class="campo"><label>Código de barras (opcional)</label><input id="prodCodigo" value="${esc(p.codigoBarras || '')}"></div>
     <label class="check"><input type="checkbox" id="prodAtivo" ${p.ativo !== false ? 'checked' : ''}> Produto ativo (aparece no balcão e nas mesas)</label>
     <button class="btn verdeBtn bloco" id="salvarProduto">💾 Salvar produto</button>
     ${produto ? '<button class="btn perigo bloco" id="excluirProduto" style="margin-top:8px">🗑️ Excluir produto</button>' : ''}
   `);
+  const atualizarCamposProduto = () => {
+    const destilado = L.ehDestilado(document.getElementById('prodCategoria').value);
+    document.getElementById('camposUnidadeCaixa').hidden = destilado;
+    document.getElementById('camposDoseGarrafa').hidden = !destilado;
+    document.getElementById('prodEstoqueRotulo').textContent = destilado ? 'Estoque (garrafas)' : 'Estoque (unidades)';
+    document.getElementById('prodEstoqueAjuda').textContent = destilado
+      ? 'Pode usar fração: 3,5 = 3 garrafas e meia. Vender dose baixa uma fração da garrafa.'
+      : '';
+  };
+  document.getElementById('prodCategoria').oninput = atualizarCamposProduto;
+  atualizarCamposProduto();
   const preview = () => {
     document.getElementById('prodFotoPreview').innerHTML =
       htmlFotoProduto({ nome: document.getElementById('prodNome').value || '?', foto: fotoAtual }, 'fotoForm');
@@ -1355,13 +1406,19 @@ function formularioProduto(produto) {
     if (!nome) { toast('Informe o nome do produto.'); return; }
     const urlDigitada = document.getElementById('prodFotoUrl').value.trim();
     if (urlDigitada && !L.fotoValida(urlDigitada)) { toast('Esse endereço de imagem não parece válido. Use um link http(s) de foto ou envie da galeria.'); return; }
+    const categoria = document.getElementById('prodCategoria').value.trim();
+    const destilado = L.ehDestilado(categoria);
+    const precoGarrafa = L.paraCentavos(document.getElementById('prodPrecoGarrafa').value);
     const dados = {
       nome,
-      categoria: document.getElementById('prodCategoria').value.trim(),
-      precoUnidade: L.paraCentavos(document.getElementById('prodPrecoUnidade').value),
-      precoCaixa: L.paraCentavos(document.getElementById('prodPrecoCaixa').value),
+      categoria,
+      precoUnidade: destilado ? precoGarrafa : L.paraCentavos(document.getElementById('prodPrecoUnidade').value),
+      precoCaixa: destilado ? 0 : L.paraCentavos(document.getElementById('prodPrecoCaixa').value),
+      precoDose: destilado ? L.paraCentavos(document.getElementById('prodPrecoDose').value) : 0,
+      precoGarrafa: destilado ? precoGarrafa : 0,
+      dosesPorGarrafa: destilado ? Math.max(1, parseInt(document.getElementById('prodDosesGarrafa').value, 10) || 1) : 0,
       unidadesPorCaixa: Math.max(1, parseInt(document.getElementById('prodUnidadesCaixa').value, 10) || 1),
-      estoque: parseInt(document.getElementById('prodEstoque').value, 10) || 0,
+      estoque: Math.round((parseFloat(String(document.getElementById('prodEstoque').value).replace(',', '.')) || 0) * 10000) / 10000,
       codigoBarras: document.getElementById('prodCodigo').value.trim(),
       ativo: document.getElementById('prodAtivo').checked,
       exemplo: false,
@@ -1421,7 +1478,7 @@ function htmlRelatorioImpressao(rel) {
     <hr><strong>Formas de pagamento</strong>
     <table>${L.METODOS.map(m => linha(m.nome, reais(rel.porMetodo[m.id] || 0))).join('')}</table>
     ${rel.maisVendidos.length ? `<hr><strong>Mais vendidos</strong>
-    <table>${rel.maisVendidos.slice(0, 15).map(p => linha(esc(p.nome) + ' · ' + p.unidades + ' un', reais(p.valor))).join('')}</table>` : ''}
+    <table>${rel.maisVendidos.slice(0, 15).map(p => linha(esc(p.nome) + ' · ' + esc(p.detalhe), reais(p.valor))).join('')}</table>` : ''}
     ${rel.vendas.length ? `<hr><strong>Vendas do dia</strong>
     <table>${rel.vendas.slice().reverse().map(v => linha(
       horaDe(v.fechadaEm) + ' · ' + (v.origem === 'mesa' ? 'Mesa ' + v.mesa : 'Balcão') + (v.cliente ? ' · ' + esc(v.cliente) : ''),
@@ -1508,7 +1565,7 @@ function renderCaixa() {
         ${rel.maisVendidos.length ? rel.maisVendidos.slice(0, 10).map((p, i) => `
           <div class="relLinha">
             <div class="linha-flex"><span class="cresce"><strong>${i + 1}.</strong> ${esc(p.nome)}<br>
-              <span class="muted">${p.unidades} unidade(s)${p.quantidade !== p.unidades ? ' · ' + p.quantidade + ' lançamento(s)' : ''}</span></span>
+              <span class="muted">${esc(p.detalhe)}</span></span>
             <strong>${reais(p.valor)}</strong></div>
             ${barraPercentual(p.valor, maiorProduto)}
           </div>`).join('')

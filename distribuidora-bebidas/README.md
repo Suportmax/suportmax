@@ -10,7 +10,10 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   quantidade configurável), cada um com a conta separada igual às mesas:
   seletor no topo mostrando livre/ocupado com total, trocar de cliente sem
   perder o lançado, fechar/pagar só aquela comanda. Venda por unidade ou
-  caixa, com busca, filtro por categoria, quantidade,
+  caixa — **destilados e vinhos por dose ou garrafa** (botões + Dose /
+  + Garrafa no card e alternância Dose/Garrafa na conta, também nas mesas;
+  estoque contado em garrafas, dose baixa a fração) — com busca, filtro
+  por categoria, quantidade,
   desconto e pagamento Pix / débito / crédito / dinheiro (com troco) ou misto
   (QR Pix no fechamento quando há chave configurada). Item lançado fica
   **marcado em amarelo no card** (✓ com a quantidade e botões −/+ no próprio
@@ -26,8 +29,9 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   distribuidora em Lauro de Freitas vende — cervejas (lata, long neck,
   garrafa 600ml, litrão, latão), refrigerantes, água e sucos, energéticos,
   destilados e vinhos, gelo e churrasco (carvão, acendedor, sal grosso,
-  descartáveis, limão) e petiscos — todos com foto real, preço de unidade
-  e de caixa/fardo iniciais para ajustar. Foto por câmera/galeria do
+  descartáveis, limão) e petiscos — todos com foto real e preços iniciais
+  para ajustar (unidade/caixa; em destilados e vinhos, preço da dose, preço
+  da garrafa e doses por garrafa editáveis). Foto por câmera/galeria do
   celular (reduzida para no máximo 512px) ou URL de imagem; a foto aparece
   grande na grade do Balcão e das Mesas e em miniatura na lista de Produtos.
 - **📊 Relatório de vendas por dia:** escolher o dia (hoje/ontem/calendário),
