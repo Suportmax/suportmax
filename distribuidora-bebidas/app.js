@@ -1253,9 +1253,12 @@ function atualizarTopo() {
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
-      '<div class="faixaBotoes"><button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
+      '<div class="faixaBotoes"><button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
+      '<button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
     if (bt) bt.onclick = fazerLogoff;
+    const bs = document.getElementById('trocarSenhaTopo');
+    if (bs) bs.onclick = abrirTrocarMinhaSenha;
   } else if (!usuario) {
     definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
     aviso.hidden = false;
@@ -1271,7 +1274,7 @@ function atualizarTopo() {
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👥 <strong>Quase lá:</strong> seu banco já tem usuários e papéis. ' +
       'Se você é o dono, ative a equipe em <strong>Configurações → Usuários</strong> (seus dados sobem sem perder nada). ' +
-      'Se é funcionário, use o <strong>código de convite</strong> que o administrador gerou.</div>' +
+      'Funcionário entra com <strong>nome e senha</strong> cadastrados pelo administrador.</div>' +
       '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaEquipe">👥 Ir para Usuários</button></div></div>';
     const fe = document.getElementById('faixaEquipe');
     if (fe) fe.onclick = () => trocarAba('config');
@@ -2945,7 +2948,7 @@ function opcoesPapelLocal(selecionado) {
   }).join('');
 }
 function htmlUsuariosLocais() {
-  if (sessaoLocal) return ''; // funcionário não vê cadastro de usuários
+  if (sessaoLocal && sessaoLocal.papel !== 'admin') return ''; // só Administrador cadastra usuários
   if (!pode('usuarios')) return '';
   const lista = (estado.usuariosLocais || []).slice()
     .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
@@ -2953,7 +2956,9 @@ function htmlUsuariosLocais() {
     <p class="muted">Cadastre o <strong>nome</strong> da pessoa, uma <strong>senha básica</strong> e o
     <strong>acesso</strong>. Não manda e-mail nem fica atrelado a ninguém: ao abrir o sistema aparece a
     tela de acesso, a pessoa toca no nome dela, digita a senha e entra. Você, Administrador,
-    continua entrando com seu e-mail e sua senha.</p>
+    continua entrando com seu e-mail e sua senha. Também dá para cadastrar
+    <strong>Administrador</strong> com senha: ele vê e mexe em <strong>tudo</strong>, inclusive
+    configurações e usuários — só cadastre quem você confia de verdade.</p>
     <div class="grade2">
       <div class="campo"><label>Nome do usuário</label><input id="localNome" placeholder="Ex.: Rosa" autocomplete="off"></div>
       <div class="campo"><label>Senha</label><input id="localSenha" type="password" placeholder="Senha básica" autocomplete="new-password"></div>
@@ -2984,7 +2989,8 @@ function ligarUsuariosLocais() {
   if (papelSel && papelDescricao) {
     const mostrar = () => {
       const papel = L.PAPEIS.find(x => x.id === papelSel.value);
-      papelDescricao.textContent = papel ? papel.nome + ': ' + papel.descricao : '';
+      papelDescricao.textContent = papel ? papel.nome + ': ' + papel.descricao +
+        (papel.id === 'admin' ? ' ⚠️ Administrador local vê e mexe em tudo, inclusive configurações e usuários.' : '') : '';
     };
     papelSel.onchange = mostrar; mostrar();
   }
@@ -2995,6 +3001,9 @@ function ligarUsuariosLocais() {
     const papel = document.getElementById('localPapel').value;
     const erro = L.validarNovoUsuarioLocal({ nome, senha, papel }, estado.usuariosLocais);
     if (erro) { toast(erro); return; }
+    if (papel === 'admin' && !(await confirmar('👑 Cadastrar Administrador?',
+      nome.trim() + ' vai entrar com nome e senha e ter acesso TOTAL: vendas, relatório, produtos, configurações e usuários. Só continue se confiar totalmente nessa pessoa.',
+      'Sim, cadastrar Administrador'))) return;
     cadastrar.disabled = true; cadastrar.textContent = 'Cadastrando…';
     const sal = gerarSal();
     const hash = await hashSenhaLocal(sal, senha);
@@ -3008,10 +3017,20 @@ function ligarUsuariosLocais() {
       : '🔑 Usuário ' + nome.trim() + ' cadastrado como ' + L.nomePapel(papel) + '.');
   };
   const achar = id => (estado.usuariosLocais || []).find(u => u.id === id);
-  document.querySelectorAll('[data-local-papel]').forEach(sel => sel.onchange = () => {
+  document.querySelectorAll('[data-local-papel]').forEach(sel => sel.onchange = async () => {
     const u = achar(sel.dataset.localPapel);
     if (!u) return;
+    const protecao = L.protecaoUsuarioLocal(estado.usuariosLocais, u.id, 'papel',
+      sessaoLocal ? sessaoLocal.id : null, sel.value);
+    if (protecao.erro) { toast(protecao.erro); renderizarTudo(); return; }
+    if (sel.value === 'admin' && u.papel !== 'admin' && !(await confirmar('👑 Virar Administrador?',
+      u.nome + ' vai ter acesso TOTAL: vendas, relatório, produtos, configurações e usuários.',
+      'Sim, virar Administrador'))) { renderizarTudo(); return; }
+    if (protecao.confirmacaoForte && !(await confirmar('⚠️ É o seu próprio usuário',
+      'Você está tirando o seu próprio acesso de Administrador. Depois disso, só o dono por e-mail ou outro Administrador muda de volta. Continuar?',
+      'Sim, continuar'))) { renderizarTudo(); return; }
     u.papel = sel.value;
+    u.atualizadoEm = new Date().toISOString();
     salvar(); renderizarTudo();
     toast('Acesso de ' + u.nome + ' agora é ' + L.nomePapel(sel.value) + '.');
   });
@@ -3027,6 +3046,7 @@ function ligarUsuariosLocais() {
       if (!senha || senha.length < 4) { toast('A senha precisa ter pelo menos 4 caracteres.'); return; }
       u.sal = gerarSal();
       u.hash = await hashSenhaLocal(u.sal, senha);
+      u.atualizadoEm = new Date().toISOString();
       salvar(); fecharModal(); renderizarTudo();
       toast('🔑 Senha de ' + u.nome + ' trocada.');
     };
@@ -3035,10 +3055,18 @@ function ligarUsuariosLocais() {
   document.querySelectorAll('[data-local-desativar]').forEach(btn => btn.onclick = async () => {
     const u = achar(btn.dataset.localDesativar);
     if (!u) return;
+    const protecao = L.protecaoUsuarioLocal(estado.usuariosLocais, u.id, 'desativar',
+      sessaoLocal ? sessaoLocal.id : null);
+    if (protecao.erro) { toast(protecao.erro); return; }
     if (!(await confirmar('Desativar usuário',
-      'Desativar ' + u.nome + '? A pessoa não consegue mais entrar com nome e senha. Dá para ativar depois.',
+      'Desativar ' + u.nome + '? A pessoa não consegue mais entrar com nome e senha. Dá para ativar depois.' +
+      (protecao.confirmacaoForte ? '\n\n⚠️ É o seu próprio usuário: você sai do sistema na hora.' : ''),
       'Desativar'))) return;
+    if (protecao.confirmacaoForte && !(await confirmar('⚠️ Tem certeza?',
+      'Você vai desativar o seu próprio acesso e sair agora. Para voltar, só o dono por e-mail ou outro Administrador reativa.',
+      'Sim, desativar e sair'))) return;
     u.ativo = false;
+    u.atualizadoEm = new Date().toISOString();
     salvar(); renderizarTudo();
     toast('🔒 ' + u.nome + ' desativado.');
   });
@@ -3046,15 +3074,23 @@ function ligarUsuariosLocais() {
     const u = achar(btn.dataset.localAtivar);
     if (!u) return;
     u.ativo = true;
+    u.atualizadoEm = new Date().toISOString();
     salvar(); renderizarTudo();
     toast('✅ ' + u.nome + ' ativado.');
   });
   document.querySelectorAll('[data-local-excluir]').forEach(btn => btn.onclick = async () => {
     const u = achar(btn.dataset.localExcluir);
     if (!u) return;
+    const protecao = L.protecaoUsuarioLocal(estado.usuariosLocais, u.id, 'excluir',
+      sessaoLocal ? sessaoLocal.id : null);
+    if (protecao.erro) { toast(protecao.erro); return; }
     if (!(await confirmar('Excluir usuário',
-      'Excluir ' + u.nome + ' de vez? O cadastro some de todos os aparelhos. Vendas e logs antigos continuam.',
+      'Excluir ' + u.nome + ' de vez? O cadastro some de todos os aparelhos. Vendas e logs antigos continuam.' +
+      (protecao.confirmacaoForte ? '\n\n⚠️ É o seu próprio usuário: você sai do sistema na hora.' : ''),
       'Excluir'))) return;
+    if (protecao.confirmacaoForte && !(await confirmar('⚠️ Tem certeza?',
+      'Você vai excluir o seu próprio acesso e sair agora. Para voltar, só o dono por e-mail ou outro Administrador cadastra de novo.',
+      'Sim, excluir e sair'))) return;
     estado.usuariosLocais = (estado.usuariosLocais || []).filter(x => x.id !== u.id);
     salvar(); renderizarTudo();
     toast('🗑️ ' + u.nome + ' excluído.');
@@ -3196,6 +3232,58 @@ async function fazerLogoff() {
   renderizarTudo();
   toast('🚪 Logoff feito. Até logo' + (quem ? ', ' + quem : '') + '!');
 }
+/* Trocar a própria senha: usuário local confere a atual pelo hash e
+   salva só sal+hash novo (sincroniza). Dono por e-mail reautentica com
+   a senha atual e atualiza a senha da conta sem encerrar a sessão. */
+function abrirTrocarMinhaSenha() {
+  const quem = sessaoLocal ? sessaoLocal.nome : (usuario ? (usuario.email || '') : '');
+  if (!quem) { toast('Entre na sua conta primeiro para trocar a senha.'); return; }
+  abrirModal('🔑 Trocar senha', `
+    <p class="muted">Trocar a senha de <strong>${esc(quem)}</strong>. Informe a senha atual e a nova senha duas vezes.</p>
+    <div class="campo"><label>Senha atual</label><input id="senhaAtualTroca" type="password" autocomplete="current-password"></div>
+    <div class="campo"><label>Nova senha</label><input id="novaSenhaTroca" type="password" autocomplete="new-password"></div>
+    <div class="campo"><label>Confirmar nova senha</label><input id="confirmaSenhaTroca" type="password" autocomplete="new-password"></div>
+    <button class="btn verdeBtn bloco" id="salvarTrocaSenha">Salvar nova senha</button>`);
+  document.getElementById('salvarTrocaSenha').onclick = async (ev) => {
+    const senhaAtual = document.getElementById('senhaAtualTroca').value;
+    const novaSenha = document.getElementById('novaSenhaTroca').value;
+    const confirmacao = document.getElementById('confirmaSenhaTroca').value;
+    const erro = L.validarTrocaSenha({ senhaAtual, novaSenha, confirmacao });
+    if (erro) { toast(erro); return; }
+    ev.target.disabled = true; ev.target.textContent = 'Trocando…';
+    try {
+      if (sessaoLocal) {
+        const cadastro = (estado.usuariosLocais || []).find(u => u.id === sessaoLocal.id);
+        if (!cadastro) throw new Error('Cadastro não encontrado. Faça logoff e entre de novo.');
+        const hashAtual = await hashSenhaLocal(cadastro.sal, senhaAtual);
+        const confere = L.autenticarUsuarioLocal(estado.usuariosLocais, cadastro.nome, hashAtual);
+        if (!confere.ok) { toast('Senha atual não confere. Nada foi trocado.'); return; }
+        cadastro.sal = gerarSal();
+        cadastro.hash = await hashSenhaLocal(cadastro.sal, novaSenha);
+        cadastro.atualizadoEm = new Date().toISOString();
+        salvar();
+        fecharModal(); renderizarTudo();
+        toast('🔑 Senha trocada! Na próxima entrada use a nova senha.');
+        return;
+      }
+      if (!supabaseClient || !usuario) throw new Error('Sem conexão com a conta. Verifique a internet e tente de novo.');
+      const reauth = await supabaseClient.auth.signInWithPassword({
+        email: usuario.email, password: senhaAtual,
+      });
+      if (reauth.error) { toast('Senha atual não confere. Nada foi trocado.'); return; }
+      const atualizado = await supabaseClient.auth.updateUser({ password: novaSenha });
+      if (atualizado.error) throw new Error(atualizado.error.message || 'Não consegui trocar a senha da conta.');
+      fecharModal(); renderizarTudo();
+      toast('🔑 Senha da conta trocada! Você continua conectado neste aparelho.');
+    } catch (e) {
+      toast('⚠️ ' + (e && e.message ? e.message : 'Não consegui trocar a senha.'));
+    } finally {
+      const btn = document.getElementById('salvarTrocaSenha');
+      if (btn) { btn.disabled = false; btn.textContent = 'Salvar nova senha'; }
+    }
+  };
+  setTimeout(() => { const c = document.getElementById('senhaAtualTroca'); if (c) c.focus(); }, 50);
+}
 /* Compatibilidade: trocar de usuário é o mesmo logoff. */
 function trocarUsuario() { return fazerLogoff(); }
 /* Se o cadastro mudar pela sincronização (desativado/excluído/papel
@@ -3230,6 +3318,7 @@ function htmlUsuarios() {
     return `<div class="cartao"><h3>👥 Meu acesso</h3>
       <p>Você entrou como <strong>${esc(sessaoLocal.nome)}</strong> · ${esc(L.nomePapel(sessaoLocal.papel))}.</p>
       <p class="muted">${esc((L.PAPEIS.find(p => p.id === sessaoLocal.papel) || {}).descricao || '')}</p>
+      <button class="btn claro bloco" id="trocarMinhaSenha" style="margin-bottom:8px">🔑 Trocar senha</button>
       <button class="btn perigo bloco" id="trocarUsuarioConfig">🚪 Logoff / Sair</button></div>`;
   }
   // A seção NUNCA some: cada estado (deslogado, consultando, erro, sem
@@ -3279,15 +3368,8 @@ function htmlUsuarios() {
       <p><strong>Você é o dono?</strong> Ative a equipe: você vira Administrador, seus produtos, mesas,
       comandas e vendas sobem para a empresa sem perder nada, e aí você cadastra os funcionários.</p>
       <button class="btn verdeBtn bloco" id="ativarEquipe">👑 Ativar equipe (sou o dono)</button>
-      <hr class="separador">
-      <p><strong>Você é funcionário?</strong> Peça o código de convite ao administrador, digite aqui e
-      aguarde ele aprovar. Sua senha é só sua: ninguém precisa saber.</p>
-      <div class="grade2">
-        <div class="campo"><label>Seu nome</label><input id="conviteNome" placeholder="Ex.: Maria"></div>
-        <div class="campo"><label>Código de convite</label><input id="conviteCodigo" placeholder="Ex.: AB12-CD34" style="text-transform:uppercase"></div>
-      </div>
-      <button class="btn primario bloco" id="aceitarConvite">Entrar com o código</button>
-      <p class="muted" id="conviteAviso" style="margin-top:8px"></p>
+      <p class="muted">Funcionário não precisa de e-mail: o administrador cadastra
+      <strong>nome e senha</strong> em <strong>🔑 Usuários com senha</strong> aqui em Configurações.</p>
       ${htmlPapeisExplicacao()}</div>`;
   }
   if (secao === 'pendente' || secao === 'desativado') {
@@ -3304,31 +3386,14 @@ function htmlUsuarios() {
       <p class="muted">Quem cadastra usuários e troca acessos é o Administrador.</p></div>`;
   }
   if (secao === 'admin') {
-    const dados = usuariosEmpresa || { membros: [], convites: [] };
+    const dados = usuariosEmpresa || { membros: [] };
     const pendentes = dados.membros.filter(m => m.status === 'pendente');
     return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
       ${pendentes.length ? `<p class="alertaPendentes">⏳ ${pendentes.length} pessoa(s) esperando aprovação abaixo.</p>` : ''}
-      <h4 style="color:#ffc400;margin:10px 0 4px">Cadastrar funcionário</h4>
-      <p class="muted">Preencha nome, e-mail e o acesso. O sistema gera um <strong>código</strong>:
-      o funcionário cria a conta dele com e-mail e senha próprios, digita o código e você aprova aqui.
-      Você nunca sabe a senha dele.</p>
-      <div class="grade2">
-        <div class="campo"><label>Nome</label><input id="novoUsuarioNome" placeholder="Ex.: Maria"></div>
-        <div class="campo"><label>E-mail do funcionário</label><input id="novoUsuarioEmail" type="email" placeholder="maria@email.com"></div>
-        <div class="campo"><label>Acesso</label><select id="novoUsuarioPapel">${opcoesPapel('garcom')}</select></div>
-      </div>
-      <p class="muted" id="novoUsuarioPapelDescricao"></p>
-      <button class="btn verdeBtn bloco" id="gerarConvite">➕ Gerar código de convite</button>
-      <div id="conviteGerado"></div>
-      ${dados.convites.length ? `<h4 style="color:#ffc400;margin:16px 0 4px">Convites esperando uso</h4>` +
-        dados.convites.map(c => `<div class="usuarioLinha">
-          <div class="cresce"><strong>${esc(c.nome || c.email || 'Funcionário')}</strong>
-            <span class="selo papel">${esc(L.nomePapel(c.papel))}</span><br>
-            <span class="muted">Código <strong class="codigoConvite">${esc(c.codigo)}</strong>${c.email ? ' · ' + esc(c.email) : ''} · vale até ${new Date(c.expiraEm).toLocaleDateString('pt-BR')}</span></div>
-          <button class="btn claro" data-copiar-convite="${esc(c.codigo)}" data-convite-nome="${esc(c.nome || '')}">Copiar</button>
-          <button class="btn perigo" data-cancelar-convite="${c.id}">Cancelar</button>
-        </div>`).join('') : ''}
-      <h4 style="color:#ffc400;margin:16px 0 4px">Quem usa o sistema</h4>
+      <p class="muted">Cadastro de funcionário é só com <strong>nome e senha</strong>, na seção
+      <strong>🔑 Usuários com senha</strong> acima. Abaixo ficam só as contas de e-mail que já
+      entraram na empresa (o dono e quem já era membro).</p>
+      <h4 style="color:#ffc400;margin:16px 0 4px">Contas de e-mail da empresa</h4>
       ${dados.membros.length ? dados.membros.map(m => `<div class="usuarioLinha ${m.status === 'pendente' ? 'pendente' : ''}">
         <div class="cresce"><strong>${esc(m.nome || m.email || 'Usuário')}</strong>
           <span class="selo ${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'pendenteSelo' : 'cancelada'}">${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'aguardando aprovação' : 'desativado'}</span><br>
@@ -3420,93 +3485,12 @@ function ligarUsuarios() {
       await sincronizar('ativar-equipe');
       usuariosEmpresa = null;
       renderizarTudo();
-      toast('👑 Equipe ativada! Você é o Administrador. Agora cadastre os funcionários abaixo.');
+      toast('👑 Equipe ativada! Você é o Administrador. Cadastre os funcionários com nome e senha em Usuários com senha.');
     } catch (e) {
       ativar.disabled = false; ativar.textContent = '👑 Ativar equipe (sou o dono)';
       toast('Não consegui ativar. ' + L.mensagemErroAcesso(e));
     }
   };
-  const aceitar = document.getElementById('aceitarConvite');
-  if (aceitar) aceitar.onclick = async () => {
-    const codigo = document.getElementById('conviteCodigo').value.trim();
-    const nome = document.getElementById('conviteNome').value.trim();
-    const aviso = document.getElementById('conviteAviso');
-    if (!codigo) { aviso.textContent = 'Digite o código que o administrador gerou.'; return; }
-    aceitar.disabled = true; aceitar.textContent = 'Enviando pedido…';
-    try {
-      const { data, error } = await supabaseClient.rpc('bebidas_aceitar_convite',
-        { p_codigo: codigo, p_nome: nome });
-      if (error) throw error;
-      const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
-      if (interpretado.tipo !== 'equipe') {
-        throw new Error('resposta inesperada da função bebidas_aceitar_convite (versão antiga no banco? ' +
-          'Recebi: ' + (interpretado.diagnostico || interpretado.tipo) + ')');
-      }
-      acesso = interpretado.acesso; acessoErro = '';
-      try {
-        localStorage.setItem('bebidasEquipeAtiva', '1');
-        localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
-      } catch (e) {}
-      aplicarAcessoNasAbas();
-      renderizarTudo();
-      toast('⏳ Pedido enviado! Aguarde o administrador aprovar.');
-    } catch (e) {
-      aceitar.disabled = false; aceitar.textContent = 'Entrar com o código';
-      aviso.textContent = L.mensagemErroAcesso(e);
-      toast(aviso.textContent);
-    }
-  };
-  const papelSel = document.getElementById('novoUsuarioPapel');
-  const papelDescricao = document.getElementById('novoUsuarioPapelDescricao');
-  if (papelSel && papelDescricao) {
-    const mostrar = () => {
-      const p = L.PAPEIS.find(x => x.id === papelSel.value);
-      papelDescricao.textContent = p ? p.nome + ': ' + p.descricao : '';
-    };
-    papelSel.onchange = mostrar; mostrar();
-  }
-  const gerar = document.getElementById('gerarConvite');
-  if (gerar) gerar.onclick = async () => {
-    const nome = document.getElementById('novoUsuarioNome').value.trim();
-    const email = document.getElementById('novoUsuarioEmail').value.trim();
-    const papel = document.getElementById('novoUsuarioPapel').value;
-    const erro = L.validarNovoConvite({ email, papel });
-    if (erro) { toast(erro); return; }
-    gerar.disabled = true; gerar.textContent = 'Gerando…';
-    try {
-      const { data, error } = await supabaseClient.rpc('bebidas_criar_convite',
-        { p_email: email, p_nome: nome, p_papel: papel });
-      if (error) throw error;
-      const texto = 'Olá' + (nome ? ' ' + nome : '') + '! Para usar o sistema da Império das Bebidas: ' +
-        'abra ' + window.location.href.split('#')[0] + ', crie sua conta com seu e-mail e senha, ' +
-        'confirme o e-mail, entre e digite o código ' + data.codigo + ' em Configurações → Usuários. ' +
-        'Depois é só aguardar a aprovação.';
-      document.getElementById('conviteGerado').innerHTML =
-        `<div class="conviteGeradoBox">Código para <strong>${esc(nome || email || 'o funcionário')}</strong>
-          (${esc(L.nomePapel(papel))}): <strong class="codigoConvite">${esc(data.codigo)}</strong><br>
-          <span class="muted">Vale por 7 dias. Envie pelo WhatsApp:</span><br>
-          <button class="btn claro" id="copiarTextoConvite" style="margin-top:8px">📋 Copiar mensagem pronta</button></div>`;
-      document.getElementById('copiarTextoConvite').onclick = async () => {
-        try { await navigator.clipboard.writeText(texto); toast('📋 Mensagem copiada. Cole no WhatsApp do funcionário.'); }
-        catch (e) { toast('Código: ' + data.codigo); }
-      };
-      usuariosEmpresa = null;
-      await carregarUsuariosEmpresa();
-    } catch (e) {
-      gerar.disabled = false; gerar.textContent = '➕ Gerar código de convite';
-      toast('Não consegui gerar o convite. ' + L.mensagemErroAcesso(e));
-    }
-  };
-  document.querySelectorAll('[data-copiar-convite]').forEach(btn => btn.onclick = async () => {
-    try { await navigator.clipboard.writeText(btn.dataset.copiarConvite); toast('📋 Código copiado: ' + btn.dataset.copiarConvite); }
-    catch (e) { toast('Código: ' + btn.dataset.copiarConvite); }
-  });
-  document.querySelectorAll('[data-cancelar-convite]').forEach(btn => btn.onclick = async () => {
-    if (!(await confirmar('Cancelar convite', 'Cancelar este código? Ele para de funcionar na hora.', 'Cancelar código'))) return;
-    const { data, error } = await supabaseClient.rpc('bebidas_cancelar_convite', { p_id: btn.dataset.cancelarConvite });
-    if (error) { toast('Não consegui cancelar: ' + error.message); return; }
-    usuariosEmpresa = data; renderConfig(); toast('Convite cancelado.');
-  });
   const gerenciar = async (userId, papel, status, mensagem) => {
     const { data, error } = await supabaseClient.rpc('bebidas_gerenciar_usuario',
       { p_user_id: userId, p_papel: papel, p_status: status });
@@ -3577,6 +3561,7 @@ function renderConfig() {
           '☁️ Salvando…'}</p>
         <div class="linha-flex">
           <button class="btn claro cresce" id="sincronizarAgora">🔄 Sincronizar agora</button>
+          <button class="btn claro cresce" id="trocarSenhaConta">🔑 Trocar senha</button>
           <button class="btn perigo cresce" id="sairConta">🚪 Logoff / Sair da conta</button>
         </div>`
       : `
@@ -3718,6 +3703,10 @@ function renderConfig() {
   ligarUsuarios();
   const btnTrocarConfig = document.getElementById('trocarUsuarioConfig');
   if (btnTrocarConfig) btnTrocarConfig.onclick = fazerLogoff;
+  const btnTrocarMinhaSenha = document.getElementById('trocarMinhaSenha');
+  if (btnTrocarMinhaSenha) btnTrocarMinhaSenha.onclick = abrirTrocarMinhaSenha;
+  const btnTrocarSenhaConta = document.getElementById('trocarSenhaConta');
+  if (btnTrocarSenhaConta) btnTrocarSenhaConta.onclick = abrirTrocarMinhaSenha;
   document.getElementById('verificarAtualizacao').onclick = verificarAtualizacaoAgora;
   const btnInstalar = document.getElementById('instalarApp');
   if (btnInstalar) btnInstalar.onclick = async () => {

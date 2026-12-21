@@ -863,9 +863,10 @@ teste('usuário local: cadastrar valida nome, senha, acesso e duplicado', () => 
   assert.equal(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '1234', papel: 'garcom' }, existentes), '');
   assert.match(L.validarNovoUsuarioLocal({ nome: '  ', senha: '1234', papel: 'garcom' }, existentes), /nome/);
   assert.match(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '123', papel: 'garcom' }, existentes), /4 caracteres/);
-  assert.match(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '1234', papel: 'admin' }, existentes), /acesso/);
+  assert.equal(L.validarNovoUsuarioLocal({ nome: 'Maria', senha: '1234', papel: 'admin' }, existentes), '',
+    'Administrador local também pode ser cadastrado');
   assert.match(L.validarNovoUsuarioLocal({ nome: 'ROSA', senha: '1234', papel: 'caixa' }, existentes), /Já existe/);
-  assert.deepEqual(L.PAPEIS_LOCAIS, ['garcom', 'caixa', 'estoque', 'consulta']);
+  assert.deepEqual(L.PAPEIS_LOCAIS, ['garcom', 'caixa', 'estoque', 'consulta', 'admin']);
 });
 
 teste('usuário local: registro guarda só sal+hash, nunca a senha pura', () => {
@@ -904,10 +905,15 @@ teste('usuário local: permissões por acesso valem para a sessão local', () =>
   assert.ok(L.pode('caixa', 'fechar') && L.pode('caixa', 'relatorio') && !L.pode('caixa', 'config'));
   assert.ok(L.pode('estoque', 'produtos') && !L.pode('estoque', 'lancar'));
   assert.ok(L.pode('consulta', 'relatorio') && !L.pode('consulta', 'lancar'));
-  for (const papel of L.PAPEIS_LOCAIS) {
+  for (const papel of L.PAPEIS_LOCAIS.filter(x => x !== 'admin')) {
     assert.ok(!L.pode(papel, 'usuarios'), papel + ' não cadastra usuários');
     assert.ok(!L.pode(papel, 'backup'), papel + ' não mexe em backup');
   }
+  // Administrador local tem acesso total, igual ao dono no uso diário.
+  for (const acao of ['balcao', 'mesas', 'lancar', 'fechar', 'relatorio', 'produtos', 'config', 'usuarios', 'backup']) {
+    assert.ok(L.pode('admin', acao), 'admin local pode ' + acao);
+  }
+  assert.deepEqual(L.abasDoPapel('admin'), ['balcao', 'mesas', 'produtos', 'caixa', 'config']);
 });
 
 teste('merge de usuários locais une sem duplicar e excluído não volta', () => {
@@ -967,6 +973,53 @@ teste('logoff não apaga conta aberta nem mistura quem fez', () => {
     usuarioNome: 'João', usuarioEmail: '', papel: 'caixa' });
   assert.equal(resultado.log.usuarioNome, 'João');
   assert.equal(resultado.estado.mesas[2].itens.length, 1, 'mesa do outro continua');
+});
+
+
+teste('administrador local: último admin não é desativado, excluído nem rebaixado', () => {
+  const usuarios = [
+    { id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true },
+    { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true },
+  ];
+  for (const acao of ['desativar', 'excluir']) {
+    assert.match(L.protecaoUsuarioLocal(usuarios, 'a1', acao, null).erro, /último Administrador/);
+  }
+  assert.match(L.protecaoUsuarioLocal(usuarios, 'a1', 'papel', null, 'caixa').erro, /último Administrador/);
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'a1', 'papel', null, 'admin').erro, '');
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'u1', 'excluir', null).erro, '');
+  const doisAdmins = [...usuarios, { id: 'a2', nome: 'Sócio', papel: 'admin', ativo: true }];
+  assert.equal(L.protecaoUsuarioLocal(doisAdmins, 'a1', 'desativar', null).erro, '',
+    'com outro admin ativo, pode desativar');
+  const adminInativo = [
+    { id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true },
+    { id: 'a2', nome: 'Sócio', papel: 'admin', ativo: false },
+  ];
+  assert.match(L.protecaoUsuarioLocal(adminInativo, 'a1', 'excluir', null).erro, /último Administrador/,
+    'admin desativado não conta como caminho de volta');
+});
+
+teste('administrador local: mexer no próprio usuário pede confirmação forte', () => {
+  const usuarios = [
+    { id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true },
+    { id: 'a2', nome: 'Sócio', papel: 'admin', ativo: true },
+    { id: 'u1', nome: 'Rosa', papel: 'garcom', ativo: true },
+  ];
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'a1', 'desativar', 'a1').confirmacaoForte, true);
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'a1', 'excluir', 'a1').confirmacaoForte, true);
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'a1', 'papel', 'a1', 'caixa').confirmacaoForte, true);
+  assert.equal(L.protecaoUsuarioLocal(usuarios, 'u1', 'excluir', 'a1').confirmacaoForte, false);
+});
+
+teste('trocar senha: valida atual, nova, confirmação e diferença', () => {
+  assert.equal(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '5678', confirmacao: '5678' }), '');
+  assert.match(L.validarTrocaSenha({ senhaAtual: '', novaSenha: '5678', confirmacao: '5678' }), /atual/);
+  assert.match(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '123', confirmacao: '123' }), /4 caracteres/);
+  assert.match(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '5678', confirmacao: '9999' }), /confirmação/);
+  assert.match(L.validarTrocaSenha({ senhaAtual: '1234', novaSenha: '1234', confirmacao: '1234' }), /diferente/);
+  // Senha atual errada não troca: a conferência pelo hash reprova.
+  const usuarios = [{ id: 'a1', nome: 'Chefe', papel: 'admin', ativo: true, sal: 's', hash: 'h-certa' }];
+  assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'h-errada').ok, false);
+  assert.equal(L.autenticarUsuarioLocal(usuarios, 'Chefe', 'h-certa').ok, true);
 });
 
 

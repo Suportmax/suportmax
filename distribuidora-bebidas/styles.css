@@ -551,14 +551,6 @@ html, body { overflow-x: clip; }
   background: rgba(255, 196, 0, .14); border: 1px solid #ffc400; color: #ffe082;
   border-radius: 10px; padding: 10px 12px; font-weight: 700;
 }
-.codigoConvite {
-  font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px;
-  background: #000; border: 1px dashed #ffc400; border-radius: 8px; padding: 2px 8px; color: #ffc400;
-}
-.conviteGeradoBox {
-  margin-top: 12px; border: 1px solid #ffc400; border-radius: 12px;
-  padding: 12px; background: rgba(255, 196, 0, .07); line-height: 1.6;
-}
 .alertaEstoqueFaixa {
   background: rgba(255, 122, 0, .14); border: 1px solid #ff7a00; color: #ffcc80;
   border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 14px;

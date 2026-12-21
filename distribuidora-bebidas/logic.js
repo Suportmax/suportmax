@@ -81,10 +81,10 @@
      guardada em texto puro: só sal + hash (calculado no app via
      WebCrypto). Os cadastros viajam no estado sincronizado da empresa,
      então o mesmo usuário vale no celular e no computador.
-     Administrador local não é oferecido: o dono já entra com e-mail e
-     senha dele; usuário local é para a equipe (garçom/caixa/estoque/
-     consulta), sem acesso a configurações de administrador. */
-  const PAPEIS_LOCAIS = ['garcom', 'caixa', 'estoque', 'consulta'];
+     Também pode cadastrar Administrador local (acesso total no uso
+     diário, inclusive configurações e usuários); o dono por e-mail
+     continua existindo como caminho de volta. */
+  const PAPEIS_LOCAIS = ['garcom', 'caixa', 'estoque', 'consulta', 'admin'];
   function chaveUsuarioLocal(nome) { return normalizarNome(nome); }
   function validarNovoUsuarioLocal({ nome, senha, papel }, existentes) {
     const limpo = String(nome || '').replace(/\s+/g, ' ').trim();
@@ -124,6 +124,33 @@
   }
   function precisaTelaAcessoLocal(usuarios) {
     return (usuarios || []).some(u => u && u.ativo !== false);
+  }
+  /* Proteção para não se trancar fora: o último Administrador local
+     ativo não pode ser desativado, excluído nem rebaixado. Mexer no
+     próprio usuário logado pede confirmação forte no app. */
+  function protecaoUsuarioLocal(usuarios, alvoId, acao, sessaoId, novoPapel) {
+    const lista = usuarios || [];
+    const alvo = lista.find(u => u && u.id === alvoId);
+    if (!alvo) return { erro: 'Usuário não encontrado.', confirmacaoForte: false };
+    const adminsAtivos = lista.filter(u => u && u.papel === 'admin' && u.ativo !== false);
+    const ehUltimoAdmin = alvo.papel === 'admin' && alvo.ativo !== false && adminsAtivos.length <= 1;
+    const perdeAdmin = acao === 'desativar' || acao === 'excluir' ||
+      (acao === 'papel' && novoPapel !== 'admin');
+    if (ehUltimoAdmin && perdeAdmin) {
+      return { erro: 'Este é o último Administrador local ativo. Cadastre outro Administrador antes de desativar, excluir ou trocar o acesso dele. O dono por e-mail continua podendo entrar.', confirmacaoForte: false };
+    }
+    const ehProprio = !!sessaoId && sessaoId === alvoId;
+    return { erro: '', confirmacaoForte: ehProprio && perdeAdmin };
+  }
+  /* Troca da própria senha: valida nova + confirmação. A senha atual é
+     conferida no app pelo hash (autenticarUsuarioLocal) ou, para o
+     dono por e-mail, reautenticando na conta antes de atualizar. */
+  function validarTrocaSenha({ senhaAtual, novaSenha, confirmacao }) {
+    if (!senhaAtual) return 'Informe a senha atual.';
+    if (!novaSenha || String(novaSenha).length < 4) return 'A nova senha precisa ter pelo menos 4 caracteres.';
+    if (String(novaSenha) !== String(confirmacao || '')) return 'A confirmação não confere com a nova senha.';
+    if (String(novaSenha) === String(senhaAtual)) return 'A nova senha precisa ser diferente da atual.';
+    return '';
   }
   /* Logoff: quem sai e para onde volta. Usuário local sai só da sessão
      dele (a do dono continua por trás sincronizando) e volta para a
@@ -1455,7 +1482,7 @@
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
     PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
-    encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, planoLogoff, mesclarUsuariosLocais,
+    encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, protecaoUsuarioLocal, validarTrocaSenha, planoLogoff, mesclarUsuariosLocais,
     interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, mesclarClientes, limparConta, mesclarLimpezas,

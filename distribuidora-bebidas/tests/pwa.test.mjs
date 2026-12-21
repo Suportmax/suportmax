@@ -64,4 +64,15 @@ teste('bibliotecas embutidas no sistema, sem CDN externo', () => {
   assert.ok(ler('vendor/qrcode.min.js').length > 10000, 'qrcode vendorizado');
 });
 
+teste('cadastro de funcionário só com nome e senha, sem convite por e-mail', () => {
+  const app = ler('app.js');
+  const tela = app.slice(app.indexOf('function htmlUsuariosLocais'));
+  assert.ok(!tela.includes('gerarConvite'), 'sem gerar código de convite');
+  assert.ok(!tela.includes('conviteCodigo'), 'sem campo de código de convite');
+  assert.ok(!tela.includes('novoUsuarioEmail'), 'sem cadastro de funcionário por e-mail');
+  assert.ok(tela.includes('Usuários com senha'), 'cadastro com nome e senha continua');
+  assert.ok(tela.includes('Trocar senha'), 'botão trocar senha continua');
+  assert.ok(app.includes('Entrar como Administrador (e-mail)'), 'login do dono por e-mail continua');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
