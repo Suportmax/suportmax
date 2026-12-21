@@ -196,7 +196,7 @@ main { padding: 12px; max-width: 1180px; margin: 0 auto; width: 100%; }
 }
 
 #toast {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: 22px; z-index: 80;
+  position: fixed; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 12px); z-index: 950; /* acima da tela de login (900): aviso nunca fica escondido atrás dela */
   background: #ffc400; color: #111; padding: 13px 18px; border-radius: 12px; font-weight: 700;
   max-width: calc(100vw - 32px); text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.3);
   pointer-events: none;
@@ -448,7 +448,7 @@ input::placeholder { color: #8f887a; }
   /* No celular a conta mora na barra fixa + modal; a caixa lateral sai da frente */
   .contaBox { display: none; }
   #tela-balcao.ativa, #tela-mesas.ativa { padding-bottom: 110px; }
-  #toast { bottom: 108px; }
+  #toast { top: calc(env(safe-area-inset-top, 0px) + 12px); }
 }
 @media (min-width: 861px) { .barraFinalizar { display: none; } }
 
@@ -606,4 +606,5 @@ button[hidden], .tela[hidden] { display: none !important; }
 .gateNomes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0; }
 .gateNome { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 120px; flex: 1 1 120px; }
 .gateNome small { font-weight: 600; opacity: .8; font-size: 12.5px; }
-.gateErro { color: #ff9d94; font-weight: 700; }
+.gateErro { color: #ff9d94; font-weight: 700; margin: 0 0 12px; }
+.gateCaixa form { margin: 0; }

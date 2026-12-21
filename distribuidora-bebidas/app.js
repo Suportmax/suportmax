@@ -875,8 +875,19 @@ try {
     donoLiberado = !!retomada.donoLiberado;
   }
 } catch (e) {}
+function temUsuariosLocais() { return L.precisaTelaAcessoLocal(estado.usuariosLocais); }
 function precisaGate() {
-  return gateArmado && L.precisaTelaAcessoLocal(estado.usuariosLocais) && !sessaoLocal && !donoLiberado;
+  if (!temUsuariosLocais() || sessaoLocal || donoLiberado) return false;
+  /* Na abertura e no logoff (gateArmado) e sempre que nao ha sessao do
+     dono: sistema aberto em modo local com funcionario cadastrado foi
+     o que jogou o CLAUDIO no modal de e-mail digitando "emily" no
+     campo E-mail. Com usuario local, a unica porta e esta tela. */
+  return gateArmado || !usuario;
+}
+function mostrarTelaLogin() {
+  gateArmado = true;
+  fecharModal();
+  renderizarTudo();
 }
 function papelAtual() { return sessaoLocal ? sessaoLocal.papel : (acesso.papel || 'admin'); }
 function nomeUsuarioAtual() {
@@ -1031,7 +1042,7 @@ function iniciarSupabase() {
         acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
         acessoErro = ''; acessoCarregando = false; sqlEquipePendente = false;
         donoLiberado = false; gateArmado = true;
-        syncStatus = 'local'; atualizarTopo(); renderizarTudo();
+        syncStatus = 'local'; fecharModal(); atualizarTopo(); renderizarTudo();
       }
     }
   });
@@ -1259,6 +1270,13 @@ function atualizarTopo() {
     if (bt) bt.onclick = fazerLogoff;
     const bs = document.getElementById('trocarSenhaTopo');
     if (bs) bs.onclick = abrirTrocarMinhaSenha;
+  } else if (!usuario && temUsuariosLocais()) {
+    definirStatusSync('🔒 Tela de login', '<span style="color:#ffc400;font-weight:800">Entrar com usuário e senha ›</span>', mostrarTelaLogin);
+    aviso.hidden = false;
+    aviso.innerHTML = '<div class="faixaAcesso"><div>🔒 <strong>Entre com usuário e senha.</strong> Funcionário não usa e-mail: o e-mail é só do dono, no link discreto da tela de login.</div>' +
+      '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaLoginLocal">🔑 Entrar com usuário e senha</button></div></div>';
+    const bl = document.getElementById('faixaLoginLocal');
+    if (bl) bl.onclick = mostrarTelaLogin;
   } else if (!usuario) {
     definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
     aviso.hidden = false;
@@ -1320,19 +1338,33 @@ function ligarBotoesConta(ids, aoConectar) {
     email: document.getElementById(ids.email).value.trim(),
     senha: document.getElementById(ids.senha).value,
   });
+  /* Nome sem @ aqui e funcionario no lugar errado: orienta e nem
+     tenta o Supabase (foi o "emily" no campo E-mail). */
+  const emailDonoValido = email => {
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return true;
+    const msg = 'Isso parece nome de funcionário. Funcionário entra com usuário e senha na tela de login. Aqui é só o e-mail do dono, com @.';
+    avisoConta(msg); toast(msg);
+    return false;
+  };
   const entrar = document.getElementById(ids.entrar);
-  if (entrar) entrar.onclick = async () => {
-    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
+  if (entrar) entrar.onclick = async (ev) => {
+    if (ev) ev.preventDefault();
+    if (entrar.disabled) return;
+    if (!supabaseClient) { avisoConta('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email, senha } = lerLogin();
-    if (!email || !senha) { avisoConta('Informe e-mail e senha.'); toast('Informe e-mail e senha.'); return; }
+    if (!email || !senha) { avisoConta('Informe o e-mail do dono e a senha.'); toast('Informe o e-mail do dono e a senha.'); return; }
+    if (!emailDonoValido(email)) return;
     entrar.disabled = true; entrar.textContent = 'Entrando…';
-    const { error } = await supabaseClient.auth.signInWithPassword({ email, password: senha });
+    let error = null;
+    try {
+      ({ error } = await supabaseClient.auth.signInWithPassword({ email, password: senha }));
+    } catch (e) { error = e; }
     if (error) {
       const msg = /email not confirmed/i.test(error.message)
         ? 'Falta confirmar o e-mail. Abra o e-mail que chegou, toque no link de confirmação e entre de novo. Se não chegou, use “Reenviar e-mail de confirmação”.'
         : /invalid login credentials/i.test(error.message)
         ? 'E-mail ou senha não conferem. Se é a primeira vez, toque em “Criar conta”.'
-        : 'Não consegui entrar: ' + error.message;
+        : 'Não consegui entrar: ' + (error.message || error) + '. Confira a internet e tente de novo.';
       avisoConta(msg); toast(msg);
       entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar';
     } else if (aoConectar) aoConectar();
@@ -1342,6 +1374,7 @@ function ligarBotoesConta(ids, aoConectar) {
     if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email, senha } = lerLogin();
     if (!email || !senha) { avisoConta('Informe e-mail e uma senha para criar a conta.'); toast('Informe e-mail e uma senha para criar a conta.'); return; }
+    if (!emailDonoValido(email)) return;
     if (senha.length < 6) { avisoConta('A senha precisa ter pelo menos 6 caracteres.'); toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
     criar.disabled = true; criar.textContent = 'Criando conta…';
     const { data, error } = await supabaseClient.auth.signUp({
@@ -1366,6 +1399,7 @@ function ligarBotoesConta(ids, aoConectar) {
     if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email } = lerLogin();
     if (!email) { avisoConta('Informe o e-mail da conta.'); toast('Informe o e-mail da conta.'); return; }
+    if (!emailDonoValido(email)) return;
     reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
     const { error } = await supabaseClient.auth.resend({
       type: 'signup', email,
@@ -1379,12 +1413,13 @@ function ligarBotoesConta(ids, aoConectar) {
 }
 
 function abrirAcesso(modo) {
-  abrirModal(modo === 'criar' ? '✉️ Criar conta' : 'Entrar e sincronizar', `
+  if (temUsuariosLocais() && !donoLiberado) { mostrarTelaLogin(); return; }
+  abrirModal(modo === 'criar' ? '✉️ Criar conta do dono' : '👑 Dono: entrar com meu e-mail', `
     <p class="muted">O sistema já está ligado no <strong>seu Supabase</strong> (projeto da distribuidora, separado do CRM). Falta só a sua conta: entrando com o <strong>mesmo e-mail e senha</strong> no celular e no computador, tudo sincroniza e nada se perde.</p>
     <p class="muted">${modo === 'criar'
       ? 'É a primeira vez? Crie a conta, confirme o e-mail que chegar e depois entre.'
       : 'Já tem conta? Entre. Se é a primeira vez, toque em “Criar conta”.'}</p>
-    <div class="campo"><label>E-mail</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+    <div class="campo"><label>E-mail do dono</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
     <div class="campo"><label>Senha</label><input id="acessoSenha" type="password" autocomplete="${modo === 'criar' ? 'new-password' : 'current-password'}"></div>
     <button class="btn primario bloco" id="acessoEntrar">Entrar e sincronizar</button>
     <button class="btn verdeBtn bloco" id="acessoCriar" style="margin-top:8px">✉️ Criar conta</button>
@@ -2925,13 +2960,9 @@ function gerarSal() {
   else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
   return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-async function hashSenhaLocal(sal, senha) {
-  const texto = sal + ':' + String(senha || '');
-  if (window.crypto && crypto.subtle && crypto.subtle.digest) {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
-    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-  }
+function hashSenhaReserva(sal, senha) {
   // Reserva para navegador sem WebCrypto: mistura repetida, nunca texto puro.
+  const texto = sal + ':' + String(senha || '');
   let h1 = 0x811c9dc5, h2 = 0x01000193;
   for (let volta = 0; volta < 2000; volta++) {
     for (let i = 0; i < texto.length; i++) {
@@ -2940,6 +2971,25 @@ async function hashSenhaLocal(sal, senha) {
     }
   }
   return 'reserva-' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+async function hashSenhaLocal(sal, senha) {
+  const texto = sal + ':' + String(senha || '');
+  if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return hashSenhaReserva(sal, senha);
+}
+/* Confere a senha nos dois algoritmos: cadastro feito num aparelho sem
+   WebCrypto (hash reserva) entra num aparelho com WebCrypto, e o
+   contrário também. Devolve o hash que confere, ou '' se não conferir. */
+async function conferirSenhaLocal(cadastro, senha) {
+  if (!cadastro) return '';
+  const guardado = String(cadastro.hash || '');
+  const principal = await hashSenhaLocal(cadastro.sal, senha);
+  if (principal === guardado) return principal;
+  const reserva = hashSenhaReserva(cadastro.sal, senha);
+  return reserva === guardado ? reserva : '';
 }
 function opcoesPapelLocal(selecionado) {
   return L.PAPEIS_LOCAIS.map(id => {
@@ -3109,27 +3159,35 @@ function htmlGateAcesso() {
     <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
     <p class="gateSub">Distribuidora e Depósito de Bebidas<br>Toque no seu nome e digite sua senha para entrar.</p>
     <div class="gateNomes">
-      ${ativos.map(u => `<button class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
+      ${ativos.map(u => `<button type="button" class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
-    <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username"></div>
-    <div class="campo"><label>Senha</label><input id="gateSenha" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
-    ${gateErro ? `<p class="gateErro">⚠️ ${esc(gateErro)}</p>` : ''}
-    <button class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
+    <form id="gateForm" novalidate>
+      <div class="campo"><label>Usuário</label><input id="gateUsuario" placeholder="Seu nome" autocomplete="username" autocapitalize="words"></div>
+      <div class="campo"><label>Senha</label><input id="gateSenha" type="password" placeholder="Sua senha" autocomplete="current-password"></div>
+      <p class="gateErro" id="gateErro" ${gateErro ? '' : 'hidden'}>${gateErro ? '⚠️ ' + esc(gateErro) : ''}</p>
+      <button type="submit" class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
+    </form>
     <div class="gateRodape">
-      <button class="gateAdminLink" id="gateAdmin">👑 Administrador: entrar com e-mail</button>
+      <button type="button" class="gateAdminLink" id="gateAdmin">👑 Dono: entrar com meu e-mail</button>
     </div>
-    <div id="gateAdminForm" hidden>
-      <p class="muted" style="margin-top:10px">Administrador entra com o e-mail e a senha já cadastrados.</p>
-      <div class="campo"><label>E-mail</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+    <form id="gateAdminForm" hidden novalidate>
+      <p class="muted" style="margin-top:10px">Só o <strong>dono</strong> entra aqui, com o e-mail e a senha já cadastrados. Funcionário entra acima, com usuário e senha.</p>
+      <div class="campo"><label>E-mail do dono</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
       <div class="campo"><label>Senha</label><input id="gateSenhaAdmin" type="password" autocomplete="current-password"></div>
-      <button class="btn primario bloco" id="gateEntrarAdmin">Entrar e sincronizar</button>
+      <button type="submit" class="btn primario bloco" id="gateEntrarAdmin">Entrar e sincronizar</button>
       <p class="muted" id="gateAdminAviso" style="margin-top:8px"></p>
-    </div>
+    </form>
   </div>`;
+}
+let gateAssinatura = '';
+function mostrarErroGate(texto) {
+  gateErro = texto || '';
+  const el = document.getElementById('gateErro');
+  if (el) { el.textContent = gateErro ? '⚠️ ' + gateErro : ''; el.hidden = !gateErro; }
 }
 function atualizarGate() {
   let gate = document.getElementById('gateAcesso');
-  if (!precisaGate()) { if (gate) gate.hidden = true; return; }
+  if (!precisaGate()) { if (gate) gate.hidden = true; gateAssinatura = ''; return; }
   if (!gate) {
     gate = document.createElement('div');
     gate.id = 'gateAcesso';
@@ -3138,48 +3196,98 @@ function atualizarGate() {
     gate.setAttribute('aria-label', 'Tela de acesso');
     document.body.appendChild(gate);
   }
+  /* NÃO redesenha a tela de login a cada renderização de fundo
+     (sincronização, acesso, realtime): redesenhar apagava o usuário e
+     a senha digitados e o toque no Entrar caía num botão trocado —
+     "coloquei usuário e senha e não aconteceu nada". Só redesenha se
+     a lista de usuários, a empresa ou o erro mudarem, e mesmo assim
+     preservando o que já foi digitado. */
+  const ativos = (estado.usuariosLocais || []).filter(u => u.ativo !== false)
+    .map(u => u.id + ':' + u.nome + ':' + u.papel).join('|');
+  const assinatura = ativos + '§' + (estado.config.nomeEmpresa || '') + '§' +
+    (estado.config.logo || '') + '§' + gateErro;
+  if (!gate.hidden && gateAssinatura === assinatura && document.getElementById('gateEntrar')) return;
+  const digitado = {};
+  for (const id of ['gateUsuario', 'gateSenha', 'gateEmail', 'gateSenhaAdmin']) {
+    const el = document.getElementById(id);
+    if (el) digitado[id] = el.value;
+  }
+  const formAdmin = document.getElementById('gateAdminForm');
+  const adminAberto = !!(formAdmin && !formAdmin.hidden);
+  const avisoAdmin = (document.getElementById('gateAdminAviso') || {}).textContent || '';
+  const focado = document.activeElement && document.activeElement.id;
   gate.hidden = false;
   gate.innerHTML = htmlGateAcesso();
-  const campoUsuario = document.getElementById('gateUsuario');
-  const campoSenha = document.getElementById('gateSenha');
+  gateAssinatura = assinatura;
+  for (const [id, valor] of Object.entries(digitado)) {
+    const el = document.getElementById(id);
+    if (el && valor) el.value = valor;
+  }
+  if (adminAberto) {
+    const form = document.getElementById('gateAdminForm');
+    if (form) form.hidden = false;
+    const aviso = document.getElementById('gateAdminAviso');
+    if (aviso && avisoAdmin) aviso.textContent = avisoAdmin;
+    ligarBotoesConta(
+      { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
+      () => { donoLiberado = true; sessaoLocal = null; mostrarErroGate(''); renderizarTudo(); });
+  }
+  if (focado && document.getElementById(focado)) document.getElementById(focado).focus();
   gate.querySelectorAll('[data-gate-nome]').forEach(btn => btn.onclick = () => {
-    campoUsuario.value = btn.dataset.gateNome;
-    gateErro = '';
-    campoSenha.focus();
+    document.getElementById('gateUsuario').value = btn.dataset.gateNome;
+    mostrarErroGate('');
+    document.getElementById('gateSenha').focus();
   });
+  /* Entrar sempre responde: entra, ou mostra o erro na própria tela.
+     Nada de exceção silenciosa deixando o toque sem efeito. */
   const entrar = async () => {
-    const nome = campoUsuario.value;
-    const senha = campoSenha.value;
-    if (!nome.trim() || !senha) { gateErro = 'Informe usuário e senha.'; atualizarGate(); return; }
-    const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, nome);
-    const hash = cadastro ? await hashSenhaLocal(cadastro.sal, senha) : '';
-    const resultado = L.autenticarUsuarioLocal(estado.usuariosLocais, nome, hash);
-    if (!resultado.ok) {
-      gateErro = resultado.motivo === 'desativado'
-        ? 'Seu usuário está desativado. Fale com o administrador.'
-        : 'Usuário ou senha não conferem. Confira e tente de novo.';
-      atualizarGate();
-      const s = document.getElementById('gateSenha');
-      if (s) s.focus();
-      return;
+    const btn = document.getElementById('gateEntrar');
+    if (btn && btn.disabled) return;
+    try {
+      const nome = document.getElementById('gateUsuario').value;
+      const senha = document.getElementById('gateSenha').value;
+      if (!nome.trim() || !senha) {
+        mostrarErroGate('Informe usuário e senha.');
+        document.getElementById(!nome.trim() ? 'gateUsuario' : 'gateSenha').focus();
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = 'Entrando…'; }
+      const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, nome);
+      const hash = await conferirSenhaLocal(cadastro, senha);
+      const resultado = L.autenticarUsuarioLocal(estado.usuariosLocais, nome, hash);
+      if (!resultado.ok) {
+        mostrarErroGate(resultado.motivo === 'desativado'
+          ? 'Seu usuário está desativado. Fale com o administrador.'
+          : 'Usuário ou senha não conferem. Confira e tente de novo.');
+        const campoSenha = document.getElementById('gateSenha');
+        if (campoSenha) { campoSenha.select(); campoSenha.focus(); }
+        return;
+      }
+      mostrarErroGate('');
+      sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
+      donoLiberado = false;
+      aplicarAcessoNasAbas();
+      trocarAba(L.abasDoPapel(papelAtual())[0] || 'config');
+      renderizarTudo();
+      toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
+    } catch (e) {
+      mostrarErroGate('Não consegui entrar agora: ' + ((e && e.message) || e) +
+        ' Toque em Entrar de novo; se continuar, me mostre esta mensagem.');
+    } finally {
+      const b = document.getElementById('gateEntrar');
+      if (b) { b.disabled = false; b.textContent = 'Entrar'; }
     }
-    gateErro = '';
-    sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
-    donoLiberado = false;
-    aplicarAcessoNasAbas();
-    trocarAba(L.abasDoPapel(papelAtual())[0] || 'config');
-    renderizarTudo();
-    toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
   };
-  document.getElementById('gateEntrar').onclick = entrar;
-  campoSenha.addEventListener('keydown', e => { if (e.key === 'Enter') entrar(); });
-  campoUsuario.addEventListener('keydown', e => { if (e.key === 'Enter') campoSenha.focus(); });
+  document.getElementById('gateForm').addEventListener('submit', e => {
+    e.preventDefault();
+    entrar();
+  });
   document.getElementById('gateAdmin').onclick = () => {
     if (usuario) {
       // Sessão do dono já ativa neste aparelho: entra direto como admin.
       donoLiberado = true;
       sessaoLocal = null;
-      gateErro = '';
+      mostrarErroGate('');
       aplicarAcessoNasAbas();
       renderizarTudo();
       toast('👑 Administrador: ' + (usuario.email || '') + '.');
@@ -3189,7 +3297,7 @@ function atualizarGate() {
     form.hidden = false;
     ligarBotoesConta(
       { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
-      () => { donoLiberado = true; sessaoLocal = null; gateErro = ''; renderizarTudo(); });
+      () => { donoLiberado = true; sessaoLocal = null; mostrarErroGate(''); renderizarTudo(); });
     const campo = document.getElementById('gateEmail');
     if (campo) campo.focus();
   };
@@ -3256,7 +3364,7 @@ function abrirTrocarMinhaSenha() {
       if (sessaoLocal) {
         const cadastro = (estado.usuariosLocais || []).find(u => u.id === sessaoLocal.id);
         if (!cadastro) throw new Error('Cadastro não encontrado. Faça logoff e entre de novo.');
-        const hashAtual = await hashSenhaLocal(cadastro.sal, senhaAtual);
+        const hashAtual = await conferirSenhaLocal(cadastro, senhaAtual);
         const confere = L.autenticarUsuarioLocal(estado.usuariosLocais, cadastro.nome, hashAtual);
         if (!confere.ok) { toast('Senha atual não confere. Nada foi trocado.'); return; }
         cadastro.sal = gerarSal();
@@ -3565,9 +3673,12 @@ function renderConfig() {
           <button class="btn claro cresce" id="trocarSenhaConta">🔑 Trocar senha</button>
           <button class="btn perigo cresce" id="sairConta">🚪 Logoff / Sair da conta</button>
         </div>`
+      : temUsuariosLocais() ? `
+        <p class="muted">🔒 Há funcionários cadastrados com usuário e senha. A entrada é pela <strong>tela de login</strong>; o e-mail do dono fica no link discreto dela.</p>
+        <button class="btn primario bloco" id="irTelaLogin">🔑 Ir para a tela de login</button>`
       : `
         <p class="muted">É a primeira vez? Toque em <strong>Criar conta</strong>, confirme o e-mail que chegar e depois entre. A conta é só deste sistema, separada do CRM.</p>
-        <div class="campo"><label>E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+        <div class="campo"><label>E-mail do dono</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
         <div class="campo"><label>Senha</label><input id="loginSenha" type="password" autocomplete="current-password"></div>
         <button class="btn primario bloco" id="entrarConta">Entrar e sincronizar</button>
         <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Criar conta</button>
@@ -3656,6 +3767,8 @@ function renderConfig() {
   ligarBotoesConta(
     { email: 'loginEmail', senha: 'loginSenha', entrar: 'entrarConta', criar: 'criarConta', reenviar: 'reenviarConfirmacao', aviso: 'avisoConta' },
     null);
+  const irLogin = document.getElementById('irTelaLogin');
+  if (irLogin) irLogin.onclick = mostrarTelaLogin;
   const sair = document.getElementById('sairConta');
   if (sair) sair.onclick = fazerLogoff;
   const sincronizarBtn = document.getElementById('sincronizarAgora');

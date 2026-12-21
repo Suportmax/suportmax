@@ -78,7 +78,7 @@ teste('cadastro de funcionário só com nome e senha, sem convite por e-mail', (
   assert.ok(!tela.includes('novoUsuarioEmail'), 'sem cadastro de funcionário por e-mail');
   assert.ok(tela.includes('Usuários com senha'), 'cadastro com nome e senha continua');
   assert.ok(tela.includes('Trocar senha'), 'botão trocar senha continua');
-  assert.ok(app.includes('Administrador: entrar com e-mail'), 'login do dono por e-mail continua');
+  assert.ok(app.includes('Dono: entrar com meu e-mail'), 'login do dono por e-mail continua, rotulado como do dono');
 });
 
 teste('tela de login com logo, cartão central e nada atrás', () => {
@@ -87,6 +87,29 @@ teste('tela de login com logo, cartão central e nada atrás', () => {
   assert.ok(app.includes('gateLogoCaixa') && app.includes('gateAdminLink'));
   assert.ok(css.includes('#gateAcesso') && css.includes('z-index: 900'), 'login cobre o sistema todo');
   assert.ok(css.includes('max-width: 390px'), 'cartão central estilo CRM');
+});
+
+
+teste('login não é apagado por renderização de fundo e Entrar sempre responde', () => {
+  const app = ler('app.js'); const css = ler('styles.css');
+  // Defeito real: sincronização redesenhava a tela de login, apagava
+  // usuário/senha digitados e o toque no Entrar não fazia nada.
+  assert.ok(app.includes('gateAssinatura'), 'gate só redesenha se algo mudar');
+  assert.ok(app.includes("document.getElementById('gateForm').addEventListener('submit'"), 'Entrar e Enter pelo submit do formulário');
+  assert.ok(app.includes('id="gateForm"') && app.includes('type="submit"'), 'formulário de login de verdade');
+  assert.ok(app.includes('mostrarErroGate'), 'erro aparece na própria tela de login');
+  assert.ok(app.includes('conferirSenhaLocal'), 'senha confere nos dois algoritmos de hash');
+  assert.ok(css.includes('z-index: 950'), 'toast acima da tela de login');
+});
+
+teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono', () => {
+  const app = ler('app.js');
+  assert.ok(app.includes('return gateArmado || !usuario'), 'sem sessao do dono, cai na tela de login');
+  assert.ok(app.includes('if (temUsuariosLocais() && !donoLiberado) { mostrarTelaLogin(); return; }'),
+    'modal de e-mail nunca abre por cima do login');
+  assert.ok(app.includes('Isso parece nome de funcionário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
+  assert.ok(app.includes('E-mail do dono'), 'campo de e-mail rotulado como do dono');
+  assert.ok(app.includes('faixaLoginLocal'), 'faixa sem criar conta/entrar por e-mail para funcionario');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
