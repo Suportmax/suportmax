@@ -180,7 +180,7 @@ teste('migração do catálogo entra só com os novos, sem duplicar nem ressusci
     // 'Refrigerante 2L (exemplo)' foi apagado de propósito: não pode voltar
   ];
   const r = L.aplicarCatalogoExemplos(antigos, 0, gerarId);
-  assert.equal(r.versao, 2);
+  assert.equal(r.versao, 3);
   const nomes = r.produtos.map(p => L.normalizarNome(p.nome));
   assert.ok(!nomes.includes('refrigerante 2l')); // apagado não ressuscita
   assert.equal(nomes.filter(n => n === 'carvao 3kg').length, 1); // produto próprio não duplica
@@ -384,5 +384,66 @@ teste('relatório do dia vazio e CSV do relatório', () => {
   assert.ok(csv.includes('Mesa 1'));
 });
 
+
+teste('limpeza de duplicados: genérico sai, estoque editado soma, mesa remapeia sem mudar total', () => {
+  const produtos = L.CATALOGO_EXEMPLOS.map((item, i) => ({
+    id: 'p' + i, chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
+    precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa, unidadesPorCaixa: item.unidadesPorCaixa,
+    estoque: item.estoque, ativo: true, exemplo: true, foto: item.foto,
+  }));
+  const generica = produtos.find(p => p.chaveExemplo === 'cerveja-lata');
+  generica.estoque = 37; // editado: soma na Brahma
+  const brahma = produtos.find(p => p.chaveExemplo === 'brahma-lata');
+  const estoqueBrahma = brahma.estoque;
+  const estado = { config: { controlarEstoque: true }, produtos,
+    mesas: { 1: { nome: 'João', itens: [{ produtoId: generica.id, nome: generica.nome, tipo: 'unidade', quantidade: 2, precoUnitario: 600, unidadesPorCaixa: 12 }] } },
+    balcoes: {}, vendas: [{ id: 'v1', total: 600, fechadaEm: '2026-12-20T10:00:00Z', itens: [{ produtoId: generica.id, nome: generica.nome, tipo: 'unidade', quantidade: 1, precoUnitario: 600 }] }],
+    apagados: { produtos: {}, mesas: {}, balcoes: {} } };
+  const r = L.limparDuplicados(estado, '2026-12-20T21:20:00Z');
+  assert.equal(r.estado.produtos.length, 60);
+  assert.equal(r.removidos.length, 5);
+  assert.ok(!r.estado.produtos.some(p => L.DUPLICADOS_CATALOGO[p.chaveExemplo]));
+  assert.equal(r.estado.produtos.find(p => p.chaveExemplo === 'brahma-lata').estoque, estoqueBrahma + 37);
+  assert.equal(r.estado.mesas[1].itens[0].produtoId, brahma.id);
+  assert.equal(L.subtotalItens(r.estado.mesas[1].itens), 1200); // total não muda
+  assert.equal(r.estado.vendas[0].itens[0].produtoId, generica.id); // histórico intacto
+  assert.ok(r.estado.apagados.produtos[generica.id]);
+  assert.ok(r.estado.produtos.some(p => p.nome === 'Cachaça 51 1L'));
+  assert.ok(r.estado.produtos.some(p => p.chaveExemplo === 'skol-lata')); // distinto fica
+  assert.equal(L.limparDuplicados(r.estado, '2026-12-20T21:21:00Z').removidos.length, 0); // idempotente
+});
+
+teste('limpeza de vendas: relatório zera, estoque volta uma vez, antiga não volta no merge, nova entra', () => {
+  const base = estadoBase({
+    config: { nomeEmpresa: 'Império das Bebidas', controlarEstoque: true },
+    produtos: [{ id: 'p1', nome: 'Brahma lata', precoUnidade: 550, estoque: 90, updatedAt: '2026-12-20T10:00:00Z' }],
+    vendas: [
+      { id: 'v1', origem: 'balcao', total: 5500, fechadaEm: '2026-12-20T11:00:00Z', updatedAt: '2026-12-20T11:00:00Z',
+        itens: [{ produtoId: 'p1', nome: 'Brahma lata', tipo: 'unidade', quantidade: 10, precoUnitario: 550, unidadesPorCaixa: 24 }],
+        pagamentos: [{ metodo: 'pix', valor: 5500 }] },
+      { id: 'v2', origem: 'mesa', mesa: 1, total: 1100, fechadaEm: '2026-12-20T12:00:00Z', cancelada: true, updatedAt: '2026-12-20T12:00:00Z',
+        itens: [{ produtoId: 'p1', nome: 'Brahma lata', tipo: 'unidade', quantidade: 2, precoUnitario: 550, unidadesPorCaixa: 24 }],
+        pagamentos: [{ metodo: 'pix', valor: 1100 }] },
+    ],
+    atualizadoEm: '2026-12-20T12:00:00Z',
+  });
+  const limpo = L.limparVendas(base, '2026-12-20T21:20:00Z');
+  assert.equal(limpo.removidas, 2);
+  assert.equal(limpo.estado.vendas.length, 0);
+  assert.equal(limpo.estado.produtos[0].estoque, 100); // só a não cancelada devolve
+  assert.equal(L.relatorioDia(limpo.estado.vendas, '2026-12-20').total, 0);
+  // outro aparelho ainda com as vendas antigas: merge não ressuscita
+  const mesclado = L.mesclarEstados({ ...limpo.estado, atualizadoEm: '2026-12-20T21:20:00Z' }, base);
+  assert.equal(mesclado.vendas.length, 0);
+  assert.equal(mesclado.produtos[0].estoque, 100);
+  // os dois aparelhos limparam: devolução não dobra
+  const limpo2 = L.limparVendas(base, '2026-12-20T21:21:00Z').estado;
+  const mesclado2 = L.mesclarEstados({ ...limpo.estado, atualizadoEm: '2026-12-20T21:20:00Z' }, { ...limpo2, atualizadoEm: '2026-12-20T21:21:00Z' });
+  assert.equal(mesclado2.produtos[0].estoque, 100);
+  // venda nova depois da limpeza aparece
+  const comNova = { ...limpo.estado, vendas: [{ id: 'v3', origem: 'balcao', total: 550, fechadaEm: '2026-12-20T21:30:00Z', updatedAt: '2026-12-20T21:30:00Z', itens: [], pagamentos: [{ metodo: 'pix', valor: 550 }] }], atualizadoEm: '2026-12-20T21:30:00Z' };
+  const mesclado3 = L.mesclarEstados(comNova, base);
+  assert.deepEqual(mesclado3.vendas.map(v => v.id), ['v3']);
+});
 
 console.log(`\n${passaram} testes passaram.`);

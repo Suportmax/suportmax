@@ -49,8 +49,9 @@ function estadoPadrao() {
     },
     configAtualizadoEm: new Date().toISOString(),
     catalogoVersao: L.VERSAO_CATALOGO,
-    apagados: { produtos: {}, mesas: {}, balcoes: {} },
-    produtos: L.CATALOGO_EXEMPLOS.map(item => ({
+    apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {} },
+    limpezaVendasInicialFeita: true,
+    produtos: L.CATALOGO_EXEMPLOS.filter(item => !L.DUPLICADOS_CATALOGO[item.chave]).map(item => ({
       id: uid(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
       precoUnidade: item.precoUnidade, precoCaixa: item.precoCaixa,
       unidadesPorCaixa: item.unidadesPorCaixa, estoque: item.estoque,
@@ -76,6 +77,7 @@ function migrarEstado(dados) {
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
   dados.apagados.balcoes = dados.apagados.balcoes || {};
+  dados.apagados.vendas = dados.apagados.vendas || {};
   let alterou = false;
   if (!dados.config.nomeEmpresa || dados.config.nomeEmpresa === 'Distribuidora de Bebidas') {
     dados.config.nomeEmpresa = NOME_PADRAO; alterou = true;
@@ -88,6 +90,16 @@ function migrarEstado(dados) {
   if (dados.catalogoVersao !== catalogo.versao) { dados.catalogoVersao = catalogo.versao; alterou = true; }
   const fotos = L.aplicarFotosExemplos(dados.produtos);
   if (fotos.alterados) { dados.produtos = fotos.produtos; alterou = true; }
+  const limpezaDup = L.limparDuplicados(dados);
+  if (limpezaDup.removidos.length || JSON.stringify(limpezaDup.estado.produtos) !== JSON.stringify(dados.produtos)) {
+    Object.assign(dados, limpezaDup.estado); alterou = true;
+  }
+  // Limpeza única das vendas de teste pedida pelo dono: zera o histórico,
+  // devolve o estoque e marca para venda antiga não voltar na sincronização.
+  if (!dados.limpezaVendasInicialFeita) {
+    Object.assign(dados, L.limparVendas(dados).estado);
+    alterou = true;
+  }
   // Carrinho único antigo (se algum aparelho tiver guardado) vira Balcão 1.
   if (Array.isArray(dados.carrinhoBalcao) && dados.carrinhoBalcao.length && !dados.balcoes[1]) {
     dados.balcoes[1] = { nome: dados.clienteBalcao || '', abertaEm: new Date().toISOString(), itens: dados.carrinhoBalcao };
@@ -174,6 +186,7 @@ function carimbarAlteracoes() {
   estado.apagados.produtos = estado.apagados.produtos || {};
   estado.apagados.mesas = estado.apagados.mesas || {};
   estado.apagados.balcoes = estado.apagados.balcoes || {};
+  estado.apagados.vendas = estado.apagados.vendas || {};
   if (!snapshotSalvo) { snapshotSalvo = cloneEstado(estado); return; }
   const antesProd = new Map((snapshotSalvo.produtos || []).map(p => [p.id, p]));
   for (const p of estado.produtos || []) {
@@ -1416,6 +1429,21 @@ function htmlRelatorioImpressao(rel) {
   </div>`;
 }
 
+async function limparVendasComConfirmacao() {
+  const total = estado.vendas.length;
+  if (!total) { toast('🧹 Já está sem vendas no histórico.'); return; }
+  const ok = await confirmar('Limpar todas as vendas',
+    'Apagar as ' + total + ' venda(s) do histórico e zerar o relatório? O estoque baixado por elas volta. Produtos, mesas/comandas abertas e configurações ficam. Não dá para desfazer.',
+    'Limpar vendas');
+  if (!ok) return;
+  const resultado = L.limparVendas(estado);
+  estado = resultado.estado;
+  snapshotSalvo = null;
+  salvar();
+  renderizarTudo();
+  toast('🧹 ' + resultado.removidas + ' venda(s) apagada(s). Relatório zerado e estoque devolvido.');
+}
+
 function renderCaixa() {
   const el = document.getElementById('tela-caixa');
   const data = dataRelatorio();
@@ -1449,6 +1477,7 @@ function renderCaixa() {
         <button class="btn claro cresce" id="relExportarCsv">⬇️ Exportar CSV</button>
         <button class="btn claro cresce" id="relImprimir">🖨️ Imprimir relatório</button>
       </div>
+      <button class="btn perigo bloco" id="relLimparVendas" style="margin-top:8px">🧹 Limpar vendas</button>
     </div>
 
     <div class="duasColunas relatorioColunas">
@@ -1500,6 +1529,7 @@ function renderCaixa() {
       ${rel.canceladas.quantidade ? `<p class="muted" style="margin-top:10px">Canceladas neste dia: ${rel.canceladas.quantidade} (${reais(rel.canceladas.total)}), fora dos totais acima.</p>` : ''}
     </div>`;
 
+  document.getElementById('relLimparVendas').onclick = limparVendasComConfirmacao;
   document.getElementById('relHoje').onclick = () => { relatorioData = hojeISO(); renderCaixa(); };
   document.getElementById('relOntem').onclick = () => { relatorioData = deslocarDia(hojeISO(), -1); renderCaixa(); };
   document.getElementById('relDiaAnterior').onclick = () => { relatorioData = deslocarDia(data, -1); renderCaixa(); };
@@ -1588,6 +1618,7 @@ function renderConfig() {
           <input type="file" id="restaurarBackup" accept="application/json,.json" hidden>
         </label>
       </div>
+      <button class="btn perigo bloco" id="cfgLimparVendas" style="margin-top:8px">🧹 Limpar vendas (zerar histórico e relatório)</button>
     </div>
 
     <div class="cartao"><details>
@@ -1647,6 +1678,7 @@ function renderConfig() {
     renderConfig();
   };
 
+  document.getElementById('cfgLimparVendas').onclick = limparVendasComConfirmacao;
   const baixarBackup = document.getElementById('baixarBackup');
   if (baixarBackup) baixarBackup.onclick = () => {
     const a = document.createElement('a');

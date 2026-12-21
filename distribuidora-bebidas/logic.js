@@ -437,23 +437,23 @@
     ['agua-500', 'Água mineral 500ml', 'Água e sucos', 300, 3000, 12, 120, 'exemplo:agua-500', 0],
     ['agua-15l', 'Água mineral 1,5L', 'Água e sucos', 500, 2700, 6, 60, 'exemplo:agua-15l', 1],
     ['agua-com-gas', 'Água com gás 500ml', 'Água e sucos', 400, 4200, 12, 72, 'exemplo:agua-com-gas', 1],
-    ['agua-coco', 'Água de coco 1L', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
+    ['agua-coco', 'Kero Coco 1L', 'Água e sucos', 1200, 6600, 6, 36, 'exemplo:agua-coco', 1],
     ['h2oh', 'H2OH 500ml', 'Água e sucos', 600, 6600, 12, 60, 'exemplo:h2oh', 1],
-    ['suco-caixinha', 'Suco de caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco-caixinha', 1],
-    ['suco-lata', 'Suco lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco-lata', 1],
+    ['suco-caixinha', 'Del Valle caixinha 1L', 'Água e sucos', 1000, 10800, 12, 48, 'exemplo:suco-caixinha', 1],
+    ['suco-lata', 'Del Valle lata 290ml', 'Água e sucos', 500, 5400, 12, 60, 'exemplo:suco-lata', 1],
     ['energetico', 'Energético lata', 'Energéticos', 1000, 10800, 12, 60, 'exemplo:energetico', 0],
     ['monster', 'Monster 473ml', 'Energéticos', 1200, 6600, 6, 72, 'exemplo:monster', 1],
     ['red-bull', 'Red Bull 250ml', 'Energéticos', 1200, 27000, 24, 72, 'exemplo:red-bull', 1],
     ['tnt', 'TNT Energy Drink 269ml', 'Energéticos', 800, 8400, 12, 60, 'exemplo:tnt', 1],
-    ['isotonico', 'Isotônico 500ml', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
-    ['cachaca', 'Cachaça 1L', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
+    ['isotonico', 'Gatorade 500ml', 'Energéticos', 700, 7200, 12, 48, 'exemplo:isotonico', 1],
+    ['cachaca', 'Cachaça 51 1L', 'Destilados e vinhos', 2500, 26400, 12, 36, 'exemplo:cachaca', 1],
     ['vodka', 'Vodka Smirnoff 998ml', 'Destilados e vinhos', 4500, 50400, 12, 24, 'exemplo:vodka', 1],
-    ['whisky', 'Whisky 1L', 'Destilados e vinhos', 9000, 0, 1, 12, 'exemplo:whisky', 1],
-    ['gin', 'Gin 750ml', 'Destilados e vinhos', 5500, 0, 1, 18, 'exemplo:gin', 1],
+    ['whisky', 'Whisky Johnnie Walker 1L', 'Destilados e vinhos', 9000, 0, 1, 12, 'exemplo:whisky', 1],
+    ['gin', 'Gin Tanqueray 750ml', 'Destilados e vinhos', 5500, 0, 1, 18, 'exemplo:gin', 1],
     ['campari', 'Campari 998ml', 'Destilados e vinhos', 6500, 0, 1, 12, 'exemplo:campari', 1],
     ['aperol', 'Aperol 750ml', 'Destilados e vinhos', 7000, 0, 1, 12, 'exemplo:aperol', 1],
-    ['vinho', 'Vinho tinto suave 750ml', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
-    ['espumante', 'Espumante 750ml', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
+    ['vinho', 'Vinho Pérgola tinto suave 750ml', 'Destilados e vinhos', 3000, 32400, 12, 36, 'exemplo:vinho', 1],
+    ['espumante', 'Espumante Salton 750ml', 'Destilados e vinhos', 4500, 48600, 12, 24, 'exemplo:espumante', 1],
     ['gelo-5kg', 'Gelo 5kg', 'Gelo e churrasco', 1500, 0, 1, 30, 'exemplo:gelo-5kg', 0],
     ['gelo-barra', 'Gelo em barra', 'Gelo e churrasco', 2500, 0, 1, 15, 'exemplo:gelo-barra', 1],
     ['gelo-saborizado', 'Gelo saborizado p/ drink', 'Gelo e churrasco', 800, 7200, 10, 50, 'exemplo:gelo-saborizado', 1],
@@ -480,7 +480,7 @@
   const CATALOGO_EXEMPLOS = CATALOGO_BRUTO.map(([chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo]) => ({
     chave, nome, categoria, precoUnidade, precoCaixa, unidadesPorCaixa, estoque, foto, novo: !!novo,
   }));
-  const VERSAO_CATALOGO = 2;
+  const VERSAO_CATALOGO = 3;
   const CATEGORIAS_ORDEM = ['Cervejas', 'Refrigerantes', 'Água e sucos', 'Energéticos', 'Destilados e vinhos', 'Gelo e churrasco', 'Petiscos'];
   const CATEGORIA_ANTIGA = { 'Cerveja': 'Cervejas', 'Refrigerante': 'Refrigerantes', 'Água': 'Água e sucos', 'Energético': 'Energéticos', 'Gelo': 'Gelo e churrasco' };
 
@@ -509,7 +509,7 @@
     const chaves = new Set(lista.map(p => p && p.chaveExemplo).filter(Boolean));
     const nomes = new Set(lista.map(p => normalizarNome(p && p.nome)));
     for (const item of CATALOGO_EXEMPLOS) {
-      if (!item.novo) continue;
+      if (!item.novo || DUPLICADOS_CATALOGO[item.chave]) continue;
       if (chaves.has(item.chave) || nomes.has(normalizarNome(item.nome))) continue;
       lista.push({
         id: gerarId(), chaveExemplo: item.chave, nome: item.nome, categoria: item.categoria,
@@ -542,6 +542,140 @@
       return { ...p, nome: baseNome };
     });
     return { produtos: novos, alterados };
+  }
+
+
+  /* ---- Limpeza de duplicados do catálogo ---- */
+  // Genéricos que duplicam os de marca (mesmo formato vendável): saem do
+  // catálogo e o estoque editado deles é somado no produto de marca que fica.
+  const DUPLICADOS_CATALOGO = {
+    'cerveja-lata': 'brahma-lata',
+    'cerveja-long-neck': 'heineken-long-neck',
+    'refrigerante-lata': 'coca-lata',
+    'refrigerante-2l': 'guarana-2l',
+    'energetico': 'tnt',
+  };
+  const RENOMEADOS_CATALOGO = {
+    'cachaca': 'Cachaça 51 1L', 'whisky': 'Whisky Johnnie Walker 1L',
+    'gin': 'Gin Tanqueray 750ml', 'vinho': 'Vinho Pérgola tinto suave 750ml',
+    'espumante': 'Espumante Salton 750ml', 'isotonico': 'Gatorade 500ml',
+    'agua-coco': 'Kero Coco 1L', 'suco-caixinha': 'Del Valle caixinha 1L',
+    'suco-lata': 'Del Valle lata 290ml',
+  };
+  const NOMES_ANTIGOS_CATALOGO = {
+    'cachaca': 'Cachaça 1L', 'whisky': 'Whisky 1L', 'gin': 'Gin 750ml',
+    'vinho': 'Vinho tinto suave 750ml', 'espumante': 'Espumante 750ml',
+    'isotonico': 'Isotônico 500ml', 'agua-coco': 'Água de coco 1L',
+    'suco-caixinha': 'Suco de caixinha 1L', 'suco-lata': 'Suco lata 290ml',
+  };
+
+  /* Remove duplicados do catálogo e funde duplicado exato (mesmo nome
+     normalizado) criado pelo dono. Estoque editado do duplicado soma no que
+     fica; preço/foto editados pelo dono são preservados; itens em mesas e
+     comandas são remapeados sem mudar nome/preço/total da conta; vendas
+     antigas não mudam. Tombstone em apagados.produtos impede ressurreição. */
+  function limparDuplicados(estado, agoraISO) {
+    const agora = agoraISO || new Date().toISOString();
+    const produtos = (estado.produtos || []).map(p => ({ ...p }));
+    const porChave = new Map(produtos.filter(p => p.chaveExemplo).map(p => [p.chaveExemplo, p]));
+    const inicialPorChave = new Map(CATALOGO_EXEMPLOS.map(i => [i.chave, i]));
+    const removidos = [];
+    const remapear = new Map(); // id removido -> id que fica
+    const removidosIds = new Set();
+
+    const fundir = (duplicado, fica, motivo) => {
+      if (!duplicado || !fica || duplicado.id === fica.id || removidosIds.has(duplicado.id)) return;
+      const inicial = inicialPorChave.get(duplicado.chaveExemplo);
+      const estoqueEditado = !inicial || (duplicado.estoque || 0) !== inicial.estoque;
+      if (estoqueEditado) fica.estoque = (fica.estoque || 0) + (duplicado.estoque || 0);
+      const inicialFica = inicialPorChave.get(fica.chaveExemplo);
+      const precoFicaEditado = inicialFica && (fica.precoUnidade !== inicialFica.precoUnidade || fica.precoCaixa !== inicialFica.precoCaixa);
+      const precoDupEditado = inicial && (duplicado.precoUnidade !== inicial.precoUnidade || duplicado.precoCaixa !== inicial.precoCaixa);
+      if (precoDupEditado && !precoFicaEditado) {
+        fica.precoUnidade = duplicado.precoUnidade; fica.precoCaixa = duplicado.precoCaixa;
+      }
+      if (duplicado.foto && !/^exemplo:/i.test(duplicado.foto) && (!fica.foto || /^exemplo:/i.test(fica.foto))) {
+        fica.foto = duplicado.foto; delete fica.fotoRemovida;
+      }
+      fica.updatedAt = agora;
+      removidosIds.add(duplicado.id);
+      remapear.set(duplicado.id, fica.id);
+      removidos.push({ nome: duplicado.nome, fundidoEm: fica.nome, motivo });
+    };
+
+    for (const [chaveDup, chaveFica] of Object.entries(DUPLICADOS_CATALOGO)) {
+      fundir(porChave.get(chaveDup), porChave.get(chaveFica), 'genérico duplicado do de marca');
+    }
+    // Duplicado exato de nome (criação do dono ou cópia): fica o primeiro.
+    const porNome = new Map();
+    for (const p of produtos) {
+      if (removidosIds.has(p.id)) continue;
+      const chaveNome = normalizarNome(p.nome);
+      if (!chaveNome) continue;
+      const existente = porNome.get(chaveNome);
+      if (existente) fundir(p, existente, 'nome duplicado exato');
+      else porNome.set(chaveNome, p);
+    }
+    // Renomeia genérico único para a marca da foto, se o nome ainda é o inicial.
+    for (const p of produtos) {
+      if (removidosIds.has(p.id)) continue;
+      const novoNome = p.chaveExemplo && RENOMEADOS_CATALOGO[p.chaveExemplo];
+      if (novoNome && p.nome === NOMES_ANTIGOS_CATALOGO[p.chaveExemplo]) { p.nome = novoNome; p.updatedAt = agora; }
+    }
+    const remapearItens = itens => (itens || []).map(item =>
+      remapear.has(item.produtoId) ? { ...item, produtoId: remapear.get(item.produtoId) } : item);
+    const remapearContas = contas => {
+      const saida = {};
+      for (const [n, conta] of Object.entries(contas || {})) {
+        const itens = remapearItens(conta.itens);
+        saida[n] = JSON.stringify(itens) !== JSON.stringify(conta.itens || [])
+          ? { ...conta, itens, atualizadoEm: agora } : conta;
+      }
+      return saida;
+    };
+    const apagados = { ...(estado.apagados || {}), produtos: { ...((estado.apagados || {}).produtos || {}) } };
+    for (const id of removidosIds) apagados.produtos[id] = agora;
+    return {
+      estado: {
+        ...estado,
+        produtos: produtos.filter(p => !removidosIds.has(p.id)),
+        mesas: remapearContas(estado.mesas),
+        balcoes: remapearContas(estado.balcoes),
+        apagados,
+      },
+      removidos,
+    };
+  }
+
+  /* ---- Limpeza de vendas ---- */
+  /* Zera o histórico: remove vendas fechadas até `agora`, devolve ao estoque
+     o que elas baixaram (cancelada já devolveu) e grava o marco
+     vendasLimpeza. O merge usa o marco para venda antiga não voltar de
+     outro aparelho; venda nova depois do marco entra normal. Produtos
+     alterados ganham updatedAt para a devolução vencer no merge e não
+     devolver duas vezes (merge escolhe uma versão do produto). */
+  function limparVendas(estado, agoraISO) {
+    const agora = agoraISO || new Date().toISOString();
+    const vendas = estado.vendas || [];
+    const removidas = vendas.filter(v => String(v.fechadaEm || '') <= agora);
+    const restantes = vendas.filter(v => String(v.fechadaEm || '') > agora);
+    let produtos = (estado.produtos || []).map(p => ({ ...p }));
+    if (estado.config && estado.config.controlarEstoque !== false) {
+      const itens = removidas.filter(v => !v.cancelada).flatMap(v => v.itens || []);
+      const antes = new Map(produtos.map(p => [p.id, p.estoque || 0]));
+      produtos = movimentarEstoque(produtos, itens, +1);
+      for (const p of produtos) if ((p.estoque || 0) !== antes.get(p.id)) p.updatedAt = agora;
+    }
+    const apagados = { ...(estado.apagados || {}), vendas: { ...((estado.apagados || {}).vendas || {}) } };
+    for (const v of removidas) apagados.vendas[v.id] = agora;
+    return {
+      estado: {
+        ...estado, produtos, vendas: restantes, apagados,
+        vendasLimpeza: { em: agora, ate: agora },
+        limpezaVendasInicialFeita: true,
+      },
+      removidas: removidas.length,
+    };
   }
 
   /* ---- Sincronização sem perda: merge por entidade ---- */
@@ -591,7 +725,7 @@
       Object.keys(estado.apagados.produtos || {}).length > 0 ||
       Object.keys(estado.apagados.mesas || {}).length > 0 ||
       Object.keys(estado.apagados.balcoes || {}).length > 0);
-    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temApagados;
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temApagados && !estado.vendasLimpeza;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -606,12 +740,19 @@
       produtos: unirApagados(local.apagados && local.apagados.produtos, remoto.apagados && remoto.apagados.produtos),
       mesas: unirApagados(local.apagados && local.apagados.mesas, remoto.apagados && remoto.apagados.mesas),
       balcoes: unirApagados(local.apagados && local.apagados.balcoes, remoto.apagados && remoto.apagados.balcoes),
+      vendas: unirApagados(local.apagados && local.apagados.vendas, remoto.apagados && remoto.apagados.vendas),
     };
+    const limpezaLocal = local.vendasLimpeza && local.vendasLimpeza.ate || '';
+    const limpezaRemota = remoto.vendasLimpeza && remoto.vendasLimpeza.ate || '';
+    const vendasLimpeza = limpezaLocal >= limpezaRemota ? local.vendasLimpeza : remoto.vendasLimpeza;
     const produtos = mesclarLista(local.produtos, remoto.produtos, tsLocal, tsRemoto,
       apagados.produtos, ['updatedAt', 'atualizadoEm']);
-    const vendas = mesclarLista(local.vendas, remoto.vendas, tsLocal, tsRemoto, {},
+    let vendas = mesclarLista(local.vendas, remoto.vendas, tsLocal, tsRemoto, apagados.vendas,
       ['updatedAt', 'canceladaEm', 'fechadaEm'],
       (novo, atual) => !!novo.cancelada && !atual.cancelada);
+    if (vendasLimpeza && vendasLimpeza.ate) {
+      vendas = vendas.filter(v => String(v.fechadaEm || '') > vendasLimpeza.ate);
+    }
     vendas.sort((a, b) => String(b.fechadaEm || '').localeCompare(String(a.fechadaEm || '')));
     // Contas abertas por número (mesas e comandas do balcão): cada número
     // é uma conta separada; a edição mais nova de cada uma vence e conta
@@ -640,7 +781,8 @@
       ...local,
       config,
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
-      produtos, mesas, balcoes, vendas, apagados,
+      produtos, mesas, balcoes, vendas, apagados, vendasLimpeza,
+      limpezaVendasInicialFeita: !!(local.limpezaVendasInicialFeita || remoto.limpezaVendasInicialFeita),
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
     };
@@ -654,5 +796,6 @@
     dataLocalISO, diaAnteriorISO, relatorioDia, csvRelatorioDia,
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, estadoVazio, mesclarEstados,
+    DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
   };
 });
