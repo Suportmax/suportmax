@@ -6,9 +6,8 @@
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.21-192edf6c';
+const VERSAO_APP = '2026.12.21-dc50c8b3';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
-const CACHE_CDN = 'imperio-bebidas-cdn';
 const ESCOPO = new URL(self.registration.scope).pathname;
 
 const ARQUIVOS_APP = [
@@ -20,7 +19,9 @@ const ARQUIVOS_APP = [
   'versao.js',
   'manifest.webmanifest',
   'img/fotos.js',
-  'img/logo.svg'
+  'img/logo.svg',
+  'vendor/supabase.js',
+  'vendor/qrcode.min.js'
 ];
 
 self.addEventListener('install', evento => {
@@ -40,7 +41,7 @@ self.addEventListener('activate', evento => {
   evento.waitUntil((async () => {
     const nomes = await caches.keys();
     await Promise.all(nomes
-      .filter(nome => nome.startsWith('imperio-bebidas-') && nome !== CACHE_APP && nome !== CACHE_CDN)
+      .filter(nome => nome.startsWith('imperio-bebidas-') && nome !== CACHE_APP)
       .map(nome => caches.delete(nome)));
     await self.clients.claim();
     const clientes = await self.clients.matchAll({ type: 'window' });
@@ -61,20 +62,8 @@ self.addEventListener('fetch', evento => {
   if (pedido.method !== 'GET') return;
   const url = new URL(pedido.url);
 
-  /* Bibliotecas públicas (Supabase JS e QRCode): cache para abrir offline.
-     Nunca cacheia Supabase/Auth nem dados: só o código da biblioteca. */
-  if (url.origin === 'https://cdn.jsdelivr.net') {
-    evento.respondWith((async () => {
-      const cache = await caches.open(CACHE_CDN);
-      const guardado = await cache.match(pedido);
-      if (guardado) return guardado;
-      const resposta = await fetch(pedido);
-      if (resposta.ok) cache.put(pedido, resposta.clone());
-      return resposta;
-    })());
-    return;
-  }
-
+  /* Bibliotecas (Supabase JS e QRCode) são arquivos locais em vendor/,
+     guardados no cache do app: abrem offline, sem CDN externo. */
   /* Fora desta pasta (CRM, site) e qualquer outra origem (Supabase,
      autenticação, vendas): não intercepta, vai direto para a rede. */
   if (url.origin !== self.location.origin || !url.pathname.startsWith(ESCOPO)) return;

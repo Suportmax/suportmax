@@ -43,9 +43,9 @@
     { id: 'consulta', nome: 'Consulta', descricao: 'Só vê o relatório de vendas. Não altera nada.' },
   ];
   const PERMISSOES = {
-    admin: ['balcao','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia'],
-    caixa: ['balcao','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia'],
-    garcom: ['balcao','mesas','lancar'],
+    admin: ['balcao','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia','limparConta'],
+    caixa: ['balcao','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia','limparConta'],
+    garcom: ['balcao','mesas','lancar','limparConta'],
     estoque: ['produtos','estoque'],
     consulta: ['relatorio'],
   };
@@ -190,6 +190,7 @@
       acesso: {
         modo: 'equipe', papel, status,
         empresaId, empresaNome: String(empresaNome || ''),
+        nome: String(d.nome || ''), email: String(d.email || ''),
       },
     };
   }
@@ -1144,6 +1145,57 @@
   }
 
 
+  /* ---- Limpar conta aberta (balcão/mesa) com log de quem limpou ----
+     Limpar apaga os itens lançados e libera o balcão/mesa, sem gerar
+     venda. Estoque NÃO muda: ele só baixa quando a venda fecha
+     (concluirVenda), então conta aberta limpa não devolve nem baixa.
+     Cada limpeza vira um registro em limpezasContas (quem, quando,
+     onde, cliente, itens e total), sincronizado entre aparelhos. */
+  const MAX_LOG_LIMPEZAS = 500;
+  function limparConta(estado, opcoes) {
+    const opts = opcoes || {};
+    const origem = opts.origem === 'mesa' ? 'mesa' : 'balcao';
+    const numero = Number(opts.numero);
+    const colecao = origem === 'mesa' ? (estado.mesas || {}) : (estado.balcoes || {});
+    const conta = colecao[numero];
+    if (!conta) return { estado, log: null };
+    const itens = JSON.parse(JSON.stringify(conta.itens || []));
+    const taxa = origem === 'mesa'
+      ? ((estado.config || {}).taxaServicoPercentual || 0) : 0;
+    const total = calcularConta(itens, { taxaServicoPercentual: taxa }).total;
+    const log = {
+      id: opts.id || ('limpeza-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)),
+      em: opts.agoraISO || new Date().toISOString(),
+      origem, numero,
+      cliente: String(conta.nome || '').trim(),
+      itens,
+      quantidadeItens: itens.reduce((soma, i) => soma + (i.quantidade || 0), 0),
+      total,
+      usuarioNome: String(opts.usuarioNome || '').trim(),
+      usuarioEmail: String(opts.usuarioEmail || '').trim(),
+      papel: opts.papel || '',
+    };
+    const novaColecao = { ...colecao };
+    delete novaColecao[numero];
+    const novoEstado = {
+      ...estado,
+      [origem === 'mesa' ? 'mesas' : 'balcoes']: novaColecao,
+      limpezasContas: [log, ...(estado.limpezasContas || [])].slice(0, MAX_LOG_LIMPEZAS),
+    };
+    return { estado: novoEstado, log };
+  }
+  function mesclarLimpezas(local, remoto) {
+    const porId = new Map();
+    for (const fonte of [remoto || [], local || []]) {
+      for (const log of fonte) {
+        if (log && log.id && !porId.has(log.id)) porId.set(log.id, log);
+      }
+    }
+    return [...porId.values()]
+      .sort((a, b) => String(b.em || '').localeCompare(String(a.em || '')))
+      .slice(0, MAX_LOG_LIMPEZAS);
+  }
+
   /* Seção antiga de clientes: mantida só para o merge de sincronização
      com aparelhos em versão anterior não quebrar. Não é mais mostrada
      nem alimentada — o pedido de nome é só digitar. */
@@ -1224,7 +1276,8 @@
       Object.keys(estado.apagados.mesas || {}).length > 0 ||
       Object.keys(estado.apagados.balcoes || {}).length > 0);
     const temClientes = Array.isArray(estado.clientes) && estado.clientes.length > 0;
-    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temApagados && !estado.vendasLimpeza;
+    const temLimpezas = Array.isArray(estado.limpezasContas) && estado.limpezasContas.length > 0;
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temLimpezas && !temApagados && !estado.vendasLimpeza;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -1307,6 +1360,7 @@
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
       produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias,
       clientes: mesclarClientes(local.clientes, remoto.clientes),
+      limpezasContas: mesclarLimpezas(local.limpezasContas, remoto.limpezasContas),
       limpezaVendasInicialFeita: !!(local.limpezaVendasInicialFeita || remoto.limpezaVendasInicialFeita),
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
@@ -1329,6 +1383,6 @@
     validarNovoConvite, transicaoUsuarioValida,
     interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
-    chaveCliente, mesclarClientes,
+    chaveCliente, mesclarClientes, limparConta, mesclarLimpezas,
   };
 });

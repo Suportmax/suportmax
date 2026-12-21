@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 const pasta = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arquivos = [
   'index.html', 'styles.css', 'app.js', 'logic.js',
-  'manifest.webmanifest', 'img/fotos.js', 'img/logo.svg'
+  'manifest.webmanifest', 'img/fotos.js', 'img/logo.svg',
+  'vendor/supabase.js', 'vendor/qrcode.min.js'
 ];
 
 const hash = createHash('sha256');

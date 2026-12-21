@@ -32,6 +32,14 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos
   parciais/mistos até zerar o saldo.
+- **🧹 Limpar conta (balcão e mesa):** botão visível na tela da conta
+  apaga todos os itens de uma vez (sem clicar no − item a item) e libera
+  o balcão/mesa, perguntando **duas vezes** antes (a primeira mostra
+  cliente, itens e total; a segunda reforça que não dá para desfazer).
+  Cada limpeza fica registrada num **log** (quem limpou, quando, onde,
+  cliente, itens e total) sincronizado entre aparelhos; só o
+  Administrador vê o histórico, no Relatório. Estoque não muda ao
+  limpar: ele só baixa quando a venda fecha.
 - **📦 Produtos:** catálogo inicial com 60 produtos (duplicados limpos) do que uma
   distribuidora em Lauro de Freitas vende — cervejas (lata, long neck,
   garrafa 600ml, litrão, latão), refrigerantes, água e sucos, energéticos,
@@ -124,6 +132,13 @@ aparelho; em Config dá para baixar e restaurar backup em JSON.
   reduzidas e embutidas como dataURL para não depender de link externo
 - `tests/logic.test.mjs` — testes da lógica, do catálogo e do merge
   (`node tests/logic.test.mjs`)
+- `vendor/supabase.js` — biblioteca oficial @supabase/supabase-js
+  2.120.1 (UMD) **embutida no sistema**, sem CDN externo (o CDN já
+  falhou no aparelho do dono e impedia entrar/sincronizar). Para
+  atualizar: baixar `dist/umd/supabase.js` da versão nova do pacote npm
+  e substituir o arquivo, depois gerar a versão.
+- `vendor/qrcode.min.js` — qrcode 1.5.3 empacotado (bundle do
+  `lib/browser`) também embutido; o caminho antigo do CDN retornava 404.
 
 ## Fontes das fotos dos produtos
 

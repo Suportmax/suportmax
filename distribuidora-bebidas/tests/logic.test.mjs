@@ -794,4 +794,68 @@ teste('erro de RPC vira mensagem em português com próximo passo', () => {
 });
 
 
+teste('limpar conta apaga só aquela conta, gera log e não mexe em estoque nem vendas', () => {
+  const estado = {
+    config: { taxaServicoPercentual: 10 },
+    produtos: [{ id: 'p1', nome: 'Cerveja lata', estoque: 100 }],
+    balcoes: {
+      1: { nome: 'João', itens: [L.criarItem(cerveja, 'unidade', 2)] },
+      2: { nome: 'Maria', itens: [L.criarItem(agua, 'unidade', 1)] },
+    },
+    mesas: { 3: { nome: 'Pedro', itens: [L.criarItem(cerveja, 'caixa', 1)] } },
+    vendas: [{ id: 'v1', total: 600 }],
+    limpezasContas: [],
+  };
+  const r = L.limparConta(estado, {
+    origem: 'balcao', numero: 1, id: 'log1', agoraISO: '2026-12-21T12:00:00.000Z',
+    usuarioNome: 'Ana', usuarioEmail: 'ana@exemplo.com', papel: 'garcom',
+  });
+  assert.equal(r.estado.balcoes[1], undefined);
+  assert.ok(r.estado.balcoes[2], 'outra comanda intacta');
+  assert.ok(r.estado.mesas[3], 'mesa intacta');
+  assert.equal(r.estado.produtos[0].estoque, 100, 'estoque não muda ao limpar');
+  assert.equal(r.estado.vendas.length, 1, 'vendas intactas');
+  assert.equal(r.log.cliente, 'João');
+  assert.equal(r.log.total, 1200);
+  assert.equal(r.log.quantidadeItens, 2);
+  assert.equal(r.log.itens.length, 1);
+  assert.equal(r.log.usuarioNome, 'Ana');
+  assert.equal(r.log.usuarioEmail, 'ana@exemplo.com');
+  assert.equal(r.log.papel, 'garcom');
+  assert.equal(r.log.em, '2026-12-21T12:00:00.000Z');
+  assert.equal(r.estado.limpezasContas.length, 1);
+  assert.ok(estado.balcoes[1], 'estado original não é mutado (cancelar mantém tudo)');
+
+  const mesa = L.limparConta(r.estado, { origem: 'mesa', numero: 3, id: 'log2' });
+  assert.equal(mesa.estado.mesas[3], undefined);
+  assert.equal(mesa.log.total, 7920, 'mesa inclui taxa de serviço no total do log');
+  assert.equal(mesa.estado.limpezasContas.length, 2);
+  assert.equal(mesa.estado.limpezasContas[0].id, 'log2', 'log mais recente primeiro');
+
+  const nada = L.limparConta(mesa.estado, { origem: 'mesa', numero: 99 });
+  assert.equal(nada.log, null);
+});
+
+teste('papéis: garçom/caixa/admin limpam conta, consulta e estoque não', () => {
+  assert.ok(L.pode('admin', 'limparConta'));
+  assert.ok(L.pode('caixa', 'limparConta'));
+  assert.ok(L.pode('garcom', 'limparConta'));
+  assert.ok(!L.pode('consulta', 'limparConta'));
+  assert.ok(!L.pode('estoque', 'limparConta'));
+});
+
+teste('merge do log de limpezas une sem duplicar', () => {
+  const a = [{ id: 'l1', em: '2026-12-21T10:00:00.000Z' }, { id: 'l2', em: '2026-12-21T11:00:00.000Z' }];
+  const b = [{ id: 'l2', em: '2026-12-21T11:00:00.000Z' }, { id: 'l3', em: '2026-12-21T09:00:00.000Z' }];
+  const unido = L.mesclarLimpezas(a, b);
+  assert.deepEqual(unido.map(x => x.id), ['l2', 'l1', 'l3']);
+  const base = {
+    config: {}, produtos: [{ id: 'p1' }], mesas: {}, balcoes: {}, vendas: [],
+    atualizadoEm: '2026-12-21T10:00:00.000Z', limpezasContas: a,
+  };
+  const outro = { ...base, atualizadoEm: '2026-12-21T11:00:00.000Z', limpezasContas: b };
+  assert.deepEqual(L.mesclarEstados(base, outro).limpezasContas.map(x => x.id), ['l2', 'l1', 'l3']);
+});
+
+
 console.log(`\n${passaram} testes passaram.`);

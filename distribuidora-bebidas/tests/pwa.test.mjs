@@ -27,7 +27,7 @@ teste('versão do versao.js é a mesma do service worker', () => {
 
 teste('service worker guarda o app e nunca cacheia Supabase/dados', () => {
   const sw = ler('sw.js');
-  for (const arquivo of ['index.html', 'app.js', 'logic.js', 'styles.css', 'versao.js', 'img/fotos.js', 'img/logo.svg']) {
+  for (const arquivo of ['index.html', 'app.js', 'logic.js', 'styles.css', 'versao.js', 'img/fotos.js', 'img/logo.svg', 'vendor/supabase.js', 'vendor/qrcode.min.js']) {
     assert.ok(sw.includes("'" + arquivo + "'"), arquivo + ' no cache do app');
   }
   assert.ok(!sw.includes('supabase.co'), 'sem cache de Supabase/Auth/dados');
@@ -51,6 +51,17 @@ teste('app registra o service worker e recarrega uma vez, sem loop', () => {
   assert.ok(app.includes('telaCritica'), 'não recarrega no meio do fechamento');
   assert.ok(app.includes('verificarAtualizacaoAgora'));
   assert.ok(app.includes('VERSAO_SISTEMA'));
+});
+
+
+teste('bibliotecas embutidas no sistema, sem CDN externo', () => {
+  const html = ler('index.html');
+  assert.ok(html.includes('src="vendor/supabase.js"'));
+  assert.ok(html.includes('src="vendor/qrcode.min.js"'));
+  assert.ok(!html.includes('cdn.jsdelivr'), 'sem CDN externo na página');
+  assert.ok(!ler('sw.js').includes('cdn.jsdelivr'), 'sem CDN externo no service worker');
+  assert.ok(ler('vendor/supabase.js').length > 100000, 'supabase-js vendorizado');
+  assert.ok(ler('vendor/qrcode.min.js').length > 10000, 'qrcode vendorizado');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

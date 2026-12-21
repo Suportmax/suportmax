@@ -237,12 +237,12 @@ begin
   atual := coalesce(atual, '{}'::jsonb);
   if m.papel <> 'admin' and atual <> '{}'::jsonb then
     permitidas := case m.papel
-      when 'garcom' then array['mesas','balcoes','clientes','apagados','atualizadoEm','catalogoVersao']
+      when 'garcom' then array['mesas','balcoes','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao']
       when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
-      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
+      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
       else array[]::text[]
     end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes'] loop
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
           if exists (
@@ -487,6 +487,7 @@ function estadoPadrao() {
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
     clientes: [],    // seção antiga mantida só p/ compatibilidade de sincronização (não é mais mostrada nem alimentada)
+    limpezasContas: [], // log de contas limpas: { id, em, origem, numero, cliente, itens, total, usuarioNome, usuarioEmail, papel }
     caixaDias: {},   // 'AAAA-MM-DD' -> { abertura, movimentos:[{id,tipo,valor,obs,em}], contado, fechadoEm, atualizadoEm }
     atualizadoEm: new Date().toISOString(),
   };
@@ -503,6 +504,7 @@ function migrarEstado(dados) {
   dados.vendas = dados.vendas || [];
   dados.caixaDias = dados.caixaDias || {};
   dados.clientes = dados.clientes || [];
+  dados.limpezasContas = Array.isArray(dados.limpezasContas) ? dados.limpezasContas : [];
   dados.apagados = dados.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
@@ -906,6 +908,8 @@ function toast(msg) {
 /* Status com espaço fixo de 2 linhas: alternar salvando/sincronizado/
    offline não muda a altura do cabeçalho nem empurra a tela. */
 function definirStatusSync(linha1, linha2, aoClicar) {
+  const status = document.getElementById('statusSync');
+  if (!status) return;
   status.innerHTML = '<span class="statusLinha">' + linha1 + '</span>' +
     '<span class="statusLinha statusSub">' + (linha2 || '&nbsp;') + '</span>';
   status.style.cursor = aoClicar ? 'pointer' : '';
@@ -985,7 +989,7 @@ function ligarBotoesConta(ids, aoConectar) {
   });
   const entrar = document.getElementById(ids.entrar);
   if (entrar) entrar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email, senha } = lerLogin();
     if (!email || !senha) { avisoConta('Informe e-mail e senha.'); toast('Informe e-mail e senha.'); return; }
     entrar.disabled = true; entrar.textContent = 'Entrando…';
@@ -1002,7 +1006,7 @@ function ligarBotoesConta(ids, aoConectar) {
   };
   const criar = document.getElementById(ids.criar);
   if (criar) criar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email, senha } = lerLogin();
     if (!email || !senha) { avisoConta('Informe e-mail e uma senha para criar a conta.'); toast('Informe e-mail e uma senha para criar a conta.'); return; }
     if (senha.length < 6) { avisoConta('A senha precisa ter pelo menos 6 caracteres.'); toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
@@ -1026,7 +1030,7 @@ function ligarBotoesConta(ids, aoConectar) {
   };
   const reenviar = document.getElementById(ids.reenviar);
   if (reenviar) reenviar.onclick = async () => {
-    if (!supabaseClient) { toast('Supabase não carregou. Verifique a internet e tente de novo.'); return; }
+    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email } = lerLogin();
     if (!email) { avisoConta('Informe o e-mail da conta.'); toast('Informe o e-mail da conta.'); return; }
     reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
@@ -1062,7 +1066,7 @@ function abrirAcesso(modo) {
 
 function confirmar(titulo, texto, textoBotao) {
   return new Promise(resolve => {
-    abrirModal(titulo, `<p>${esc(texto)}</p>
+    abrirModal(titulo, `<p>${esc(texto).replace(/\n/g, '<br>')}</p>
       <div class="linha-flex">
         <button class="btn claro cresce" id="confNao">Voltar</button>
         <button class="btn primario cresce" id="confSim">${esc(textoBotao || 'Confirmar')}</button>
@@ -1370,6 +1374,50 @@ function htmlSeletorBalcoes() {
       </button>`;
     }).join('') + '</div>';
 }
+/* Limpar conta aberta (balcão/mesa): apaga os itens de uma vez, sem
+   clicar no − item a item. Pergunta DUAS vezes e guarda log de quem
+   limpou (Relatório, só Administrador). Estoque não muda: só baixa
+   quando a venda fecha. */
+async function limparContaComConfirmacao(origem, numero, aoLimpar) {
+  if (!exigir('limparConta', 'Seu acesso (' + L.nomePapel(papelAtual()) + ') não limpa conta.')) return;
+  const colecao = origem === 'mesa' ? estado.mesas : estado.balcoes;
+  const conta = colecao[numero];
+  if (!conta) return;
+  const rotulo = (origem === 'mesa' ? 'Mesa ' : 'Balcão ') + numero;
+  const cliente = (conta.nome || '').trim();
+  const taxa = origem === 'mesa' ? estado.config.taxaServicoPercentual : 0;
+  const total = L.calcularConta(conta.itens, { taxaServicoPercentual: taxa }).total;
+  const linhasItens = conta.itens.length
+    ? conta.itens.map(i => '• ' + i.quantidade + '× ' + i.nome + ' (' + L.rotuloTipoItem(i, true) + ') — ' + reais(L.totalItem(i))).join('\n')
+    : '(nenhum item lançado)';
+  const primeira = await confirmar('🧹 Limpar ' + rotulo + '?',
+    rotulo + (cliente ? ' · cliente: ' + cliente : ' · sem nome') + '\n' +
+    linhasItens + '\nTotal que será apagado: ' + reais(total) +
+    '\n\nAs outras contas não são afetadas e o estoque não muda.',
+    'Sim, limpar');
+  if (!primeira) return;
+  const segunda = await confirmar('⚠️ Tem certeza mesmo?',
+    'Os itens do ' + rotulo + (cliente ? ' (' + cliente + ')' : '') + ' (' + reais(total) +
+    ') serão apagados de vez, sem gerar venda. Não dá para desfazer.\n\nFica registrado no log quem limpou.',
+    'Limpar de vez');
+  if (!segunda) return;
+  const resultado = L.limparConta(estado, {
+    origem, numero, id: uid(),
+    usuarioNome: (acesso && acesso.nome) || '',
+    usuarioEmail: usuario ? (usuario.email || '') : '',
+    papel: papelAtual(),
+  });
+  if (!resultado.log) return;
+  estado = resultado.estado;
+  salvar();
+  fecharModal();
+  if (aoLimpar) aoLimpar();
+  toast('🧹 ' + rotulo + ' limpo. Ficou registrado no log.');
+}
+function htmlBotaoLimparConta(id) {
+  return pode('limparConta')
+    ? '<button class="btn perigo bloco" id="' + id + '" style="margin-top:8px">🧹 Limpar conta</button>' : '';
+}
 function abrirContaBalcaoModal() {
   const n = balcaoSelecionado;
   const comanda = comandaBalcao(n);
@@ -1379,7 +1427,7 @@ function abrirContaBalcaoModal() {
     <div id="itensBalcaoModal">${htmlItens(comanda.itens, 'balcaoModal')}</div>
     <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
     <button class="btn verdeBtn bloco" id="finalizarBalcaoModal" ${comanda.itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
-    ${comanda.itens.length ? '<button class="btn claro bloco" id="limparBalcaoModal" style="margin-top:8px">Limpar comanda</button>' : ''}`);
+    ${comanda.itens.length ? htmlBotaoLimparConta('limparBalcaoModal') : ''}`);
   document.getElementById('trocarNomeBalcaoModal').onclick = () =>
     trocarNomeConta(comanda, 'Balcão ' + n, () => { renderBalcao(); abrirContaBalcaoModal(); });
   ligarItens(document.getElementById('itensBalcaoModal'), () => comanda.itens,
@@ -1390,11 +1438,7 @@ function abrirContaBalcaoModal() {
     aoConcluir: () => { delete estado.balcoes[n]; },
   });
   const limpar = document.getElementById('limparBalcaoModal');
-  if (limpar) limpar.onclick = async () => {
-    if (await confirmar('Limpar Balcão ' + n, 'Apagar os itens lançados nesta comanda? As outras comandas não são afetadas.', 'Limpar')) {
-      delete estado.balcoes[n]; salvar(); fecharModal(); renderBalcao();
-    }
-  };
+  if (limpar) limpar.onclick = () => limparContaComConfirmacao('balcao', n, renderBalcao);
 }
 function abrirContaMesaModal(n) {
   const mesa = estado.mesas[n];
@@ -1411,7 +1455,7 @@ function abrirContaMesaModal(n) {
     <button class="btn verdeBtn bloco" id="fecharMesaModal" ${mesa.itens.length ? '' : 'disabled'}>💰 Fechar conta</button>
     <div class="linha-flex" style="margin-top:8px">
       <button class="btn claro cresce" id="transferirMesaModal">↔️ Transferir</button>
-      <button class="btn perigo cresce" id="cancelarMesaModal">Cancelar mesa</button>
+      <button class="btn perigo cresce" id="cancelarMesaModal">🧹 Limpar conta</button>
     </div>`);
   document.getElementById('trocarNomeMesaModal').onclick = () =>
     trocarNomeConta(mesa, 'Mesa ' + n, () => { renderMesas(); abrirContaMesaModal(n); });
@@ -1424,11 +1468,8 @@ function abrirContaMesaModal(n) {
     observacao: mesa.observacao,
     aoConcluir: () => { delete estado.mesas[n]; mesaAbertaDetalhe = null; },
   });
-  document.getElementById('cancelarMesaModal').onclick = async () => {
-    if (await confirmar('Cancelar Mesa ' + n, 'Cancelar a mesa e apagar os itens lançados, sem gerar venda?', 'Cancelar mesa')) {
-      delete estado.mesas[n]; mesaAbertaDetalhe = null; salvar(); fecharModal(); renderMesas(); toast('Mesa ' + n + ' cancelada.');
-    }
-  };
+  document.getElementById('cancelarMesaModal').onclick = () =>
+    limparContaComConfirmacao('mesa', n, () => { mesaAbertaDetalhe = null; renderMesas(); });
   document.getElementById('transferirMesaModal').onclick = () => {
     const livres = numerosMesas().filter(x => x !== n && !estado.mesas[x]);
     if (!livres.length) { toast('Não há mesa livre para transferir.'); return; }
@@ -1461,6 +1502,7 @@ function renderBalcao() {
         <p class="muted introTela">Cada cliente tem sua comanda separada, igual às mesas. Toque no produto para lançar no <strong>Balcão ${n}</strong>.</p>
         ${htmlSeletorBalcoes()}
         ${htmlFaixaCliente('Balcão ' + n, comanda.nome, 'trocarNomeBalcao')}
+        ${itens.length ? htmlBotaoLimparConta('limparBalcaoTopo') : ''}
         ${estado.config.controlarEstoque && produtosAtivos().some(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p))
           ? `<p class="alertaEstoqueFaixa">⚠️ ${produtosAtivos().filter(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p)).length} produto(s) com estoque baixo ou zerado${pode('produtos') ? ' — veja em 📦 Produtos' : ''}.</p>` : ''}
         <div class="ferramentasProdutos">
@@ -1478,7 +1520,7 @@ function renderBalcao() {
         <div id="itensBalcao">${htmlItens(itens, 'balcao')}</div>
         <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
         <button class="btn verdeBtn bloco" id="finalizarBalcao" ${itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
-        ${itens.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar comanda</button>' : ''}
+        ${itens.length ? htmlBotaoLimparConta('limparBalcao') : ''}
       </div>
     </div>
     ${htmlBarraConta(conta.total, qtdItens, '💰 Finalizar Balcão ' + n, 'finalizarBalcaoBarra', 'resumoBalcaoBarra', rotuloContaCliente('Balcão ' + n, comanda.nome))}`;
@@ -1514,12 +1556,10 @@ function renderBalcao() {
   if (finBarra) finBarra.onclick = abrirFinalizarBalcao;
   document.getElementById('resumoBalcaoBarra').onclick = abrirContaBalcaoModal;
   ligarAlternarVisao(el, atualizarGradeBalcao);
-  const limpar = document.getElementById('limparBalcao');
-  if (limpar) limpar.onclick = async () => {
-    if (await confirmar('Limpar Balcão ' + n, 'Apagar os itens lançados nesta comanda? As outras comandas não são afetadas.', 'Limpar')) {
-      delete estado.balcoes[n]; salvar(); renderBalcao();
-    }
-  };
+  for (const idLimpar of ['limparBalcao', 'limparBalcaoTopo']) {
+    const limpar = document.getElementById(idLimpar);
+    if (limpar) limpar.onclick = () => limparContaComConfirmacao('balcao', n, renderBalcao);
+  }
 }
 function ligarGradeBalcao() {
   ligarControlesGrade('gradeBalcao', 'balcao', () => itensBalcaoAtual(),
@@ -1613,6 +1653,7 @@ function renderMesaDetalhe(el, n) {
       <div class="cartao">
         <h2>🍻 ${esc(rotuloContaCliente('Mesa ' + n, mesa.nome))}</h2>
         ${htmlFaixaCliente('Mesa ' + n, mesa.nome, 'trocarNomeMesa')}
+        ${mesa.itens.length ? htmlBotaoLimparConta('limparMesaTopo') : ''}
         <p class="muted introTela">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
         <div class="ferramentasProdutos">
           <div class="linhaBusca">
@@ -1635,7 +1676,7 @@ function renderMesaDetalhe(el, n) {
         <button class="btn verdeBtn bloco" id="fecharMesa" ${mesa.itens.length ? '' : 'disabled'}>💰 Fechar conta</button>
         <div class="linha-flex" style="margin-top:8px">
           <button class="btn claro cresce" id="transferirMesa">↔️ Transferir</button>
-          <button class="btn perigo cresce" id="cancelarMesa">Cancelar mesa</button>
+          <button class="btn perigo cresce" id="cancelarMesa">🧹 Limpar conta</button>
         </div>
       </div>
     </div>
@@ -1667,11 +1708,11 @@ function renderMesaDetalhe(el, n) {
   });
   document.getElementById('fecharMesaBarra').onclick = () => document.getElementById('fecharMesa').click();
   document.getElementById('resumoMesaBarra').onclick = () => abrirContaMesaModal(n);
-  document.getElementById('cancelarMesa').onclick = async () => {
-    if (await confirmar('Cancelar Mesa ' + n, 'Cancelar a mesa e apagar os itens lançados, sem gerar venda?', 'Cancelar mesa')) {
-      delete estado.mesas[n]; mesaAbertaDetalhe = null; salvar(); renderMesas(); toast('Mesa ' + n + ' cancelada.');
-    }
-  };
+  document.getElementById('cancelarMesa').onclick = () =>
+    limparContaComConfirmacao('mesa', n, () => { mesaAbertaDetalhe = null; renderMesas(); });
+  const limparTopo = document.getElementById('limparMesaTopo');
+  if (limparTopo) limparTopo.onclick = () =>
+    limparContaComConfirmacao('mesa', n, () => { mesaAbertaDetalhe = null; renderMesas(); });
   document.getElementById('transferirMesa').onclick = () => {
     const livres = numerosMesas().filter(x => x !== n && !estado.mesas[x]);
     if (!livres.length) { toast('Não há mesa livre para transferir.'); return; }
@@ -2387,6 +2428,26 @@ function ligarCaixaDia(data) {
   };
 }
 
+/* Histórico de contas limpas: só o Administrador vê, no Relatório. */
+function htmlHistoricoLimpezas() {
+  const logs = (estado.limpezasContas || []).slice(0, 30);
+  if (!logs.length) return '';
+  const quem = log => {
+    const nome = (log.usuarioNome || '').trim();
+    const email = (log.usuarioEmail || '').trim();
+    const base = nome && email ? nome + ' (' + email + ')' : (nome || email || 'neste aparelho');
+    return base + (log.papel ? ' · ' + L.nomePapel(log.papel) : '');
+  };
+  return `<div class="cartao"><h3>🧹 Contas limpas (log)</h3>
+    <p class="muted">Quem limpou conta do balcão/mesa, quando e quanto era. Só você, Administrador, vê esta lista.</p>
+    ${logs.map(log => `<div class="relLinha">
+      <div class="linha-flex"><span class="cresce"><strong>${log.origem === 'mesa' ? '🍻 Mesa ' + log.numero : '🛎️ Balcão ' + log.numero}</strong>${log.cliente ? ' · ' + esc(log.cliente) : ''}
+        <br><span class="muted">${esc(new Date(log.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))} · ${log.quantidadeItens || 0} item(ns) · limpou: ${esc(quem(log))}</span>
+        ${log.itens && log.itens.length ? '<br><span class="muted">' + esc(log.itens.map(i => i.quantidade + '× ' + i.nome).join(', ')) + '</span>' : ''}</span>
+      <strong>${reais(log.total || 0)}</strong></div>
+    </div>`).join('')}
+  </div>`;
+}
 function renderCaixa() {
   const el = document.getElementById('tela-caixa');
   if (!pode('relatorio')) { telaSemAcesso(el); return; }
@@ -2478,7 +2539,8 @@ function renderCaixa() {
           <strong>${reais(v.total)}</strong><span class="muted">›</span>
         </button>`).join('') : ''}
     </div>
-    ${pode('caixaDia') ? htmlCaixaDia(data) : ''}`;
+    ${pode('caixaDia') ? htmlCaixaDia(data) : ''}
+    ${papelAtual() === 'admin' ? htmlHistoricoLimpezas() : ''}`;
 
   const btnRelLimpar = document.getElementById('relLimparVendas');
   if (btnRelLimpar) btnRelLimpar.onclick = limparVendasComConfirmacao;
