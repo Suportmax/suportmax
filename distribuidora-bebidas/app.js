@@ -123,7 +123,10 @@ declare
   m public.bebidas_membros;
   e public.bebidas_empresas;
 begin
-  if auth.uid() is null then return null; end if;
+  -- Sem sessao no banco: responde "sem empresa" (nunca null, que o
+  -- sistema antigo lia como erro). Nao concede nada: criar empresa
+  -- continua exigindo auth.uid() em bebidas_criar_empresa.
+  if auth.uid() is null then return jsonb_build_object('temEmpresa', false); end if;
   m := public.bebidas_meu_membro();
   if m is null then return jsonb_build_object('temEmpresa', false); end if;
   select * into e from public.bebidas_empresas where id = m.empresa_id;
@@ -444,7 +447,11 @@ begin
 exception when others then
   null; -- sem Realtime, o sistema sincroniza pelo relógio de 25s
 end;
-$$;`;
+$$;
+
+-- Avisa o PostgREST para reler as funcoes ja (sem isto ele pode
+-- continuar servindo a versao antiga em cache apos o Run).
+notify pgrst, 'reload schema';`;
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -731,9 +738,10 @@ async function carregarAcesso() {
   try {
     const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
     if (error) throw error;
-    const interpretado = L.interpretarMeuAcesso(data);
+    const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
     if (interpretado.tipo === 'invalido') {
-      throw new Error('resposta inesperada da função bebidas_meu_acesso (versão antiga no banco?)');
+      throw new Error('resposta inesperada da função bebidas_meu_acesso (versão antiga no banco? ' +
+        'Recebi: ' + (interpretado.diagnostico || 'resposta desconhecida') + ')');
     }
     sqlEquipePendente = false;
     acessoErro = '';
@@ -872,8 +880,8 @@ async function carregarAcessoLeve() {
   if (acesso.modo !== 'equipe' && acesso.modo !== 'sem-empresa') return;
   try {
     const { data, error } = await supabaseClient.rpc('bebidas_meu_acesso');
-    if (error || !data) return; // mantém a seção como está, nunca some
-    const interpretado = L.interpretarMeuAcesso(data);
+    if (error) return; // mantém a seção como está, nunca some
+    const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
     if (interpretado.tipo !== 'equipe') return;
     acessoErro = '';
     const antes = acesso.papel + '/' + acesso.status + '/' + acesso.modo;
@@ -2724,9 +2732,10 @@ function ligarUsuarios() {
       const { data, error } = await supabaseClient.rpc('bebidas_criar_empresa',
         { p_nome: estado.config.nomeEmpresa || NOME_PADRAO });
       if (error) throw error;
-      const interpretado = L.interpretarMeuAcesso(data);
+      const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
       if (interpretado.tipo !== 'equipe') {
-        throw new Error('resposta inesperada da função bebidas_criar_empresa (versão antiga no banco?)');
+        throw new Error('resposta inesperada da função bebidas_criar_empresa (versão antiga no banco? ' +
+          'Recebi: ' + (interpretado.diagnostico || interpretado.tipo) + ')');
       }
       acesso = interpretado.acesso; acessoErro = '';
       try {
@@ -2758,9 +2767,10 @@ function ligarUsuarios() {
       const { data, error } = await supabaseClient.rpc('bebidas_aceitar_convite',
         { p_codigo: codigo, p_nome: nome });
       if (error) throw error;
-      const interpretado = L.interpretarMeuAcesso(data);
+      const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
       if (interpretado.tipo !== 'equipe') {
-        throw new Error('resposta inesperada da função bebidas_aceitar_convite (versão antiga no banco?)');
+        throw new Error('resposta inesperada da função bebidas_aceitar_convite (versão antiga no banco? ' +
+          'Recebi: ' + (interpretado.diagnostico || interpretado.tipo) + ')');
       }
       acesso = interpretado.acesso; acessoErro = '';
       try {

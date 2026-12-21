@@ -330,7 +330,11 @@ declare
   m public.bebidas_membros;
   e public.bebidas_empresas;
 begin
-  if auth.uid() is null then return null; end if;
+  -- Sem sessão no banco: responde "sem empresa" (nunca null, que o
+  -- sistema lia como erro e escondia o botão Ativar equipe). Não
+  -- concede nada: bebidas_criar_empresa continua exigindo auth.uid()
+  -- e recusando quem já tem vínculo ativo.
+  if auth.uid() is null then return jsonb_build_object('temEmpresa', false); end if;
   m := public.bebidas_meu_membro();
   if m is null then return jsonb_build_object('temEmpresa', false); end if;
   select * into e from public.bebidas_empresas where id = m.empresa_id;
@@ -652,3 +656,8 @@ exception when others then
   null; -- sem Realtime, o sistema sincroniza pelo relógio de 25s
 end;
 $$;
+
+-- Avisa o PostgREST para reler as funções já: sem isto ele pode
+-- continuar servindo a versão antiga em cache depois do Run
+-- (foi a suspeita do erro "resposta inesperada" em 2026-12-21).
+notify pgrst, 'reload schema';

@@ -744,11 +744,73 @@ teste('interpretarMeuAcesso valida a resposta do banco', () => {
   assert.equal(equipe.tipo, 'equipe');
   assert.equal(equipe.acesso.modo, 'equipe');
   assert.equal(equipe.acesso.papel, 'admin');
-  // Resposta de função antiga/estranha não vira "sem empresa" nem some.
-  assert.equal(L.interpretarMeuAcesso(null).tipo, 'invalido');
-  assert.equal(L.interpretarMeuAcesso('uuid-antigo').tipo, 'invalido');
-  assert.equal(L.interpretarMeuAcesso({ temEmpresa: true, papel: 'dono', status: 'ativo', empresaId: 'e1' }).tipo, 'invalido');
   assert.equal(L.interpretarMeuAcesso([{ temEmpresa: false }]).tipo, 'sem-empresa');
+});
+
+teste('interpretarMeuAcesso: vazio logado vira sem-empresa (botão Ativar aparece)', () => {
+  // Bug 2026-12-21: dono logado, membros/empresas vazios, função antiga
+  // (ou auth.uid() nulo no banco) devolvendo null/lista vazia escondia o
+  // botão 👑 Ativar equipe atrás de "resposta inesperada".
+  for (const vazio of [null, undefined, [], [null], {}, '', 'null', false]) {
+    assert.equal(L.interpretarMeuAcesso(vazio, { logado: true }).tipo, 'sem-empresa', JSON.stringify(vazio));
+  }
+  // Deslogado continua inválido: sem sessão não se mostra ativar.
+  assert.equal(L.interpretarMeuAcesso(null, { logado: false }).tipo, 'invalido');
+  assert.equal(L.interpretarMeuAcesso([], { logado: false }).tipo, 'invalido');
+});
+
+teste('interpretarMeuAcesso aceita formas antigas da função', () => {
+  // snake_case + papel legado 'dono' + empresa_nome
+  const snake = L.interpretarMeuAcesso({ tem_empresa: true, papel: 'dono', status: 'ativo', empresa_id: 'e1', empresa_nome: 'Império' });
+  assert.equal(snake.tipo, 'equipe');
+  assert.equal(snake.acesso.papel, 'admin');
+  assert.equal(snake.acesso.empresaId, 'e1');
+  assert.equal(snake.acesso.empresaNome, 'Império');
+  // Linha de membro sem temEmpresa (empresa_id/papel/status)
+  const membro = L.interpretarMeuAcesso({ empresa_id: 'e2', user_id: 'u1', papel: 'garçom', status: 'pendente', email: 'a@b.com' });
+  assert.equal(membro.tipo, 'equipe');
+  assert.equal(membro.acesso.papel, 'garcom');
+  assert.equal(membro.acesso.status, 'pendente');
+  // JSON em texto e duplamente codificado
+  assert.equal(L.interpretarMeuAcesso('{"temEmpresa":false}').tipo, 'sem-empresa');
+  assert.equal(L.interpretarMeuAcesso(JSON.stringify(JSON.stringify({ temEmpresa: false }))).tipo, 'sem-empresa');
+  const textoEquipe = L.interpretarMeuAcesso('[{"tem_empresa":"true","papel":"Administrador","ativo":true,"empresa_id":"e3"}]');
+  assert.equal(textoEquipe.tipo, 'equipe');
+  assert.equal(textoEquipe.acesso.papel, 'admin');
+  assert.equal(textoEquipe.acesso.status, 'ativo');
+  // temEmpresa como texto/número; status booleano e aliases
+  assert.equal(L.interpretarMeuAcesso({ tem_empresa: 'false' }).tipo, 'sem-empresa');
+  assert.equal(L.interpretarMeuAcesso({ temEmpresa: 0 }).tipo, 'sem-empresa');
+  const inativo = L.interpretarMeuAcesso({ temEmpresa: true, papel: 'caixa', ativo: false, empresaId: 'e1' });
+  assert.equal(inativo.acesso.status, 'desativado');
+  const statusBool = L.interpretarMeuAcesso({ temEmpresa: true, papel: 'estoque', status: true, empresaId: 'e1' });
+  assert.equal(statusBool.acesso.status, 'ativo');
+  const aguardando = L.interpretarMeuAcesso({ temEmpresa: true, papel: 'atendente', status: 'aguardando', empresaId: 'e1' });
+  assert.equal(aguardando.acesso.papel, 'garcom');
+  assert.equal(aguardando.acesso.status, 'pendente');
+});
+
+teste('interpretarMeuAcesso continua recusando resposta desconhecida, com diagnóstico seguro', () => {
+  for (const estranho of [
+    'uuid-antigo', 42, true,
+    { temEmpresa: 'talvez' },
+    { temEmpresa: true, papel: 'superuser', status: 'ativo', empresaId: 'e1' },
+    { temEmpresa: true, papel: 'admin', status: '???', empresaId: 'e1' },
+    { temEmpresa: true, papel: 'admin', status: 'ativo' }, // sem empresaId
+    { papel: 'admin', status: 'ativo' }, // sem empresa nenhuma
+    { foo: 'bar' },
+  ]) {
+    const r = L.interpretarMeuAcesso(estranho, { logado: true });
+    assert.equal(r.tipo, 'invalido', JSON.stringify(estranho));
+    assert.ok(r.diagnostico, 'diagnóstico presente');
+  }
+  // Diagnóstico: só campos + papel/status, nunca e-mail/nome/id.
+  const r = L.interpretarMeuAcesso({ temEmpresa: true, papel: 'superuser', status: 'ativo', empresaId: 'e-secreto', email: 'dono@exemplo.com', nome: 'Fulano' });
+  assert.ok(r.diagnostico.includes('papel=superuser'));
+  assert.ok(r.diagnostico.includes('temEmpresa'));
+  assert.ok(!r.diagnostico.includes('dono@exemplo.com'));
+  assert.ok(!r.diagnostico.includes('Fulano'));
+  assert.ok(!r.diagnostico.includes('e-secreto'));
 });
 
 teste('erro de RPC vira mensagem em português com próximo passo', () => {

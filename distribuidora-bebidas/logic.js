@@ -83,24 +83,113 @@
     return '';
   }
 
-  /* Resposta de bebidas_meu_acesso: nunca confiar cegamente. Resposta
-     vazia/estranha (função antiga no banco, por exemplo) vira 'invalido'
-     para a tela mostrar erro com "tentar de novo" — nunca sumir. */
-  function interpretarMeuAcesso(data) {
-    const d = Array.isArray(data) ? data[0] : data;
-    if (!d || typeof d !== 'object' || typeof d.temEmpresa !== 'boolean') {
-      return { tipo: 'invalido' };
+  /* Resposta de bebidas_meu_acesso: nunca confiar cegamente, mas tolerar
+     as formas que versões antigas da função já devolveram (null/lista
+     vazia quando ainda não há empresa, chaves snake_case, JSON em texto,
+     papel 'dono', status como booleano 'ativo'). Sem isso, o dono logado
+     e ainda sem empresa caía em "resposta inesperada" e o botão
+     👑 Ativar equipe nunca aparecia (2026-12-21).
+     Segurança: 'sem-empresa' NÃO concede acesso nenhum — só mostra o
+     botão de ativar; quem cria a empresa é bebidas_criar_empresa no
+     banco, que confere auth.uid() e vínculo ativo antes de gravar.
+     Resposta realmente desconhecida continua 'invalido', com um
+     diagnóstico seguro (só tipo, nomes dos campos e papel/status) para
+     a foto da tela dizer o que o banco devolveu. */
+  const PAPEL_ALIASES = {
+    admin: 'admin', administrador: 'admin', dono: 'admin',
+    proprietario: 'admin', caixa: 'caixa', garcom: 'garcom',
+    atendente: 'garcom', estoque: 'estoque', consulta: 'consulta',
+  };
+  const STATUS_ALIASES = {
+    ativo: 'ativo', active: 'ativo', aprovado: 'ativo', approved: 'ativo',
+    pendente: 'pendente', pending: 'pendente', aguardando: 'pendente',
+    desativado: 'desativado', inativo: 'desativado', inactive: 'desativado',
+    disabled: 'desativado', bloqueado: 'desativado',
+  };
+  function normalizarTextoAcesso(valor) {
+    return String(valor == null ? '' : valor).trim().toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+  function booleanoAcesso(valor) {
+    if (typeof valor === 'boolean') return valor;
+    if (valor === 1 || valor === '1') return true;
+    if (valor === 0 || valor === '0') return false;
+    const t = normalizarTextoAcesso(valor);
+    if (t === 'true' || t === 'sim') return true;
+    if (t === 'false' || t === 'nao') return false;
+    return null;
+  }
+  function diagnosticoAcesso(data) {
+    // Só tipo + nomes de campos + papel/status (nunca e-mail, nome, ids).
+    const seguro = v => /^[a-z0-9_-]{1,30}$/i.test(String(v)) ? String(v) : null;
+    let d = data;
+    if (typeof d === 'string') {
+      try { d = JSON.parse(d); } catch (e) { return 'texto não-JSON'; }
     }
-    if (!d.temEmpresa) return { tipo: 'sem-empresa' };
-    if (!PAPEIS.some(p => p.id === d.papel) ||
-        !['ativo', 'pendente', 'desativado'].includes(d.status) || !d.empresaId) {
-      return { tipo: 'invalido' };
+    if (Array.isArray(d)) d = d[0];
+    if (d === null || d === undefined) return 'resposta vazia (null)';
+    if (typeof d !== 'object') return 'tipo ' + typeof d;
+    const chaves = Object.keys(d).map(seguro).filter(Boolean).slice(0, 12);
+    let texto = 'objeto com campos: ' + (chaves.join(', ') || '(nenhum)');
+    const papel = seguro(d.papel != null ? d.papel : d.role);
+    const status = seguro(d.status != null ? d.status : d.situacao);
+    if (papel) texto += '; papel=' + papel;
+    if (status) texto += '; status=' + status;
+    return texto;
+  }
+  function interpretarMeuAcesso(data, opcoes) {
+    const logado = !opcoes || opcoes.logado !== false;
+    let d = data;
+    // JSON em texto (inclusive duplamente codificado) e lista de 1 item.
+    for (let i = 0; i < 3 && typeof d === 'string'; i++) {
+      const texto = d.trim();
+      if (!texto) { d = null; break; }
+      try { d = JSON.parse(texto); } catch (e) { break; }
     }
+    while (Array.isArray(d)) d = d.length ? d[0] : null;
+    // Vazio para quem está logado = ainda não tem empresa/vínculo
+    // (versão antiga devolvia null/lista vazia nesse caso). Mostra o
+    // botão de ativar; o banco continua guardando a criação.
+    if (d === null || d === undefined || d === false ||
+        (typeof d === 'object' && Object.keys(d).length === 0)) {
+      return logado ? { tipo: 'sem-empresa' }
+        : { tipo: 'invalido', diagnostico: diagnosticoAcesso(data) };
+    }
+    if (typeof d !== 'object') {
+      return { tipo: 'invalido', diagnostico: diagnosticoAcesso(data) };
+    }
+    const temEmpresaBruto = d.temEmpresa !== undefined ? d.temEmpresa
+      : d.tem_empresa !== undefined ? d.tem_empresa : d.temempresa;
+    const empresaIdBruto = d.empresaId != null ? d.empresaId : d.empresa_id;
+    const empresaId = empresaIdBruto == null || empresaIdBruto === ''
+      ? '' : String(empresaIdBruto);
+    const temEmpresa = booleanoAcesso(temEmpresaBruto);
+    if (temEmpresa === false) return { tipo: 'sem-empresa' };
+    // Sem temEmpresa mas com empresa+papel (linha antiga de membro):
+    // trata como equipe e valida papel/status abaixo.
+    if (temEmpresa !== true && !(temEmpresaBruto === undefined && empresaId)) {
+      return { tipo: 'invalido', diagnostico: diagnosticoAcesso(data) };
+    }
+    const papel = PAPEL_ALIASES[normalizarTextoAcesso(
+      d.papel != null ? d.papel : d.role)];
+    let status = STATUS_ALIASES[normalizarTextoAcesso(
+      d.status != null ? d.status : d.situacao)];
+    if (!status) {
+      const ativo = booleanoAcesso(
+        d.ativo !== undefined ? d.ativo : d.status);
+      if (ativo === true) status = 'ativo';
+      else if (ativo === false) status = 'desativado';
+    }
+    if (!papel || !status || !empresaId) {
+      return { tipo: 'invalido', diagnostico: diagnosticoAcesso(data) };
+    }
+    const empresaNome = d.empresaNome != null ? d.empresaNome
+      : d.empresa_nome != null ? d.empresa_nome : '';
     return {
       tipo: 'equipe',
       acesso: {
-        modo: 'equipe', papel: d.papel, status: d.status,
-        empresaId: d.empresaId, empresaNome: d.empresaNome || '',
+        modo: 'equipe', papel, status,
+        empresaId, empresaNome: String(empresaNome || ''),
       },
     };
   }
@@ -1310,7 +1399,7 @@
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas,
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
-    interpretarMeuAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
+    interpretarMeuAcesso, diagnosticoAcesso, estadoSecaoUsuarios, mensagemErroAcesso,
     resumoCaixaDia, maisVendidosIds,
     chaveCliente, registrarClienteConhecido, clientesConhecidosDe, sugerirClientes, mesclarClientes,
   };
