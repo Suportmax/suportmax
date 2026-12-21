@@ -21,6 +21,13 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   celular. Ao concluir, só uma confirmação curta — **sem cupom automático**;
   imprimir cupom de **80mm** é opcional pelo botão na confirmação ou no
   detalhe da venda.
+- **👤 Nome do cliente:** ao abrir conta no balcão (primeiro item) ou na mesa,
+  o sistema pede o nome com sugestões dos clientes conhecidos (quantas
+  compras e última compra), sem travar a venda ("Sem nome — continuar").
+  O nome fica visível no seletor Balcão 1–4, no card da mesa, na tela de
+  lançamento e na barra fixa de fechar, dá para trocar tocando nele e vai
+  para a venda, relatório e cupom. A lista de conhecidos sincroniza entre
+  aparelhos e usuários, sem duplicar por maiúscula/acento.
 - **🍻 Mesas:** 4 mesas (configurável), abrir com nome opcional, lançar
   bebidas na conta, transferir de mesa, fechar com taxa de serviço
   opcional, desconto, divisão igual por pessoas e pagamentos

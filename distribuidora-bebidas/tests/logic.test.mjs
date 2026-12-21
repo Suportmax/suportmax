@@ -619,4 +619,57 @@ teste('mais vendidos e merge do caixa do dia entre aparelhos', () => {
   assert.equal(mesclado.caixaDias['2026-12-19'].abertura, 500);
 });
 
+teste('clientes conhecidos: registra sem duplicar por maiúscula/acento e sugere', () => {
+  let clientes = [];
+  clientes = L.registrarClienteConhecido(clientes, 'João Silva', '2026-12-20T10:00:00Z', false);
+  clientes = L.registrarClienteConhecido(clientes, 'joao silva', '2026-12-20T11:00:00Z', true);
+  clientes = L.registrarClienteConhecido(clientes, '  JOÃO   SILVA ', '2026-12-20T12:00:00Z', true);
+  assert.equal(clientes.length, 1);
+  assert.equal(clientes[0].compras, 2);
+  assert.equal(clientes[0].ultimaCompraEm, '2026-12-20T12:00:00Z');
+  assert.deepEqual(L.registrarClienteConhecido(clientes, '   ', '2026-12-20T13:00:00Z', true), clientes);
+  const estado = { clientes, vendas: [], mesas: {}, balcoes: {} };
+  assert.equal(L.sugerirClientes(estado, 'joao')[0].nome, 'JOÃO SILVA');
+  assert.equal(L.sugerirClientes(estado, 'maria').length, 0);
+});
+
+teste('clientes conhecidos: junta vendas e contas abertas, conta compras', () => {
+  const estado = {
+    clientes: [{ nome: 'Maria', compras: 1, ultimaCompraEm: '2026-12-01T10:00:00Z', atualizadoEm: '2026-12-01T10:00:00Z' }],
+    vendas: [
+      { id: 'v1', cliente: 'MARIA', fechadaEm: '2026-12-19T10:00:00Z', cancelada: false },
+      { id: 'v2', cliente: 'Maria', fechadaEm: '2026-12-20T10:00:00Z', cancelada: false },
+      { id: 'v3', cliente: 'Maria', fechadaEm: '2026-12-20T11:00:00Z', cancelada: true },
+      { id: 'v4', cliente: 'Pedro', fechadaEm: '2026-12-20T12:00:00Z', cancelada: false },
+      { id: 'v5', cliente: '', fechadaEm: '2026-12-20T12:00:00Z', cancelada: false },
+    ],
+    mesas: { 1: { nome: 'Ana', itens: [] } },
+    balcoes: { 2: { nome: 'pedro', itens: [] } },
+  };
+  const conhecidos = L.clientesConhecidosDe(estado);
+  assert.deepEqual(conhecidos.map(c => c.nome), ['Maria', 'Pedro', 'Ana']);
+  assert.equal(conhecidos[0].compras, 2); // cancelada fora
+  assert.equal(conhecidos[0].ultimaCompraEm, '2026-12-20T10:00:00Z');
+  assert.equal(conhecidos[1].compras, 1);
+  assert.equal(conhecidos[2].compras, 0);
+});
+
+teste('merge de clientes conhecidos entre aparelhos sem duplicar', () => {
+  const base = { produtos: [{ id: 'p1', nome: 'X' }], mesas: {}, balcoes: {}, vendas: [],
+    atualizadoEm: '2026-12-20T10:00:00Z' };
+  const local = { ...base, clientes: [
+    { nome: 'João', compras: 2, ultimaCompraEm: '2026-12-19T10:00:00Z', atualizadoEm: '2026-12-19T10:00:00Z' },
+  ] };
+  const remoto = { ...base, atualizadoEm: '2026-12-20T11:00:00Z', clientes: [
+    { nome: 'JOAO', compras: 3, ultimaCompraEm: '2026-12-20T09:00:00Z', atualizadoEm: '2026-12-20T09:00:00Z' },
+    { nome: 'Maria', compras: 1, ultimaCompraEm: '2026-12-20T09:30:00Z', atualizadoEm: '2026-12-20T09:30:00Z' },
+  ] };
+  const mesclado = L.mesclarEstados(local, remoto);
+  assert.equal(mesclado.clientes.length, 2);
+  const joao = mesclado.clientes.find(c => L.chaveCliente(c.nome) === 'joao');
+  assert.equal(joao.compras, 3);
+  assert.equal(joao.ultimaCompraEm, '2026-12-20T09:00:00Z');
+});
+
+
 console.log(`\n${passaram} testes passaram.`);

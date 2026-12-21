@@ -234,12 +234,12 @@ begin
   atual := coalesce(atual, '{}'::jsonb);
   if m.papel <> 'admin' and atual <> '{}'::jsonb then
     permitidas := case m.papel
-      when 'garcom' then array['mesas','balcoes','apagados','atualizadoEm','catalogoVersao']
+      when 'garcom' then array['mesas','balcoes','clientes','apagados','atualizadoEm','catalogoVersao']
       when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
-      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
+      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
       else array[]::text[]
     end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza'] loop
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
           if exists (
@@ -479,6 +479,7 @@ function estadoPadrao() {
     mesas: {},       // numero -> { nome, abertaEm, itens:[], observacao, atualizadoEm }
     balcoes: {},     // comanda -> { nome, abertaEm, itens:[], atualizadoEm } (Balcão 1..4, contas separadas)
     vendas: [],      // { id, origem, mesa, cliente, itens, subtotal, taxaServico, desconto, total, pagamentos, fechadaEm, cancelada }
+    clientes: [],    // clientes conhecidos p/ sugerir na abertura: { nome, compras, ultimaCompraEm, atualizadoEm }
     caixaDias: {},   // 'AAAA-MM-DD' -> { abertura, movimentos:[{id,tipo,valor,obs,em}], contado, fechadoEm, atualizadoEm }
     atualizadoEm: new Date().toISOString(),
   };
@@ -494,6 +495,7 @@ function migrarEstado(dados) {
   dados.balcoes = dados.balcoes || {};
   dados.vendas = dados.vendas || [];
   dados.caixaDias = dados.caixaDias || {};
+  dados.clientes = dados.clientes || [];
   dados.apagados = dados.apagados || { produtos: {}, mesas: {}, balcoes: {} };
   dados.apagados.produtos = dados.apagados.produtos || {};
   dados.apagados.mesas = dados.apagados.mesas || {};
@@ -532,6 +534,11 @@ function migrarEstado(dados) {
   }
   if ('carrinhoBalcao' in dados || 'clienteBalcao' in dados) {
     delete dados.carrinhoBalcao; delete dados.clienteBalcao; alterou = true;
+  }
+  // Clientes conhecidos: semeia com os nomes já usados em vendas/contas abertas.
+  const conhecidos = L.clientesConhecidosDe(dados);
+  if (JSON.stringify(conhecidos) !== JSON.stringify(dados.clientes)) {
+    dados.clientes = conhecidos; alterou = true;
   }
   return alterou;
 }
@@ -1171,15 +1178,21 @@ function diminuirItemLancado(itens, produtoId) {
   itens[idx].quantidade -= 1;
   if (itens[idx].quantidade <= 0) itens.splice(idx, 1);
 }
-function ligarControlesGrade(gradeId, acao, obterItens, aoMudar) {
+function ligarControlesGrade(gradeId, acao, obterItens, aoMudar, antesDoPrimeiroItem) {
+  const lancar = (produtoId, tipo) => {
+    const continuar = () => { adicionarItem(obterItens(), produtoId, tipo); aoMudar(); };
+    // Conta nova (vazia): pede o nome do cliente antes do primeiro item.
+    if (antesDoPrimeiroItem && !obterItens().length && antesDoPrimeiroItem(continuar)) return;
+    continuar();
+  };
   document.querySelectorAll(`#${gradeId} [data-acao="${acao}"]`).forEach(btn => btn.onclick = () => {
-    adicionarItem(obterItens(), btn.dataset.id); aoMudar();
+    lancar(btn.dataset.id);
   });
   document.querySelectorAll(`#${gradeId} [data-grade-mais="${acao}"]`).forEach(btn => btn.onclick = () => {
-    adicionarItem(obterItens(), btn.dataset.id); aoMudar();
+    lancar(btn.dataset.id);
   });
   document.querySelectorAll(`#${gradeId} [data-grade-tipo="${acao}"]`).forEach(btn => btn.onclick = () => {
-    adicionarItem(obterItens(), btn.dataset.id, btn.dataset.tipoAdd); aoMudar();
+    lancar(btn.dataset.id, btn.dataset.tipoAdd);
   });
   document.querySelectorAll(`#${gradeId} [data-grade-menos="${acao}"]`).forEach(btn => btn.onclick = () => {
     diminuirItemLancado(obterItens(), btn.dataset.id); aoMudar();
@@ -1246,13 +1259,90 @@ function adicionarItem(itens, produtoId, tipo) {
 }
 
 
+
+/* ---- Nome do cliente na abertura da conta ----
+   Cliente conhecido: sugere nomes já usados; nome fica visível na tela
+   de lançamento, no seletor/card e na barra fixa, e dá para trocar. */
+function registrarNomeCliente(nome, foiCompra) {
+  if (!String(nome || '').trim()) return;
+  estado.clientes = L.registrarClienteConhecido(estado.clientes, nome, new Date().toISOString(), !!foiCompra);
+}
+function rotuloContaCliente(rotulo, nome) {
+  return rotulo + (nome && nome.trim() ? ' · ' + nome.trim() : '');
+}
+function htmlFaixaCliente(rotulo, nome, idBotao) {
+  return `<button class="faixaCliente ${nome && nome.trim() ? 'comNome' : ''}" id="${idBotao}" aria-label="Nome do cliente da conta">
+    <span>👤 ${nome && nome.trim() ? '<strong>' + esc(nome.trim()) + '</strong>' : 'Sem nome'} <small>· ${esc(rotulo)}</small></span>
+    <span class="trocarNome">${nome && nome.trim() ? 'trocar ›' : 'colocar nome ›'}</span>
+  </button>`;
+}
+function textoUltimaCompra(cliente) {
+  const partes = [];
+  if (cliente.compras) partes.push(cliente.compras + (cliente.compras === 1 ? ' compra' : ' compras'));
+  if (cliente.ultimaCompraEm) {
+    partes.push('última ' + new Date(cliente.ultimaCompraEm).toLocaleDateString('pt-BR'));
+  }
+  return partes.join(' · ');
+}
+/* Pede o nome sem travar a venda: sugestões de conhecidos conforme digita,
+   confirmar, ou "Sem nome" e segue lançando. aoConfirmar(nome) sempre chama. */
+function pedirNomeCliente({ titulo, nomeAtual, aoConfirmar }) {
+  abrirModal(titulo, `
+    <p class="muted">Quem é o cliente desta conta? Os conhecidos aparecem abaixo — é só tocar no nome.</p>
+    <div class="campo"><label>Nome do cliente</label>
+      <input id="nomeClientePedido" class="nomeClienteInput" value="${esc(nomeAtual || '')}"
+        placeholder="Ex.: João" autocomplete="off" enterkeyhint="done"></div>
+    <div id="sugestoesCliente" class="sugestoesCliente"></div>
+    <button class="btn verdeBtn bloco" id="confirmarNomeCliente" style="margin-top:10px">✅ Confirmar nome</button>
+    <button class="btn claro bloco" id="semNomeCliente" style="margin-top:8px">Sem nome — continuar</button>`);
+  const campo = document.getElementById('nomeClientePedido');
+  const caixa = document.getElementById('sugestoesCliente');
+  const desenharSugestoes = () => {
+    const sugestoes = L.sugerirClientes(estado, campo.value, 8)
+      .filter(c => L.chaveCliente(c.nome) !== L.chaveCliente(campo.value));
+    caixa.innerHTML = sugestoes.length
+      ? '<p class="muted" style="margin:8px 0 6px">Clientes conhecidos:</p>' + sugestoes.map(c =>
+          `<button class="sugestaoCliente" data-cliente="${esc(c.nome)}">
+             <strong>👤 ${esc(c.nome)}</strong>
+             ${textoUltimaCompra(c) ? '<small>' + esc(textoUltimaCompra(c)) + '</small>' : ''}
+           </button>`).join('')
+      : '';
+    caixa.querySelectorAll('[data-cliente]').forEach(btn => btn.onclick = () => {
+      fecharModal(); aoConfirmar(btn.dataset.cliente);
+    });
+  };
+  campo.oninput = desenharSugestoes;
+  campo.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('confirmarNomeCliente').click(); } };
+  desenharSugestoes();
+  document.getElementById('confirmarNomeCliente').onclick = () => {
+    const nome = campo.value.replace(/\s+/g, ' ').trim();
+    fecharModal(); aoConfirmar(nome);
+  };
+  document.getElementById('semNomeCliente').onclick = () => { fecharModal(); aoConfirmar(''); };
+  setTimeout(() => campo.focus(), 60);
+}
+/* Trocar/corrigir o nome de uma conta já aberta, sem perder itens. */
+function trocarNomeConta(conta, rotulo, aoMudar) {
+  pedirNomeCliente({
+    titulo: '👤 Nome do cliente — ' + rotulo,
+    nomeAtual: conta.nome || '',
+    aoConfirmar: nome => {
+      conta.nome = nome;
+      conta.nomePerguntado = true;
+      registrarNomeCliente(nome, false);
+      salvar(); aoMudar();
+      toast(nome ? '👤 Conta de ' + nome + '.' : 'Conta sem nome.');
+    },
+  });
+}
+
 /* Barra fixa de fechamento (celular): total + itens + botão, sempre visível.
    Tocar no total abre a conta em modal, sem perder o lugar na grade. */
-function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo) {
+function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo, rotuloConta) {
   const fecha = pode('fechar');
   return `<div class="barraFinalizar">
     <button class="barraTotal" id="${idResumo}" aria-label="Ver a conta lançada">
-      <small>${qtdItens} item(ns) · ver conta ›</small><strong>${reais(total)}</strong>
+      <small>${rotuloConta ? esc(rotuloConta) + ' · ' : ''}${qtdItens} item(ns) · ver conta ›</small><strong>${reais(total)}</strong>
     </button>
     <button class="btn verdeBtn" id="${idBotao}" ${qtdItens && fecha ? '' : 'disabled'}>${fecha ? rotuloBotao : '🧾 Chamar o caixa'}</button>
   </div>`;
@@ -1282,7 +1372,8 @@ function htmlSeletorBalcoes() {
       return `<button class="comandaBalcao ${n === balcaoSelecionado ? 'sel' : ''} ${ocupada ? 'ocupada' : ''}" data-comanda-balcao="${n}"
         aria-label="Balcão ${n}${ocupada ? ', ' + qtd + ' item(ns), ' + reais(total) : ', livre'}">
         <strong>Balcão ${n}</strong>
-        <small>${ocupada ? '● ' + qtd + ' item(ns) · ' + reais(total) : '○ livre'}${comanda && comanda.nome ? '<br>' + esc(comanda.nome) : ''}</small>
+        ${comanda && comanda.nome && comanda.nome.trim() ? `<span class="nomeComanda">👤 ${esc(comanda.nome.trim())}</span>` : ''}
+        <small>${ocupada ? '● ' + qtd + ' item(ns) · ' + reais(total) : '○ livre'}</small>
       </button>`;
     }).join('') + '</div>';
 }
@@ -1290,18 +1381,18 @@ function abrirContaBalcaoModal() {
   const n = balcaoSelecionado;
   const comanda = comandaBalcao(n);
   const conta = L.calcularConta(comanda.itens, {});
-  abrirModal('🧺 Conta do Balcão ' + n, `
-    <div class="campo"><label>Nome do cliente (opcional)</label>
-      <input id="clienteBalcaoModal" value="${esc(comanda.nome || '')}" placeholder="Ex.: João"></div>
+  abrirModal('🧺 ' + rotuloContaCliente('Conta do Balcão ' + n, comanda.nome), `
+    ${htmlFaixaCliente('Balcão ' + n, comanda.nome, 'trocarNomeBalcaoModal')}
     <div id="itensBalcaoModal">${htmlItens(comanda.itens, 'balcaoModal')}</div>
     <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
     <button class="btn verdeBtn bloco" id="finalizarBalcaoModal" ${comanda.itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
     ${comanda.itens.length ? '<button class="btn claro bloco" id="limparBalcaoModal" style="margin-top:8px">Limpar comanda</button>' : ''}`);
-  document.getElementById('clienteBalcaoModal').oninput = e => { comanda.nome = e.target.value; salvar(); };
+  document.getElementById('trocarNomeBalcaoModal').onclick = () =>
+    trocarNomeConta(comanda, 'Balcão ' + n, () => { renderBalcao(); abrirContaBalcaoModal(); });
   ligarItens(document.getElementById('itensBalcaoModal'), () => comanda.itens,
     () => { salvar(); renderBalcao(); abrirContaBalcaoModal(); });
   document.getElementById('finalizarBalcaoModal').onclick = () => abrirFechamento({
-    titulo: 'Finalizar venda — Balcão ' + n, origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
+    titulo: 'Finalizar venda — ' + rotuloContaCliente('Balcão ' + n, comanda.nome), origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
     itens: comanda.itens, taxaServicoPercentual: 0,
     aoConcluir: () => { delete estado.balcoes[n]; },
   });
@@ -1316,7 +1407,8 @@ function abrirContaMesaModal(n) {
   const mesa = estado.mesas[n];
   if (!mesa) return;
   const conta = L.calcularConta(mesa.itens, { taxaServicoPercentual: estado.config.taxaServicoPercentual });
-  abrirModal(`Conta da Mesa ${n}${mesa.nome ? ' · ' + esc(mesa.nome) : ''}`, `
+  abrirModal('🍻 ' + rotuloContaCliente('Conta da Mesa ' + n, mesa.nome), `
+    ${htmlFaixaCliente('Mesa ' + n, mesa.nome, 'trocarNomeMesaModal')}
     <div id="itensMesaModal">${htmlItens(mesa.itens, 'mesaModal')}</div>
     <div class="campo" style="margin-top:10px"><label>Observação (opcional)</label>
       <input id="obsMesaModal" value="${esc(mesa.observacao || '')}" placeholder="Ex.: gelo separado"></div>
@@ -1328,11 +1420,13 @@ function abrirContaMesaModal(n) {
       <button class="btn claro cresce" id="transferirMesaModal">↔️ Transferir</button>
       <button class="btn perigo cresce" id="cancelarMesaModal">Cancelar mesa</button>
     </div>`);
+  document.getElementById('trocarNomeMesaModal').onclick = () =>
+    trocarNomeConta(mesa, 'Mesa ' + n, () => { renderMesas(); abrirContaMesaModal(n); });
   ligarItens(document.getElementById('itensMesaModal'), () => estado.mesas[n].itens,
     () => { salvar(); renderMesas(); abrirContaMesaModal(n); });
   document.getElementById('obsMesaModal').onchange = e => { mesa.observacao = e.target.value; salvar(); };
   document.getElementById('fecharMesaModal').onclick = () => abrirFechamento({
-    titulo: 'Fechar conta — Mesa ' + n, origem: 'mesa', mesa: n, cliente: mesa.nome,
+    titulo: 'Fechar conta — ' + rotuloContaCliente('Mesa ' + n, mesa.nome), origem: 'mesa', mesa: n, cliente: (mesa.nome || '').trim(),
     itens: mesa.itens, taxaServicoPercentual: estado.config.taxaServicoPercentual,
     observacao: mesa.observacao,
     aoConcluir: () => { delete estado.mesas[n]; mesaAbertaDetalhe = null; },
@@ -1373,6 +1467,7 @@ function renderBalcao() {
         <h2>🛎️ Recepção / Balcão</h2>
         <p class="muted introTela">Cada cliente tem sua comanda separada, igual às mesas. Toque no produto para lançar no <strong>Balcão ${n}</strong>.</p>
         ${htmlSeletorBalcoes()}
+        ${htmlFaixaCliente('Balcão ' + n, comanda.nome, 'trocarNomeBalcao')}
         ${estado.config.controlarEstoque && produtosAtivos().some(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p))
           ? `<p class="alertaEstoqueFaixa">⚠️ ${produtosAtivos().filter(p => (p.estoque || 0) <= 0 || L.estoqueBaixoProduto(p)).length} produto(s) com estoque baixo ou zerado${pode('produtos') ? ' — veja em 📦 Produtos' : ''}.</p>` : ''}
         <div class="ferramentasProdutos">
@@ -1385,16 +1480,15 @@ function renderBalcao() {
         <div id="gradeBalcao">${htmlGradeProdutos(buscaBalcao, 'balcao', categoriaBalcao, itens)}</div>
       </div>
       <div class="cartao contaBox" id="contaBalcaoBox">
-        <h3>🧺 Conta do Balcão ${n}${qtdItens ? ` · ${qtdItens} item(ns)` : ''}</h3>
-        <div class="campo"><label>Nome do cliente (opcional)</label>
-          <input id="clienteBalcao" value="${esc(comanda.nome || '')}" placeholder="Ex.: João"></div>
+        <h3>🧺 ${esc(rotuloContaCliente('Conta do Balcão ' + n, comanda.nome))}${qtdItens ? ` · ${qtdItens} item(ns)` : ''}</h3>
+        ${htmlFaixaCliente('Balcão ' + n, comanda.nome, 'trocarNomeBalcaoBox')}
         <div id="itensBalcao">${htmlItens(itens, 'balcao')}</div>
         <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
         <button class="btn verdeBtn bloco" id="finalizarBalcao" ${itens.length ? '' : 'disabled'}>💰 Finalizar venda — Balcão ${n}</button>
         ${itens.length ? '<button class="btn claro bloco" id="limparBalcao" style="margin-top:8px">Limpar comanda</button>' : ''}
       </div>
     </div>
-    ${htmlBarraConta(conta.total, qtdItens, '💰 Finalizar Balcão ' + n, 'finalizarBalcaoBarra', 'resumoBalcaoBarra')}`;
+    ${htmlBarraConta(conta.total, qtdItens, '💰 Finalizar Balcão ' + n, 'finalizarBalcaoBarra', 'resumoBalcaoBarra', rotuloContaCliente('Balcão ' + n, comanda.nome))}`;
   el.querySelectorAll('[data-comanda-balcao]').forEach(btn => btn.onclick = () => {
     balcaoSelecionado = Number(btn.dataset.comandaBalcao);
     renderBalcao();
@@ -1409,12 +1503,15 @@ function renderBalcao() {
     btn.onclick = () => { categoriaBalcao = btn.dataset.categoria; atualizarGradeBalcao(); });
   busca.oninput = () => { buscaBalcao = busca.value; if (buscaBalcao.trim()) categoriaBalcao = 'Todas'; atualizarGradeBalcao(); };
   ligarChipsBalcao();
-  document.getElementById('clienteBalcao').oninput = e => { comanda.nome = e.target.value; salvar(); };
+  for (const idNome of ['trocarNomeBalcao', 'trocarNomeBalcaoBox']) {
+    const btnNome = document.getElementById(idNome);
+    if (btnNome) btnNome.onclick = () => trocarNomeConta(comanda, 'Balcão ' + n, renderBalcao);
+  }
   ligarGradeBalcao();
   ligarItens(document.getElementById('itensBalcao'), () => itensBalcaoAtual(),
     () => { salvar(); renderBalcao(); });
   const abrirFinalizarBalcao = () => abrirFechamento({
-    titulo: 'Finalizar venda — Balcão ' + n, origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
+    titulo: 'Finalizar venda — ' + rotuloContaCliente('Balcão ' + n, comanda.nome), origem: 'balcao', balcao: n, cliente: (comanda.nome || '').trim(),
     itens: comanda.itens, taxaServicoPercentual: 0,
     aoConcluir: () => { delete estado.balcoes[n]; },
   });
@@ -1433,7 +1530,24 @@ function renderBalcao() {
 }
 function ligarGradeBalcao() {
   ligarControlesGrade('gradeBalcao', 'balcao', () => itensBalcaoAtual(),
-    () => { salvar(); renderBalcao(); });
+    () => { salvar(); renderBalcao(); },
+    continuar => {
+      const comanda = comandaBalcao(balcaoSelecionado);
+      if ((comanda.nome && comanda.nome.trim()) || comanda.nomePerguntado) return false;
+      pedirNomeCliente({
+        titulo: '👤 Balcão ' + balcaoSelecionado + ' — nome do cliente',
+        nomeAtual: '',
+        aoConfirmar: nome => {
+          comanda.nome = nome;
+          comanda.nomePerguntado = true;
+          comanda.abertaEm = new Date().toISOString();
+          registrarNomeCliente(nome, false);
+          salvar();
+          continuar();
+        },
+      });
+      return true;
+    });
 }
 
 /* ---------------- Mesas ---------------- */
@@ -1467,7 +1581,8 @@ function renderMesas() {
         const conta = L.calcularConta(mesa.itens, { taxaServicoPercentual: estado.config.taxaServicoPercentual });
         return `<button class="mesaCard ocupada" data-mesa="${n}">
           <span class="titulo">Mesa ${n}</span>
-          <span class="situacao laranja">● Ocupada${mesa.nome ? ' · ' + esc(mesa.nome) : ''}</span>
+          ${mesa.nome && mesa.nome.trim() ? `<span class="nomeComanda">👤 ${esc(mesa.nome.trim())}</span>` : ''}
+          <span class="situacao laranja">● Ocupada</span>
           <span class="muted">Aberta há ${tempoAberta(mesa.abertaEm)} · ${mesa.itens.reduce((s, i) => s + i.quantidade, 0)} item(ns)</span>
           <span class="total">${reais(conta.total)}</span></button>`;
       }).join('')}
@@ -1481,18 +1596,19 @@ function renderMesas() {
 }
 
 function abrirMesa(n) {
-  abrirModal('Abrir Mesa ' + n, `
-    <div class="campo"><label>Nome do cliente (opcional)</label>
-      <input id="nomeMesa" placeholder="Ex.: Família do João"></div>
-    <button class="btn verdeBtn bloco" id="confirmarAbrirMesa">🍻 Abrir mesa</button>`);
-  document.getElementById('confirmarAbrirMesa').onclick = () => {
-    estado.mesas[n] = {
-      nome: document.getElementById('nomeMesa').value.trim(),
-      abertaEm: new Date().toISOString(), itens: [], observacao: '',
-    };
-    salvar(); fecharModal(); mesaAbertaDetalhe = n; renderMesas();
-    toast('Mesa ' + n + ' aberta.');
-  };
+  pedirNomeCliente({
+    titulo: '🍻 Abrir Mesa ' + n + ' — nome do cliente',
+    nomeAtual: '',
+    aoConfirmar: nome => {
+      estado.mesas[n] = {
+        nome, nomePerguntado: true,
+        abertaEm: new Date().toISOString(), itens: [], observacao: '',
+      };
+      registrarNomeCliente(nome, false);
+      salvar(); mesaAbertaDetalhe = n; renderMesas();
+      toast('Mesa ' + n + ' aberta' + (nome ? ' para ' + nome : '') + '.');
+    },
+  });
 }
 
 let buscaMesa = '';
@@ -1504,7 +1620,8 @@ function renderMesaDetalhe(el, n) {
     <button class="btn claro" id="voltarMesas" style="margin-bottom:12px">← Todas as mesas</button>
     <div class="duasColunas">
       <div class="cartao">
-        <h2>🍻 Mesa ${n}${mesa.nome ? ' · ' + esc(mesa.nome) : ''}</h2>
+        <h2>🍻 ${esc(rotuloContaCliente('Mesa ' + n, mesa.nome))}</h2>
+        ${htmlFaixaCliente('Mesa ' + n, mesa.nome, 'trocarNomeMesa')}
         <p class="muted introTela">Aberta às ${horaDe(mesa.abertaEm)} (há ${tempoAberta(mesa.abertaEm)}). Toque nos produtos para lançar na conta.</p>
         <div class="ferramentasProdutos">
           <div class="linhaBusca">
@@ -1516,7 +1633,8 @@ function renderMesaDetalhe(el, n) {
         <div id="gradeMesa">${htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa, mesa.itens)}</div>
       </div>
       <div class="cartao contaBox">
-        <h3>Conta da Mesa ${n}</h3>
+        <h3>${esc(rotuloContaCliente('Conta da Mesa ' + n, mesa.nome))}</h3>
+        ${htmlFaixaCliente('Mesa ' + n, mesa.nome, 'trocarNomeMesaBox')}
         <div id="itensMesa">${htmlItens(mesa.itens, 'mesa')}</div>
         <div class="campo" style="margin-top:10px"><label>Observação (opcional)</label>
           <input id="obsMesa" value="${esc(mesa.observacao || '')}" placeholder="Ex.: gelo separado"></div>
@@ -1530,8 +1648,12 @@ function renderMesaDetalhe(el, n) {
         </div>
       </div>
     </div>
-    ${htmlBarraConta(conta.total, mesa.itens.reduce((soma, i) => soma + i.quantidade, 0), '💰 Fechar conta', 'fecharMesaBarra', 'resumoMesaBarra')}`;
+    ${htmlBarraConta(conta.total, mesa.itens.reduce((soma, i) => soma + i.quantidade, 0), '💰 Fechar conta', 'fecharMesaBarra', 'resumoMesaBarra', rotuloContaCliente('Mesa ' + n, mesa.nome))}`;
   document.getElementById('voltarMesas').onclick = () => { mesaAbertaDetalhe = null; renderMesas(); };
+  for (const idNome of ['trocarNomeMesa', 'trocarNomeMesaBox']) {
+    const btnNome = document.getElementById(idNome);
+    if (btnNome) btnNome.onclick = () => trocarNomeConta(mesa, 'Mesa ' + n, renderMesas);
+  }
   const busca = document.getElementById('buscaMesa');
   const atualizarGradeMesa = () => {
     document.getElementById('gradeMesa').innerHTML = htmlGradeProdutos(buscaMesa, 'mesa', categoriaMesa, mesa.itens);
@@ -1547,7 +1669,7 @@ function renderMesaDetalhe(el, n) {
   ligarItens(document.getElementById('itensMesa'), () => estado.mesas[n].itens, () => { salvar(); renderMesas(); });
   document.getElementById('obsMesa').onchange = e => { mesa.observacao = e.target.value; salvar(); };
   document.getElementById('fecharMesa').onclick = () => abrirFechamento({
-    titulo: 'Fechar conta — Mesa ' + n, origem: 'mesa', mesa: n, cliente: mesa.nome,
+    titulo: 'Fechar conta — ' + rotuloContaCliente('Mesa ' + n, mesa.nome), origem: 'mesa', mesa: n, cliente: (mesa.nome || '').trim(),
     itens: mesa.itens, taxaServicoPercentual: estado.config.taxaServicoPercentual,
     observacao: mesa.observacao,
     aoConcluir: () => { delete estado.mesas[n]; mesaAbertaDetalhe = null; },
@@ -1575,7 +1697,23 @@ function renderMesaDetalhe(el, n) {
 }
 function ligarGradeMesa(n) {
   ligarControlesGrade('gradeMesa', 'mesa', () => estado.mesas[n].itens,
-    () => { salvar(); renderMesas(); });
+    () => { salvar(); renderMesas(); },
+    continuar => {
+      const mesa = estado.mesas[n];
+      if (!mesa || (mesa.nome && mesa.nome.trim()) || mesa.nomePerguntado) return false;
+      pedirNomeCliente({
+        titulo: '👤 Mesa ' + n + ' — nome do cliente',
+        nomeAtual: '',
+        aoConfirmar: nome => {
+          mesa.nome = nome;
+          mesa.nomePerguntado = true;
+          registrarNomeCliente(nome, false);
+          salvar();
+          continuar();
+        },
+      });
+      return true;
+    });
 }
 
 /* ---------------- Fechamento / pagamentos ---------------- */
@@ -1723,6 +1861,7 @@ function concluirVenda(opcoes, conta, pagamentos, pessoas) {
     vendidoPor: usuario ? (usuario.email || '') : '', papelVendedor: papelAtual(),
   };
   estado.vendas.unshift(venda);
+  registrarNomeCliente(venda.cliente, true);
   if (opcoes.aoConcluir) opcoes.aoConcluir();
   salvar();
   renderizarTudo();

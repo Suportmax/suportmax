@@ -221,12 +221,12 @@ begin
   atual := coalesce(atual, '{}'::jsonb);
   if m.papel <> 'admin' and atual <> '{}'::jsonb then
     permitidas := case m.papel
-      when 'garcom' then array['mesas','balcoes','apagados','atualizadoEm','catalogoVersao']
+      when 'garcom' then array['mesas','balcoes','clientes','apagados','atualizadoEm','catalogoVersao']
       when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
-      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
+      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
       else array[]::text[]
     end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza'] loop
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
           if exists (

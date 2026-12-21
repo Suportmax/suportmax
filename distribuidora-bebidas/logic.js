@@ -947,6 +947,111 @@
     };
   }
 
+
+  /* ---- Clientes conhecidos: nomes usados em contas e vendas ----
+     Guardados no estado (sincronizam entre aparelhos e usuários) para
+     sugerir na abertura da conta. Sem duplicar por maiúscula/acento. */
+  function chaveCliente(nome) { return normalizarNome(nome); }
+  function registrarClienteConhecido(clientes, nome, agoraISO, foiCompra) {
+    const limpo = String(nome || '').replace(/\s+/g, ' ').trim();
+    const lista = (clientes || []).map(c => ({ ...c }));
+    if (!limpo) return lista;
+    const chave = chaveCliente(limpo);
+    const agora = agoraISO || new Date().toISOString();
+    const existente = lista.find(c => chaveCliente(c.nome) === chave);
+    if (existente) {
+      existente.nome = limpo;
+      existente.atualizadoEm = agora;
+      if (foiCompra) {
+        existente.compras = (existente.compras || 0) + 1;
+        existente.ultimaCompraEm = agora;
+      }
+    } else {
+      lista.push({
+        nome: limpo, compras: foiCompra ? 1 : 0,
+        ultimaCompraEm: foiCompra ? agora : '',
+        atualizadoEm: agora,
+      });
+    }
+    return lista;
+  }
+  /* Junta a lista guardada com os nomes que aparecem nas vendas e nas
+     contas abertas: conta compras e última compra a partir das vendas,
+     sem duplicar. Ordena por quem comprou mais / mais recentemente. */
+  function clientesConhecidosDe(estado) {
+    const porChave = new Map();
+    const garantir = nome => {
+      const limpo = String(nome || '').replace(/\s+/g, ' ').trim();
+      if (!limpo) return null;
+      const chave = chaveCliente(limpo);
+      if (!porChave.has(chave)) {
+        porChave.set(chave, { nome: limpo, compras: 0, ultimaCompraEm: '', atualizadoEm: '' });
+      }
+      return porChave.get(chave);
+    };
+    for (const c of (estado && estado.clientes) || []) {
+      const item = garantir(c.nome);
+      if (!item) continue;
+      item.nome = String(c.nome).replace(/\s+/g, ' ').trim();
+      item.compras = Math.max(item.compras, c.compras || 0);
+      if (String(c.ultimaCompraEm || '') > item.ultimaCompraEm) item.ultimaCompraEm = c.ultimaCompraEm;
+      if (String(c.atualizadoEm || '') > item.atualizadoEm) item.atualizadoEm = c.atualizadoEm;
+    }
+    const comprasPorChave = new Map();
+    for (const v of (estado && estado.vendas) || []) {
+      const item = garantir(v.cliente);
+      if (!item || v.cancelada) continue;
+      const chave = chaveCliente(v.cliente);
+      comprasPorChave.set(chave, (comprasPorChave.get(chave) || 0) + 1);
+      if (String(v.fechadaEm || '') > item.ultimaCompraEm) item.ultimaCompraEm = v.fechadaEm;
+    }
+    for (const [chave, qtd] of comprasPorChave) {
+      const item = porChave.get(chave);
+      if (item) item.compras = Math.max(item.compras, qtd);
+    }
+    for (const conta of [...Object.values((estado && estado.mesas) || {}),
+                         ...Object.values((estado && estado.balcoes) || {})]) {
+      garantir(conta && conta.nome);
+    }
+    return [...porChave.values()].sort((a, b) =>
+      (b.compras - a.compras) ||
+      String(b.ultimaCompraEm).localeCompare(String(a.ultimaCompraEm)) ||
+      a.nome.localeCompare(b.nome, 'pt-BR'));
+  }
+  function sugerirClientes(estado, termo, limite) {
+    const busca = normalizarNome(termo || '');
+    return clientesConhecidosDe(estado)
+      .filter(c => !busca || normalizarNome(c.nome).includes(busca))
+      .slice(0, limite || 8);
+  }
+  function mesclarClientes(local, remoto) {
+    const porChave = new Map();
+    for (const fonte of [remoto || [], local || []]) {
+      for (const c of fonte) {
+        const limpo = String((c && c.nome) || '').replace(/\s+/g, ' ').trim();
+        if (!limpo) continue;
+        const chave = chaveCliente(limpo);
+        const atual = porChave.get(chave);
+        if (!atual) {
+          porChave.set(chave, {
+            nome: limpo, compras: c.compras || 0,
+            ultimaCompraEm: c.ultimaCompraEm || '', atualizadoEm: c.atualizadoEm || '',
+          });
+          continue;
+        }
+        if (String(c.atualizadoEm || '') >= String(atual.atualizadoEm || '')) atual.nome = limpo;
+        atual.compras = Math.max(atual.compras || 0, c.compras || 0);
+        if (String(c.ultimaCompraEm || '') > String(atual.ultimaCompraEm || '')) {
+          atual.ultimaCompraEm = c.ultimaCompraEm;
+        }
+        if (String(c.atualizadoEm || '') > String(atual.atualizadoEm || '')) {
+          atual.atualizadoEm = c.atualizadoEm;
+        }
+      }
+    }
+    return [...porChave.values()];
+  }
+
   /* ---- Sincronização sem perda: merge por entidade ---- */
   function tsDe(item, campos, reserva) {
     for (const campo of campos) {
@@ -994,7 +1099,8 @@
       Object.keys(estado.apagados.produtos || {}).length > 0 ||
       Object.keys(estado.apagados.mesas || {}).length > 0 ||
       Object.keys(estado.apagados.balcoes || {}).length > 0);
-    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temApagados && !estado.vendasLimpeza;
+    const temClientes = Array.isArray(estado.clientes) && estado.clientes.length > 0;
+    return !temProdutos && !temVendas && !temMesas && !temBalcoes && !temClientes && !temApagados && !estado.vendasLimpeza;
   }
   /* Une o estado deste aparelho com o da nuvem sem apagar nada:
      produtos/vendas/mesas são unidos por id, a edição mais nova de cada um
@@ -1076,6 +1182,7 @@
       config,
       configAtualizadoEm: new Date(Math.max(cfgLocalTs, cfgRemotoTs) || Date.now()).toISOString(),
       produtos, mesas, balcoes, vendas, apagados, vendasLimpeza, caixaDias,
+      clientes: mesclarClientes(local.clientes, remoto.clientes),
       limpezaVendasInicialFeita: !!(local.limpezaVendasInicialFeita || remoto.limpezaVendasInicialFeita),
       catalogoVersao: Math.max(local.catalogoVersao || 0, remoto.catalogoVersao || 0),
       atualizadoEm: new Date(Math.max(tsLocal, tsRemoto) || Date.now()).toISOString(),
@@ -1097,5 +1204,6 @@
     PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
     resumoCaixaDia, maisVendidosIds,
+    chaveCliente, registrarClienteConhecido, clientesConhecidosDe, sugerirClientes, mesclarClientes,
   };
 });

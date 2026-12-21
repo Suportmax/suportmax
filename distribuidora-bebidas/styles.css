@@ -532,3 +532,32 @@ html, body { overflow-x: clip; }
 }
 .canceladaLinha { opacity: .75; }
 button[hidden], .tela[hidden] { display: none !important; }
+
+/* Nome do cliente na conta: faixa visível, sugestões e nome no seletor/card */
+.faixaCliente {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; text-align: left; margin: 10px 0; padding: 12px 14px;
+  border: 2px dashed #6b5a00; border-radius: 12px; background: #1c1a12;
+  color: #f5f0e1; font-size: 16px; min-height: 52px; cursor: pointer;
+}
+.faixaCliente.comNome { border-style: solid; border-color: #ffc400; background: #2c2403; }
+.faixaCliente strong { color: #ffc400; font-size: 18px; overflow-wrap: anywhere; }
+.faixaCliente small { color: #c9c2b4; font-weight: 700; }
+.faixaCliente .trocarNome { color: #ffc400; font-weight: 800; white-space: nowrap; font-size: 14px; }
+.nomeClienteInput { font-size: 20px !important; min-height: 56px; font-weight: 700; }
+.sugestoesCliente { display: flex; flex-direction: column; gap: 8px; }
+.sugestaoCliente {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; text-align: left; padding: 12px 14px; min-height: 52px;
+  border: 1px solid #6b5a00; border-radius: 12px; background: #242424;
+  color: #fff; font-size: 17px; cursor: pointer;
+}
+.sugestaoCliente small { color: #c9c2b4; font-weight: 700; white-space: nowrap; }
+.sugestaoCliente:active { background: #ffc400; color: #111; }
+.nomeComanda {
+  display: block; color: #ffc400; font-weight: 900; font-size: 14px;
+  line-height: 1.2; overflow-wrap: anywhere;
+}
+.comandaBalcao.sel .nomeComanda { color: #111; }
+.mesaCard .nomeComanda { font-size: 17px; }
+.barraFinalizar .barraTotal small { overflow-wrap: anywhere; }
