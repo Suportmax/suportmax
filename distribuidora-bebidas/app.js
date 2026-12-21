@@ -1980,6 +1980,79 @@ function mostrarDetalheVenda(venda) {
 }
 
 /* ---------------- Produtos ---------------- */
+/* Botão "Sincronizar fotos": põe a foto real do catálogo em quem estiver
+   sem foto ou com foto genérica/quebrada, preservando a foto do dono
+   (salvo ele marcar para trocar também as dele). Salva e sobe para o
+   Supabase pelo salvar() de sempre, então aparece em todos os aparelhos. */
+function abrirSincronizarFotos() {
+  if (!pode('produtos')) { toast('Seu acesso (' + L.nomePapel(papelAtual()) + ') não edita produtos.'); return; }
+  abrirModal('🔄 Sincronizar fotos dos produtos', `
+    <p>Confere os <strong>${estado.produtos.length} produtos</strong> e põe a <strong>foto real da embalagem</strong> em quem estiver sem foto, com foto genérica antiga ou foto quebrada.</p>
+    <p class="muted">Foto que você colocou pela câmera, galeria ou link <strong>fica como está</strong>, a não ser que você marque abaixo.</p>
+    <label class="opcaoCheck"><input type="checkbox" id="syncFotosForcar">
+      <span>Trocar também as fotos que eu coloquei</span></label>
+    <div class="linha-flex" style="margin-top:14px">
+      <button class="btn claro cresce" id="syncFotosVoltar">Voltar</button>
+      <button class="btn primario cresce" id="syncFotosAgora">Sincronizar agora</button>
+    </div>`);
+  document.getElementById('syncFotosVoltar').onclick = fecharModal;
+  document.getElementById('syncFotosAgora').onclick = async () => {
+    const forcar = document.getElementById('syncFotosForcar').checked;
+    if (forcar && !await confirmar('Trocar suas fotos?',
+      'As fotos que você colocou pela câmera, galeria ou link serão trocadas pela foto do catálogo nos produtos que casarem. Continuar?',
+      'Trocar as minhas fotos')) { abrirSincronizarFotos(); return; }
+    executarSincronizarFotos(forcar);
+  };
+}
+
+async function executarSincronizarFotos(forcarProprias) {
+  const total = estado.produtos.length;
+  abrirModal('🔄 Sincronizando fotos…', `
+    <p class="muted" id="syncFotosTexto">Conferindo produto 0 de ${total}…</p>
+    <div class="progressoFotos"><div id="syncFotosBarra" style="width:0%"></div></div>`);
+  const agora = new Date().toISOString();
+  const novos = [];
+  const resumo = { total: 0, atualizados: 0, jaCertos: 0, preservadasProprias: 0, semFoto: [] };
+  for (let i = 0; i < total; i += 8) {
+    const parte = L.sincronizarFotosProdutos(estado.produtos.slice(i, i + 8), { forcarProprias, agora });
+    novos.push(...parte.produtos);
+    resumo.total += parte.resumo.total;
+    resumo.atualizados += parte.resumo.atualizados;
+    resumo.jaCertos += parte.resumo.jaCertos;
+    resumo.preservadasProprias += parte.resumo.preservadasProprias;
+    resumo.semFoto.push(...parte.resumo.semFoto);
+    const feitos = Math.min(total, i + 8);
+    const barra = document.getElementById('syncFotosBarra');
+    const texto = document.getElementById('syncFotosTexto');
+    if (barra) barra.style.width = (total ? Math.round(feitos / total * 100) : 100) + '%';
+    if (texto) texto.textContent = `Conferindo produto ${feitos} de ${total}…`;
+    await new Promise(r => setTimeout(r, 30));
+  }
+  estado.produtos = novos;
+  salvar();
+  renderProdutos();
+  mostrarResumoSincronizarFotos(resumo);
+}
+
+function mostrarResumoSincronizarFotos(resumo) {
+  abrirModal('✅ Fotos sincronizadas', `
+    <div class="totalLinha"><span>🖼️ Fotos atualizadas</span><strong>${resumo.atualizados}</strong></div>
+    <div class="totalLinha"><span>✔️ Já estavam certas</span><strong>${resumo.jaCertos}</strong></div>
+    ${resumo.preservadasProprias ? `<div class="totalLinha"><span>📷 Suas fotos preservadas</span><strong>${resumo.preservadasProprias}</strong></div>` : ''}
+    <div class="totalLinha"><span>⚠️ Sem foto encontrada</span><strong>${resumo.semFoto.length}</strong></div>
+    ${resumo.semFoto.length ? `<p class="muted" style="margin-top:10px">Estes não casaram com o catálogo de fotos. Toque para colocar a foto manualmente:</p>
+      ${resumo.semFoto.map(p => `<div class="totalLinha"><span>${esc(p.nome)}</span>
+        <button class="btn claro" data-foto-manual="${esc(p.id)}">Colocar foto</button></div>`).join('')}` : ''}
+    <p class="muted" style="margin-top:10px">As fotos sobem para o Supabase e aparecem no celular, no computador e para a equipe.</p>
+    <button class="btn verdeBtn bloco" id="syncFotosFechar" style="margin-top:8px">Pronto</button>`);
+  document.getElementById('syncFotosFechar').onclick = fecharModal;
+  document.querySelectorAll('[data-foto-manual]').forEach(btn => btn.onclick = () => {
+    const produto = estado.produtos.find(p => p.id === btn.dataset.fotoManual);
+    if (produto) formularioProduto(produto);
+  });
+  toast(`✅ Fotos sincronizadas: ${resumo.atualizados} atualizada(s).`);
+}
+
 function renderProdutos() {
   const el = document.getElementById('tela-produtos');
   if (!pode('produtos')) { telaSemAcesso(el); return; }
@@ -2001,6 +2074,8 @@ function renderProdutos() {
         <span class="resumoPill">${estado.produtos.filter(p => p.ativo !== false).length} produto(s) ativo(s)</span>
         ${baixos.length ? `<span class="resumoPill laranja">⚠️ ${baixos.length} com estoque baixo ou zerado</span>` : ''}
       </div>
+      <button class="btn primario bloco" id="sincronizarFotos" style="margin:4px 0 6px">🔄 Sincronizar fotos dos produtos</button>
+      <p class="muted">Confere todos os produtos e põe a foto real da embalagem em quem estiver sem foto ou com foto errada. Foto que você colocou fica como está.</p>
       <p class="muted">Preços e estoque iniciais: ajuste do seu jeito, edite ou apague o que não vende.</p>
       <div class="ferramentasProdutos">
         <input class="busca" id="buscaProdutos" type="search" placeholder="🔎 Buscar produto, categoria ou código…" value="${esc(buscaProdutos)}">
@@ -2029,6 +2104,7 @@ function renderProdutos() {
   const busca = document.getElementById('buscaProdutos');
   busca.oninput = () => { buscaProdutos = busca.value; renderProdutos(); const b = document.getElementById('buscaProdutos'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
   document.getElementById('novoProduto').onclick = () => formularioProduto(null);
+  document.getElementById('sincronizarFotos').onclick = abrirSincronizarFotos;
   el.querySelectorAll('#chipsProdutos [data-chip]').forEach(btn =>
     btn.onclick = () => { categoriaProdutos = btn.dataset.categoria; renderProdutos(); });
   el.querySelectorAll('[data-editar]').forEach(btn => btn.onclick = () => {

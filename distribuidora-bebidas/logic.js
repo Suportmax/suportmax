@@ -590,6 +590,43 @@
     return { produtos: novos, alterados };
   }
 
+  /* Sincronizar fotos (botão em Produtos): confere todos os produtos e põe
+     a foto real do catálogo embutido, casando por chave do catálogo, nome
+     exato normalizado (sem acento/caixa) ou padrão de marca/formato.
+     Produto sem foto, com foto genérica antiga (exemplo:<outra>) ou foto
+     quebrada ganha a certa. Foto colocada pelo dono (câmera/galeria/URL)
+     é preservada, salvo forcarProprias. Como é uma ação explícita do dono,
+     foto removida de propósito também volta. Retorna
+     { produtos, resumo: { total, atualizados, jaCertos, preservadasProprias,
+     semFoto: [{id, nome}] } } sem mutar a lista original. */
+  function sincronizarFotosProdutos(produtos, opcoes) {
+    const forcarProprias = !!(opcoes && opcoes.forcarProprias);
+    const agora = (opcoes && opcoes.agora) || new Date().toISOString();
+    const fotoPorChave = new Map(CATALOGO_EXEMPLOS.map(i => [i.chave, i.foto]));
+    const fotoPorNome = new Map(CATALOGO_EXEMPLOS.map(i => [normalizarNome(i.nome), i.foto]));
+    const resumo = { total: 0, atualizados: 0, jaCertos: 0, preservadasProprias: 0, semFoto: [] };
+    const novos = (produtos || []).map(p => {
+      if (!p) return p;
+      resumo.total++;
+      const fotoCatalogo = (p.chaveExemplo && fotoPorChave.get(p.chaveExemplo))
+        || fotoPorNome.get(normalizarNome(p.nome))
+        || fotoDoExemplo(p.nome);
+      const fotoAtual = typeof p.foto === 'string' ? p.foto.trim() : '';
+      const ehDoCatalogo = /^exemplo:/i.test(fotoAtual);
+      const propriaValida = !!fotoAtual && !ehDoCatalogo && fotoValida(fotoAtual);
+      if (!fotoCatalogo) {
+        if (propriaValida) resumo.preservadasProprias++;
+        else resumo.semFoto.push({ id: p.id, nome: p.nome || 'Produto sem nome' });
+        return p;
+      }
+      if (fotoAtual === fotoCatalogo && !p.fotoRemovida) { resumo.jaCertos++; return p; }
+      if (propriaValida && !forcarProprias) { resumo.preservadasProprias++; return p; }
+      resumo.atualizados++;
+      return { ...p, foto: fotoCatalogo, fotoRemovida: false, updatedAt: agora };
+    });
+    return { produtos: novos, resumo };
+  }
+
   /* ---- Catálogo inicial (preços/estoque iniciais, editáveis) ---- */
   // [chave, nome, categoria, preço unidade, preço caixa, un/caixa, estoque, foto, novoNaVersao2]
   const CATALOGO_BRUTO = [
@@ -1193,7 +1230,7 @@
     METODOS, CATEGORIA_DESTILADOS, DOSES_CATALOGO, ehDestilado, tipoPadraoProduto,
     normalizarTipoItem, rotuloTipoItem, detalheLancado, formatarNumero, formatarEstoque,
     estoqueBaixoProduto, paraCentavos, formatarReais, precoItem, criarItem, totalItem,
-    FOTOS_EXEMPLOS, fotoDoExemplo, fotoValida, aplicarFotosExemplos,
+    FOTOS_EXEMPLOS, fotoDoExemplo, fotoValida, aplicarFotosExemplos, sincronizarFotosProdutos,
     subtotalItens, unidadesDoItem, calcularConta, dividirIgual, totalPagamentos,
     saldoRestante, troco, movimentarEstoque, estoqueInsuficiente, resumoDia,
     dataLocalISO, diaAnteriorISO, relatorioDia, csvRelatorioDia,

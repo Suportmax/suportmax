@@ -41,6 +41,11 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
   da garrafa e doses por garrafa editáveis). Foto por câmera/galeria do
   celular (reduzida para no máximo 512px) ou URL de imagem; a foto aparece
   grande na grade do Balcão e das Mesas e em miniatura na lista de Produtos.
+  Botão **🔄 Sincronizar fotos dos produtos** em Produtos: confere todos e
+  põe a foto real do catálogo em quem estiver sem foto ou com foto
+  genérica/quebrada (casa por nome, com ou sem acento), preservando a foto
+  colocada pelo dono — com opção confirmada de trocar também as dele — e
+  mostra o resumo (atualizadas, já certas, preservadas, sem foto).
 - **📊 Relatório de vendas por dia:** escolher o dia (hoje/ontem/calendário),
   total vendido, número de vendas, ticket médio, comparação com o dia
   anterior, total por forma de pagamento, balcão × mesas, produtos mais

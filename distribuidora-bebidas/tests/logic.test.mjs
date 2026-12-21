@@ -151,6 +151,54 @@ teste('fotoValida aceita dataURL, URL e arquivo do sistema', () => {
 });
 
 
+teste('sincronizar fotos casa por nome, preserva foto própria e resume', () => {
+  const produtos = [
+    { id: 'a', nome: 'SKOL LATA' },                                  // criado por ele, sem foto
+    { id: 'b', nome: 'Coca 2L', foto: 'exemplo:refrigerante-2l' },  // foto genérica antiga
+    { id: 'c', nome: 'Carvao 3kg', foto: 'exemplo:quebrada' },      // sem acento + foto quebrada
+    { id: 'd', nome: 'Guarana Antarctica 2L' },                      // nome sem acento
+    { id: 'e', nome: 'Heineken long neck 330ml', foto: 'exemplo:heineken-long-neck' }, // já certa
+    { id: 'f', nome: 'Brahma lata 350ml', foto: 'data:image/jpeg;base64,AAAA' },        // foto dele
+    { id: 'g', nome: 'Produto da casa xyz' },                        // sem casamento
+    { id: 'h', nome: 'Gelo 5kg', fotoRemovida: true },               // removida: botão traz de volta
+  ];
+  const { produtos: novos, resumo } = L.sincronizarFotosProdutos(produtos, { agora: '2026-12-20T21:00:00.000Z' });
+  assert.equal(novos[0].foto, 'exemplo:skol-lata');
+  assert.equal(novos[1].foto, 'exemplo:coca-2l');
+  assert.equal(novos[2].foto, 'exemplo:carvao-3kg');
+  assert.equal(novos[3].foto, 'exemplo:guarana-2l');
+  assert.equal(novos[4].foto, 'exemplo:heineken-long-neck');
+  assert.equal(novos[5].foto, 'data:image/jpeg;base64,AAAA'); // foto própria preservada
+  assert.equal(novos[6].foto, undefined);
+  assert.equal(novos[7].foto, 'exemplo:gelo-5kg');
+  assert.equal(novos[7].fotoRemovida, false);
+  assert.equal(novos[0].updatedAt, '2026-12-20T21:00:00.000Z');
+  assert.deepEqual(
+    { total: resumo.total, atualizados: resumo.atualizados, jaCertos: resumo.jaCertos, preservadas: resumo.preservadasProprias },
+    { total: 8, atualizados: 5, jaCertos: 1, preservadas: 1 });
+  assert.deepEqual(resumo.semFoto, [{ id: 'g', nome: 'Produto da casa xyz' }]);
+  assert.equal(produtos[0].foto, undefined); // não muta o original
+  // segunda sincronização: tudo certo ou preservado, nada atualiza
+  const deNovo = L.sincronizarFotosProdutos(novos);
+  assert.equal(deNovo.resumo.atualizados, 0);
+  assert.equal(deNovo.resumo.jaCertos, 6);
+});
+
+teste('sincronizar fotos forçando troca também as fotos do dono', () => {
+  const produtos = [
+    { id: 'a', nome: 'Brahma lata 350ml', foto: 'https://exemplo.com/minha.jpg' },
+    { id: 'b', nome: 'Produto da casa xyz', foto: 'data:image/jpeg;base64,BBBB' },
+  ];
+  const padrao = L.sincronizarFotosProdutos(produtos);
+  assert.equal(padrao.resumo.atualizados, 0);
+  assert.equal(padrao.resumo.preservadasProprias, 2); // sem casamento, mas tem foto própria
+  assert.equal(padrao.resumo.semFoto.length, 0);
+  const forcado = L.sincronizarFotosProdutos(produtos, { forcarProprias: true });
+  assert.equal(forcado.produtos[0].foto, 'exemplo:brahma-lata');
+  assert.equal(forcado.produtos[1].foto, 'data:image/jpeg;base64,BBBB'); // sem casamento: fica
+  assert.equal(forcado.resumo.atualizados, 1);
+});
+
 /* ---- Catálogo novo e sincronização sem perda ---- */
 let seqId = 0;
 const gerarId = () => 'novo-' + (++seqId);

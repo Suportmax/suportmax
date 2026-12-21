@@ -232,6 +232,21 @@ input::placeholder { color: #8f887a; }
   background: #ffc400; color: #111; border: 2px solid #111; border-radius: 999px;
   font-weight: 900; font-size: 16px;
 }
+.progressoFotos {
+  height: 16px; border-radius: 999px; overflow: hidden;
+  background: #242424; border: 1px solid #4a4a4a; margin: 12px 0 4px;
+}
+.progressoFotos > div {
+  height: 100%; background: #ffc400; border-radius: 999px;
+  transition: width .25s ease;
+}
+.opcaoCheck {
+  display: flex; align-items: center; gap: 12px; cursor: pointer;
+  background: #242424; border: 1px solid #4a4a4a; border-radius: 14px;
+  padding: 14px; font-weight: 700; margin-top: 12px;
+}
+.opcaoCheck input { width: 24px; height: 24px; accent-color: #ffc400; flex: 0 0 auto; }
+
 .faixaResumo { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
 .resumoPill {
   background: #242424; border: 1px solid #4a4a4a; border-radius: 999px;
