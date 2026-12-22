@@ -19,7 +19,7 @@ function extrair(nome) {
   return match[0];
 }
 
-test('cache v140', () => assert.ok(sw.includes('suportmax-crm-v140')));
+test('cache v141', () => assert.ok(sw.includes('suportmax-crm-v141')));
 
 test('BI é admin-only: menu, VIEWS_ADMIN e guarda na tela', () => {
   assert.ok(html.includes('data-view="bi" data-needs-admin'), 'item BI com data-needs-admin');
@@ -30,9 +30,9 @@ test('BI é admin-only: menu, VIEWS_ADMIN e guarda na tela', () => {
 });
 
 test('BI sem CDN nova: gráficos SVG/div próprios', () => {
-  const bi = app.slice(app.indexOf('BI (v140)'), app.indexOf('function resumoRelatorio()'));
+  const bi = app.slice(app.indexOf('BI (v141)'), app.indexOf('function resumoRelatorio()'));
   assert.ok(bi.includes('<svg'), 'gráfico SVG próprio');
-  assert.ok(!/https?:\/\//.test(bi), 'sem URL externa no BI');
+  assert.ok(!/https?:\/\/(?!wa\.me\/)/.test(bi), 'sem URL externa no BI além do WhatsApp de cobrança');
   assert.ok(css.includes('.bi-kpis') && css.includes('@media print'), 'CSS do BI e impressão');
 });
 
@@ -68,23 +68,28 @@ function montar() {
     listaBoletos: () => ctx.db.boletos, listaContasPagar: () => ctx.db.contasPagar,
     listaLancamentos: () => ctx.db.lancamentos, listaProdutos: () => ctx.db.produtos,
     listaTarefas: () => ctx.db.tarefas,
-    contasReceber: () => [{ aberto: 300, vencido: true, venc: '2026-11-01' }],
+    contasReceber: () => [{ o: { id: 'o1', clienteId: 'c1' }, aberto: 300, vencido: true, venc: '2026-11-01' }],
     emissorVazio: () => ({ nome: '', telefone: '' }),
     csvEsc: (v) => String(v == null ? '' : v),
     baixar: () => {}, toast: () => {},
     souAdmin: () => true,
+    STATUS_ORC: [{ id: 'enviado', label: 'Enviado' }, { id: 'aprovado', label: 'Aprovado' }],
+    statusOrc: (id) => ({ label: id }), statusOS: (id) => ({ label: id }),
+    custoUnitItem: (i) => Number(i.custoUnit) || 0,
+    orcQuitado: (o) => (o.pagamentos || []).reduce((s2, p) => s2 + p.valor, 0) >= (o.total || 0) && o.total > 0,
+    orcAprovadoOuAguardandoPagamento2: () => false,
   };
   ctx.db.orcamentos = [
     { id: 'o1', clienteId: 'c1', status: 'aprovado', data: '2026-12-05', total: 1000,
-      itens: [{ desc: 'Câmera <script>', qtd: 2, preco: 500 }],
+      itens: [{ desc: 'Câmera <script>', qtd: 2, preco: 500, custoUnit: 300 }],
       pagamentos: [{ valor: 400, data: '2026-12-06' }] },
     { id: 'o2', clienteId: 'c1', status: 'enviado', data: '2026-12-07', total: 500, itens: [], pagamentos: [] },
   ];
   ctx.db.boletos = [{ id: 'b1', status: 'pago', valor: 200, dataPagamento: '2026-12-08', vencimento: '2026-12-08' },
                     { id: 'b2', status: 'aberto', valor: 150, vencimento: '2026-10-01' }];
   ctx.db.lancamentos = [{ tipo: 'despesa', valor: 100, data: '2026-12-09' }];
-  const nomes = ['esc', 'biPeriodoDatas', 'biNoPeriodo', 'biMeses', 'biDados', 'biBarras', 'biGraficoMeses', 'biSecao', 'htmlBI'];
-  runInNewContext(['let biFiltro = { periodo:\'mes\', ini:\'\', fim:\'\' };',
+  const nomes = ['esc', 'biPeriodoDatas', 'biNoPeriodo', 'biMeses', 'biDataISO', 'biSomaDias', 'biDiasEntre', 'biMediaMediana', 'biVariacao', 'biABC', 'biClienteOk', 'biTelefoneWhats', 'biCalcular', 'biDados', 'biSparkline', 'biBarras', 'biGraficoMeses', 'biSecao', 'biTabelaABC', 'biDetalhe', 'htmlBI'];
+  runInNewContext(['let biFiltro = { periodo:\'mes\', ini:\'\', fim:\'\', clienteId:\'\', status:\'\', drill:\'\' };',
     ...nomes.map(extrair), `globalThis.__api={${nomes.join(',')}};`].join('\n'), ctx);
   return ctx.__api;
 }
@@ -112,4 +117,23 @@ test('BI escapa nome de cliente/item e mostra estado vazio honesto', () => {
   assert.ok(!tela.includes('Cliente <b>Um</b>'), 'cliente escapado');
   assert.ok(tela.includes('Faturamento no período'));
   assert.ok(tela.includes('data-bi-periodo="12m"'));
+});
+
+test('BI v141: variação, ABC, previsão, funil, margem e devedores', () => {
+  const api = montar();
+  const d = api.biDados();
+  assert.ok(d.anterior, 'período anterior calculado');
+  assert.equal(d.previsao.d30, 450); // vencido entra nos próximos 30
+  assert.equal(d.funil[0].qtd, 2);
+  assert.equal(d.funil[1].qtd, 1);
+  assert.equal(d.margem.cobertura, 100);
+  assert.equal(d.margem.lucro, 400); // 1000 - 2x300
+  assert.equal(d.margem.pct, 40);
+  assert.equal(d.abcClientes[0].classe, 'A');
+  assert.equal(d.devedores.reduce((s2,x)=>s2+x.valor,0), 450);
+  assert.ok(d.devedores[0].maiorAtraso >= 51);
+  const tela = api.htmlBI();
+  for (const trecho of ['Previsão de recebimento (estimativa)', 'Funil comercial', 'Curva ABC de clientes',
+    'Inadimplência detalhada', 'Tempos médios', 'biCliente', 'biStatus', 'novo no período'])
+    assert.ok(tela.includes(trecho), 'tela do BI v141 tem: ' + trecho);
 });

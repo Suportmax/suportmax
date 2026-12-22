@@ -4200,6 +4200,7 @@ document.getElementById('view').addEventListener('change', e=>{
     os.atualizadoEm = agoraDT();
     if(os.status!=='concluida' && osArquivada(os)) delete os.arquivadaEm; /* reabriu: sai do arquivo */
     if(os.status==='concluida' && antes!=='concluida'){
+      os.concluidaEm = hojeISO(); /* v141: tempo de OS no BI */
       posVendaOS(os);
       if(arquivarOrcamento(os, 'Serviço concluído')){
         auditar('ordem', `Orçamento vinculado à ordem ${os.numero} arquivado automaticamente`);
@@ -4236,6 +4237,9 @@ document.getElementById('view').addEventListener('change', e=>{
   const stAnt = o.status;
   o.status = sel.value;
   if(stAnt!=='enviado' && o.status==='enviado'){ o.aguardandoAprovacaoCliente = true; o.aguardandoAprovacaoEm = agoraDT(); }
+  if(!['aprovado','aguardando_pagamento','aguardando_entrega'].includes(stAnt)
+     && ['aprovado','aguardando_pagamento','aguardando_entrega'].includes(o.status) && !o.aprovadoEm)
+    o.aprovadoEm = hojeISO(); /* v141: tempo até aprovação no BI */
   if(o.status!=='enviado'){ o.aguardandoAprovacaoCliente = false; }
   salvar(); render();
   toast(`Orçamento ${o.numero} agora está "${statusOrc(o.status).label}".`);
@@ -7095,6 +7099,9 @@ function formOrcamento(id, clientePreId){
       const stAnt = o.status;
       Object.assign(o, dados); 
       if(stAnt!=='enviado' && o.status==='enviado'){ o.aguardandoAprovacaoCliente = true; o.aguardandoAprovacaoEm = agoraDT(); }
+  if(!['aprovado','aguardando_pagamento','aguardando_entrega'].includes(stAnt)
+     && ['aprovado','aguardando_pagamento','aguardando_entrega'].includes(o.status) && !o.aprovadoEm)
+    o.aprovadoEm = hojeISO(); /* v141: tempo até aprovação no BI */
       if(o.status!=='enviado'){ o.aguardandoAprovacaoCliente = false; }
       toast('Orçamento atualizado.'); 
     }
@@ -14718,14 +14725,13 @@ function ligarRelatorios(){
 
 
 /* =========================================================
-   BI (v140) — painel de indicadores, SOMENTE administrador.
-   Usa só dados que o CRM já tem; nada é inventado. Faturamento =
-   orçamentos aprovados/aguardando + vendas de OS (mesma base dos
-   Relatórios). Recebido = pagamentos de orçamentos + boletos pagos
-   + receitas manuais. Saídas = despesas manuais + contas a pagar
-   pagas. Gráficos em SVG próprio, sem CDN nova.
+   BI (v141) — painel profissional, SOMENTE administrador.
+   Usa só dados que o CRM já tem; nada é inventado. Estimativas
+   são rotuladas. Faturamento = orçamentos aprovados/aguardando
+   + vendas de OS. Recebido = pagamentos + boletos pagos +
+   receitas manuais. Gráficos em SVG próprio, sem CDN nova.
    ========================================================= */
-let biFiltro = { periodo:'6m', ini:'', fim:'' };
+let biFiltro = { periodo:'6m', ini:'', fim:'', clienteId:'', status:'', drill:'' };
 function biPeriodoDatas(){
   const hoje = new Date(); const fim = hojeISO();
   const iniDe = (ano, mes)=> ano+'-'+String(mes).padStart(2,'0')+'-01';
@@ -14753,55 +14759,106 @@ function biMeses(ini, fim){
   while((ano < anoF || (ano===anoF && mes <= mesF)) && guarda++ < 36){
     const chave = ano+'-'+String(mes).padStart(2,'0');
     const rotulo = new Date(ano, mes-1, 1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','')+'/'+String(ano).slice(2);
-    meses.push({ chave, rotulo, faturado:0, recebido:0, entradas:0, saidas:0 });
+    meses.push({ chave, rotulo, faturado:0, recebido:0, entradas:0, saidas:0, vendas:0, osConcluidas:0 });
     mes++; if(mes>12){ mes=1; ano++; }
   }
   return meses;
 }
-function biDados(){
-  const { ini, fim } = biPeriodoDatas();
+function biDataISO(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function biSomaDias(iso, dias){
+  const d = new Date(String(iso).slice(0,10)+'T12:00:00');
+  d.setDate(d.getDate()+dias);
+  return biDataISO(d);
+}
+function biDiasEntre(a, b){
+  if(!a || !b) return null;
+  const da = new Date(String(a).slice(0,10)+'T12:00:00');
+  const db2 = new Date(String(b).slice(0,10)+'T12:00:00');
+  if(isNaN(da) || isNaN(db2)) return null;
+  return Math.round((db2-da)/86400000);
+}
+function biMediaMediana(valores){
+  const v = valores.filter(x=>x!=null && isFinite(x)).sort((a,b)=>a-b);
+  if(!v.length) return { n:0, media:null, mediana:null };
+  const meio = Math.floor(v.length/2);
+  return { n:v.length,
+    media: v.reduce((s,x)=>s+x,0)/v.length,
+    mediana: v.length%2 ? v[meio] : (v[meio-1]+v[meio])/2 };
+}
+function biVariacao(atual, anterior, menorMelhor){
+  if(anterior==null || !isFinite(anterior)) return null;
+  if(!anterior) return atual ? { pct:null, seta:'▲', bom:!menorMelhor, texto:'novo no período' } : null;
+  const pct = (atual-anterior)/Math.abs(anterior)*100;
+  if(Math.abs(pct) < 0.05) return { pct:0, seta:'■', bom:true, texto:'igual ao período anterior' };
+  const subiu = pct > 0;
+  return { pct, seta: subiu?'▲':'▼', bom: menorMelhor ? !subiu : subiu,
+    texto: (subiu?'+':'')+pct.toFixed(1).replace('.',',')+'% vs período anterior' };
+}
+function biABC(itens){
+  const ordenados = itens.slice().sort((a,b)=>b.valor-a.valor);
+  const total = ordenados.reduce((s,i)=>s+i.valor,0);
+  let acumulado = 0;
+  return ordenados.map(i=>{
+    const antes = total ? acumulado/total*100 : 0;
+    acumulado += i.valor;
+    const pct = total ? i.valor/total*100 : 0;
+    const acum = total ? acumulado/total*100 : 0;
+    return { ...i, pct, acum, classe: antes < 80 ? 'A' : antes < 95 ? 'B' : 'C' };
+  });
+}
+function biClienteOk(id){ return !biFiltro.clienteId || id === biFiltro.clienteId; }
+function biTelefoneWhats(clienteId){
+  const c = (db.clientes||[]).find(x=>x.id===clienteId);
+  let tel = String((c && (c.telefone||c.celular||c.whatsapp)) || '').replace(/\D/g,'');
+  if(tel.length===10 || tel.length===11) tel = '55'+tel;
+  return tel.length>=12 ? tel : '';
+}
+function biCalcular(ini, fim){
   const meses = biMeses(ini, fim);
   const porMes = {}; meses.forEach(m=>{ porMes[m.chave]=m; });
   const somaMes = (data, campo, valor)=>{
     const m = porMes[String(data||'').slice(0,7)];
     if(m) m[campo] += Number(valor)||0;
   };
-  const orcs = listaOrcamentos();
-  const orcsPeriodo = orcs.filter(o=>biNoPeriodo(o.data, ini, fim));
+  const orcs = listaOrcamentos().filter(o=>biClienteOk(o.clienteId));
+  const orcsPeriodo = orcs.filter(o=>biNoPeriodo(o.data, ini, fim)
+    && (!biFiltro.status || o.status===biFiltro.status));
   const aprovados = orcsPeriodo.filter(orcAprovadoOuAguardandoPagamento);
-  const vendasOS = listaOrdens().filter(o=>o.status==='vendida' && biNoPeriodo(dataVendaOS(o), ini, fim));
-  aprovados.forEach(o=>somaMes(o.data,'faturado',totalOrc(o)));
-  vendasOS.forEach(o=>somaMes(dataVendaOS(o),'faturado',valorVendaOS(o)));
+  const vendasOS = listaOrdens().filter(o=>o.status==='vendida' && biClienteOk(o.clienteId)
+    && (!biFiltro.status || biFiltro.status==='aprovado')
+    && biNoPeriodo(dataVendaOS(o), ini, fim));
+  aprovados.forEach(o=>{ somaMes(o.data,'faturado',totalOrc(o)); somaMes(o.data,'vendas',1); });
+  vendasOS.forEach(o=>{ somaMes(dataVendaOS(o),'faturado',valorVendaOS(o)); somaMes(dataVendaOS(o),'vendas',1); });
   const faturamento = aprovados.reduce((s,o)=>s+totalOrc(o),0) + vendasOS.reduce((s,o)=>s+valorVendaOS(o),0);
   const qtdVendas = aprovados.length + vendasOS.length;
 
-  /* Recebido no período: pagamentos + boletos pagos + receitas manuais */
   let recebido = 0;
   orcs.forEach(o=>pagamentosDe(o).forEach(p=>{
     if(biNoPeriodo(p.data, ini, fim)){ recebido += Number(p.valor)||0; somaMes(p.data,'recebido',p.valor); somaMes(p.data,'entradas',p.valor); }
   }));
-  listaBoletos().filter(b=>b.status==='pago').forEach(b=>{
+  listaBoletos().filter(b=>b.status==='pago' && biClienteOk(b.clienteId)).forEach(b=>{
     if(biNoPeriodo(b.dataPagamento, ini, fim)){ recebido += Number(b.valor)||0; somaMes(b.dataPagamento,'recebido',b.valor); somaMes(b.dataPagamento,'entradas',b.valor); }
   });
-  listaLancamentos().forEach(l=>{
-    if(!biNoPeriodo(l.data, ini, fim)) return;
-    if(l.tipo==='receita'){ recebido += valorLanc(l); somaMes(l.data,'recebido',valorLanc(l)); somaMes(l.data,'entradas',valorLanc(l)); }
-    else somaMes(l.data,'saidas',valorLanc(l));
-  });
-  listaContasPagar().filter(c=>c.status==='pago').forEach(c=>{
-    if(biNoPeriodo(c.dataPagamento, ini, fim)) somaMes(c.dataPagamento,'saidas',c.valor);
-  });
+  if(!biFiltro.clienteId){
+    listaLancamentos().forEach(l=>{
+      if(!biNoPeriodo(l.data, ini, fim)) return;
+      if(l.tipo==='receita'){ recebido += valorLanc(l); somaMes(l.data,'recebido',valorLanc(l)); somaMes(l.data,'entradas',valorLanc(l)); }
+      else somaMes(l.data,'saidas',valorLanc(l));
+    });
+    listaContasPagar().filter(c=>c.status==='pago').forEach(c=>{
+      if(biNoPeriodo(c.dataPagamento, ini, fim)) somaMes(c.dataPagamento,'saidas',c.valor);
+    });
+  }
   const saidas = meses.reduce((s,m)=>s+m.saidas,0);
 
-  /* A receber agora (independe do período): orçamentos abertos + boletos */
-  const receber = contasReceber();
-  const bolsAbertos = listaBoletos().filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
+  const receber = contasReceber().filter(c=>c.o && biClienteOk(c.o.clienteId));
+  const bolsAbertos = listaBoletos().filter(b=>biClienteOk(b.clienteId)
+    && ['aberto','vence-hoje','vencido'].includes(statusBoleto(b)));
   const aReceberVencido = receber.filter(c=>c.vencido).reduce((s,c)=>s+c.aberto,0)
     + bolsAbertos.filter(b=>statusBoleto(b)==='vencido').reduce((s,b)=>s+(Number(b.valor)||0),0);
   const aReceberAVencer = receber.filter(c=>!c.vencido).reduce((s,c)=>s+c.aberto,0)
     + bolsAbertos.filter(b=>statusBoleto(b)!=='vencido').reduce((s,b)=>s+(Number(b.valor)||0),0);
 
-  /* Inadimplência por faixa de atraso */
   const faixas = [
     { rotulo:'1–30 dias', valor:0, qtd:0 }, { rotulo:'31–60 dias', valor:0, qtd:0 },
     { rotulo:'61–90 dias', valor:0, qtd:0 }, { rotulo:'Mais de 90 dias', valor:0, qtd:0 }
@@ -14815,14 +14872,31 @@ function biDados(){
   receber.filter(c=>c.vencido).forEach(c=>faixaDe(c.venc, c.aberto));
   bolsAbertos.filter(b=>statusBoleto(b)==='vencido').forEach(b=>faixaDe(b.vencimento, b.valor));
 
-  /* OS do período por status */
-  const ordensPeriodo = listaOrdens().filter(o=>biNoPeriodo(o.data||o.criadoEm, ini, fim));
+  /* Inadimplência detalhada por cliente */
+  const devedoresMap = {};
+  const addDevedor = (id, nome, valor, venc)=>{
+    const k = id || nome; if(!k) return;
+    if(!devedoresMap[k]) devedoresMap[k] = { id:id||'', nome:nome||'—', valor:0, qtd:0, maiorAtraso:0, vencMaisAntigo:'' };
+    const d = devedoresMap[k];
+    d.valor += Number(valor)||0; d.qtd++;
+    const atraso = Math.max(0, -(diasAte(venc)||0));
+    if(atraso > d.maiorAtraso) d.maiorAtraso = atraso;
+    if(venc && (!d.vencMaisAntigo || venc < d.vencMaisAntigo)) d.vencMaisAntigo = venc;
+  };
+  receber.filter(c=>c.vencido).forEach(c=>addDevedor(c.o.clienteId, nomeClienteOrc(c.o), c.aberto, c.venc));
+  bolsAbertos.filter(b=>statusBoleto(b)==='vencido')
+    .forEach(b=>addDevedor(b.clienteId, b.clienteNome || nomeClienteOrc(b), b.valor, b.vencimento));
+  const devedores = Object.values(devedoresMap).sort((a,b)=>b.valor-a.valor);
+
+  const ordensPeriodo = listaOrdens().filter(o=>biClienteOk(o.clienteId)
+    && biNoPeriodo(o.data||o.criadoEm, ini, fim));
   const osPorStatus = STATUS_OS.map(s=>({ ...s, qtd: ordensPeriodo.filter(o=>o.status===s.id).length }))
     .filter(s=>s.qtd>0);
-  const osAbertas = listaOrdens().filter(o=>!['concluida','cancelada','vendida'].includes(o.status) && !osArquivada(o)).length;
-  const osConcluidas = ordensPeriodo.filter(o=>['concluida','vendida'].includes(o.status)).length;
+  const osAbertas = listaOrdens().filter(o=>biClienteOk(o.clienteId)
+    && !['concluida','cancelada','vendida'].includes(o.status) && !osArquivada(o)).length;
+  const osConcluidasLista = ordensPeriodo.filter(o=>['concluida','vendida'].includes(o.status));
+  osConcluidasLista.forEach(o=>somaMes(o.concluidaEm||o.arquivadaEm||dataVendaOS(o)||o.data,'osConcluidas',1));
 
-  /* Receita por cliente (top 10) e por item/serviço */
   const porCliente = {};
   const addCliente = (id, nome, valor)=>{
     const k = id || nome; if(!k) return;
@@ -14831,30 +14905,82 @@ function biDados(){
   };
   aprovados.forEach(o=>addCliente(o.clienteId, nomeClienteOrc(o), totalOrc(o)));
   vendasOS.forEach(o=>addCliente(o.clienteId, nomeClienteOrdem(o), valorVendaOS(o)));
-  const topClientes = Object.values(porCliente).sort((a,b)=>b.valor-a.valor).slice(0,10);
+  const abcClientes = biABC(Object.values(porCliente));
+  const topClientes = abcClientes.slice(0,10);
 
   const porItem = {};
+  let itensTotal = 0, itensComCusto = 0, receitaComCusto = 0, custoTotal = 0, receitaItens = 0;
   const addItens = itens=>(itens||[]).forEach(i=>{
     const nome = String(i && i.desc || '').trim(); if(!nome) return;
     const k = nome.toLowerCase();
     if(!porItem[k]) porItem[k] = { nome, qtd:0, valor:0 };
     porItem[k].qtd += Number(i.qtd)||0; porItem[k].valor += itemTotal(i);
+    itensTotal++; receitaItens += itemTotal(i);
+    const custoUnit = (typeof custoUnitItem==='function') ? custoUnitItem(i) : 0;
+    if(custoUnit > 0){
+      itensComCusto++;
+      receitaComCusto += itemTotal(i);
+      custoTotal += custoUnit * (Number(i.qtd)||0);
+    }
   });
   aprovados.forEach(o=>addItens(itensDe(o)));
   vendasOS.forEach(o=>addItens(itensOS(o)));
-  const topItens = Object.values(porItem).sort((a,b)=>b.valor-a.valor).slice(0,10);
+  const abcItens = biABC(Object.values(porItem));
+  const topItens = abcItens.slice(0,10);
+  const margem = {
+    itensTotal, itensComCusto,
+    cobertura: itensTotal ? Math.round(itensComCusto/itensTotal*100) : 0,
+    receitaComCusto, custoTotal,
+    lucro: receitaComCusto - custoTotal,
+    pct: receitaComCusto ? (receitaComCusto-custoTotal)/receitaComCusto*100 : null
+  };
 
-  /* Clientes: novos no período e ativos (compraram no período) */
-  const clientesNovos = (db.clientes||[]).filter(c=>biNoPeriodo(c.criadoEm, ini, fim)).length;
+  /* Funil: orçamento -> aprovado -> OS vinculada -> concluída -> pago */
+  const idsAprovados = new Set(aprovados.map(o=>o.id));
+  const osDoFunil = listaOrdens().filter(o=>o.orcamentoId && idsAprovados.has(o.orcamentoId));
+  const osConclFunil = osDoFunil.filter(o=>['concluida','vendida'].includes(o.status));
+  const pagosFunil = aprovados.filter(o=>typeof orcQuitado==='function' && orcQuitado(o));
+  const funil = [
+    { rotulo:'Orçamentos criados', qtd:orcsPeriodo.length, valor:orcsPeriodo.reduce((s,o)=>s+totalOrc(o),0) },
+    { rotulo:'Aprovados', qtd:aprovados.length, valor:aprovados.reduce((s,o)=>s+totalOrc(o),0) },
+    { rotulo:'Viraram OS', qtd:osDoFunil.length, valor:osDoFunil.reduce((s,o)=>s+(Number(o.valor)||0),0) },
+    { rotulo:'OS concluídas/vendidas', qtd:osConclFunil.length, valor:osConclFunil.reduce((s,o)=>s+(Number(o.valor)||0),0) },
+    { rotulo:'Orçamentos pagos (quitados)', qtd:pagosFunil.length, valor:pagosFunil.reduce((s,o)=>s+totalOrc(o),0) }
+  ];
+
+  /* Tempos médios (só onde há data registrada; cobertura informada) */
+  const temposAprovacao = aprovados.map(o=>biDiasEntre(o.data, o.aprovadoEm)).filter(x=>x!=null && x>=0);
+  const temposOS = osConcluidasLista
+    .map(o=>biDiasEntre(o.data||o.criadoEm, o.concluidaEm||o.arquivadaEm||dataVendaOS(o)))
+    .filter(x=>x!=null && x>=0);
+  const temposPagamento = [];
+  orcs.forEach(o=>{
+    const venc = o.vencimento || o.validade;
+    if(!venc) return;
+    pagamentosDe(o).forEach(p=>{
+      if(biNoPeriodo(p.data, ini, fim)){
+        const d = biDiasEntre(venc, p.data);
+        if(d!=null) temposPagamento.push(d);
+      }
+    });
+  });
+  listaBoletos().filter(b=>b.status==='pago' && biClienteOk(b.clienteId)
+    && biNoPeriodo(b.dataPagamento, ini, fim)).forEach(b=>{
+    const d = biDiasEntre(b.vencimento, b.dataPagamento);
+    if(d!=null) temposPagamento.push(d);
+  });
+  const tempos = {
+    aprovacao: { ...biMediaMediana(temposAprovacao), base: aprovados.length },
+    os: { ...biMediaMediana(temposOS), base: osConcluidasLista.length },
+    pagamento: biMediaMediana(temposPagamento)
+  };
+
+  const clientesNovos = (db.clientes||[]).filter(c=>biClienteOk(c.id) && biNoPeriodo(c.criadoEm, ini, fim)).length;
   const clientesAtivos = Object.keys(porCliente).length;
-
-  /* Tarefas do período por status */
   const tarefasPeriodo = listaTarefas().filter(t=>!t.arquivada && biNoPeriodo(t.data||t.criadoEm, ini, fim));
   const tarefasPorStatus = STATUS_TAREFAS.map(s=>({
     rotulo: nomeStatusTarefa(s.id), qtd: tarefasPeriodo.filter(t=>statusTarefa(t)===s.id).length
   })).filter(s=>s.qtd>0);
-
-  /* Estoque baixo agora */
   const estoqueBaixo = listaProdutos().filter(p=>{
     const q = Number(p.estoque); const min = Number(p.estoqueMinimo);
     return Number.isFinite(q) && Number.isFinite(min) && min>0 && q<=min;
@@ -14862,12 +14988,93 @@ function biDados(){
 
   return { ini, fim, meses, faturamento, recebido, saidas, qtdVendas,
     ticket: qtdVendas ? faturamento/qtdVendas : 0,
-    orcsPeriodo, aprovados, conversao: orcsPeriodo.length ? Math.round(aprovados.length/orcsPeriodo.length*100) : 0,
-    aReceberVencido, aReceberAVencer, faixas, osPorStatus, osAbertas, osConcluidas,
-    topClientes, topItens, clientesNovos, clientesAtivos, tarefasPorStatus, estoqueBaixo,
+    orcsPeriodo, aprovados, vendasOS,
+    conversao: orcsPeriodo.length ? Math.round(aprovados.length/orcsPeriodo.length*100) : 0,
+    aReceberVencido, aReceberAVencer, faixas, devedores, receber, bolsAbertos,
+    osPorStatus, osAbertas, osConcluidas: osConcluidasLista.length, ordensPeriodo,
+    topClientes, abcClientes, topItens, abcItens, margem, funil, tempos,
+    clientesNovos, clientesAtivos, tarefasPorStatus, estoqueBaixo,
     temDados: !!(orcsPeriodo.length || vendasOS.length || recebido || saidas || tarefasPeriodo.length) };
 }
-/* Barras horizontais simples (SVG-free, div) com valor ao lado */
+function biDados(){
+  const { ini, fim } = biPeriodoDatas();
+  const d = biCalcular(ini, fim);
+  /* Período anterior de mesma duração, imediatamente antes */
+  let anterior = null;
+  if(ini){
+    const dias = Math.max(1, (biDiasEntre(ini, fim)||0)+1);
+    const fimAnt = biSomaDias(ini, -1);
+    const iniAnt = biSomaDias(fimAnt, -(dias-1));
+    anterior = { ...biCalcular(iniAnt, fimAnt), ini:iniAnt, fim:fimAnt };
+  }
+  d.anterior = anterior;
+
+  /* Previsão honesta: a receber aberto por vencimento (vencido entra nos 30) */
+  const hoje = hojeISO();
+  const proj = { d30:0, d60:0, d90:0, depois:0, semVenc:0 };
+  const somaProj = (venc, valor)=>{
+    const v = Number(valor)||0;
+    if(!venc){ proj.semVenc += v; return; }
+    const dias = biDiasEntre(hoje, venc);
+    if(dias==null){ proj.semVenc += v; return; }
+    if(dias <= 30) proj.d30 += v;
+    else if(dias <= 60) proj.d60 += v;
+    else if(dias <= 90) proj.d90 += v;
+    else proj.depois += v;
+  };
+  d.receber.forEach(c=>somaProj(c.venc, c.aberto));
+  d.bolsAbertos.forEach(b=>somaProj(b.vencimento, b.valor));
+  const mesesComFat = d.meses.filter(m=>m.faturado>0);
+  const mediaMensal = mesesComFat.length
+    ? mesesComFat.reduce((s,m)=>s+m.faturado,0)/mesesComFat.length : 0;
+  d.previsao = { ...proj, mediaMensal, mesesBase: mesesComFat.length,
+    acumulado90: proj.d30+proj.d60+proj.d90 };
+
+  /* Alertas inteligentes (dados reais, sem chute) */
+  const alertas = [];
+  const mesAtual = hoje.slice(0,7);
+  const fatMesAtual = d.meses.find(m=>m.chave===mesAtual);
+  const idxMes = d.meses.findIndex(m=>m.chave===mesAtual);
+  const fatMesAnt = idxMes>0 ? d.meses[idxMes-1] : null;
+  if(fatMesAtual && fatMesAnt && fatMesAnt.faturado>0 && fatMesAtual.faturado < fatMesAnt.faturado*0.8){
+    alertas.push({ tipo:'queda', texto:'Faturamento do mês ('+brl(fatMesAtual.faturado)+') está '
+      +Math.round((1-fatMesAtual.faturado/fatMesAnt.faturado)*100)+'% abaixo do mês anterior ('+brl(fatMesAnt.faturado)+'), ainda com o mês em andamento.' });
+  }
+  if(d.topClientes.length && d.faturamento>0 && d.topClientes[0].pct >= 40){
+    alertas.push({ tipo:'concentracao', texto:'Concentração: '+d.topClientes[0].nome+' responde por '
+      +d.topClientes[0].pct.toFixed(0)+'% do faturamento do período ('+brl(d.topClientes[0].valor)+').' });
+  }
+  const vencSemana = d.receber.filter(c=>{ const x=diasAte(c.venc); return x!=null && x>=0 && x<=7; })
+      .reduce((s,c)=>s+c.aberto,0)
+    + d.bolsAbertos.filter(b=>{ const x=diasAte(b.vencimento); return x!=null && x>=0 && x<=7; })
+      .reduce((s,b)=>s+(Number(b.valor)||0),0);
+  if(vencSemana>0) alertas.push({ tipo:'vencendo', texto:brl(vencSemana)+' vencendo nos próximos 7 dias.' });
+  if(d.devedores.length) alertas.push({ tipo:'devedor', texto:'Maior devedor: '+d.devedores[0].nome
+    +' deve '+brl(d.devedores[0].valor)+' (maior atraso de '+d.devedores[0].maiorAtraso+' dia(s)).' });
+  /* Cliente que comprava sempre e sumiu: 3+ compras, última há 90+ dias */
+  const comprasPorCliente = {};
+  listaOrcamentos().filter(o=>orcAprovadoOuAguardandoPagamento(o) && biClienteOk(o.clienteId)).forEach(o=>{
+    const k = o.clienteId || nomeClienteOrc(o);
+    if(!comprasPorCliente[k]) comprasPorCliente[k] = { id:o.clienteId||'', nome:nomeClienteOrc(o), qtd:0, ultima:'' };
+    comprasPorCliente[k].qtd++;
+    if(String(o.data||'') > comprasPorCliente[k].ultima) comprasPorCliente[k].ultima = String(o.data||'').slice(0,10);
+  });
+  Object.values(comprasPorCliente)
+    .filter(c=>c.qtd>=3 && c.ultima && (biDiasEntre(c.ultima, hoje)||0) >= 90)
+    .sort((a,b)=>a.ultima.localeCompare(b.ultima)).slice(0,3)
+    .forEach(c=>alertas.push({ tipo:'sumido', texto:c.nome+' comprava sempre ('+c.qtd
+      +' compras) e não compra há '+(biDiasEntre(c.ultima, hoje)||0)+' dias (última em '+fmtData(c.ultima)+').' }));
+  d.alertas = alertas;
+  return d;
+}
+function biSparkline(valores, cor){
+  const v = valores.map(x=>Number(x)||0);
+  if(v.length<2 || !v.some(x=>x>0)) return '';
+  const maior = Math.max(...v), menor = Math.min(...v);
+  const amp = (maior-menor) || 1;
+  const pontos = v.map((x,i)=> (i/(v.length-1)*96+2).toFixed(1)+','+(26-((x-menor)/amp)*22).toFixed(1)).join(' ');
+  return `<svg class="bi-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pontos}" fill="none" stroke="${cor}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
 function biBarras(itens, cor){
   const maior = Math.max(1, ...itens.map(i=>Math.abs(i.valor)));
   return `<div class="bi-barras">${itens.map(i=>`
@@ -14877,58 +15084,173 @@ function biBarras(itens, cor){
       <b class="bi-barra-valor">${esc(i.texto)}</b>
     </div>`).join('')}</div>`;
 }
-/* Gráfico de colunas agrupadas por mês em SVG próprio */
 function biGraficoMeses(meses, series){
   const maior = Math.max(1, ...meses.flatMap(m=>series.map(s=>Math.abs(m[s.campo]||0))));
-  const larguraGrupo = 64, altura = 170, base = 140;
+  const larguraGrupo = 64, altura = 185, base = 145, topo = 18;
   const largura = Math.max(320, meses.length*larguraGrupo);
+  const grades = [0.25,0.5,0.75,1].map(f=>{
+    const y = base-(base-topo)*f;
+    return `<line x1="0" y1="${y}" x2="${largura}" y2="${y}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+      <text x="2" y="${y-3}" class="bi-svg-grade">${esc(brl(maior*f).replace(',00',''))}</text>`;
+  }).join('');
   const barras = meses.map((m, ix)=>{
     const x0 = ix*larguraGrupo + 8;
     const largBarra = Math.floor((larguraGrupo-16)/series.length);
     const cols = series.map((s, si)=>{
       const v = Math.abs(m[s.campo]||0);
-      const h = Math.max(v>0?3:0, Math.round(v/maior*(base-24)));
-      return `<rect x="${x0+si*largBarra}" y="${base-h}" width="${Math.max(4,largBarra-2)}" height="${h}" rx="3" fill="${s.cor}"><title>${esc(m.rotulo)} · ${esc(s.rotulo)}: ${esc(brl(m[s.campo]||0))}</title></rect>`;
+      const h = Math.max(v>0?3:0, Math.round(v/maior*(base-topo)));
+      return `<rect class="bi-svg-barra" data-bi-drill="mes:${esc(m.chave)}" x="${x0+si*largBarra}" y="${base-h}" width="${Math.max(4,largBarra-2)}" height="${h}" rx="3" fill="${s.cor}"><title>${esc(m.rotulo)} · ${esc(s.rotulo)}: ${esc(brl(m[s.campo]||0))} — toque para detalhar</title></rect>`;
     }).join('');
     return cols + `<text x="${x0+(larguraGrupo-16)/2}" y="${base+16}" text-anchor="middle" class="bi-svg-rotulo">${esc(m.rotulo)}</text>`;
   }).join('');
   return `<div class="bi-grafico-rolagem"><svg class="bi-svg" viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Gráfico por mês" preserveAspectRatio="xMinYMin meet">
-    <line x1="0" y1="${base}" x2="${largura}" y2="${base}" stroke="#cbd5e1" stroke-width="1"/>${barras}</svg></div>
-    <div class="bi-legenda">${series.map(s=>`<span><i style="background:${s.cor}"></i>${esc(s.rotulo)}</span>`).join('')}</div>`;
+    ${grades}<line x1="0" y1="${base}" x2="${largura}" y2="${base}" stroke="#cbd5e1" stroke-width="1"/>${barras}</svg></div>
+    <div class="bi-legenda">${series.map(s=>`<span><i style="background:${s.cor}"></i>${esc(s.rotulo)}</span>`).join('')}<span class="mini">toque numa barra para detalhar o mês</span></div>`;
 }
 function biSecao(titulo, corpo){
   return `<section class="op-card bi-secao"><h2 class="bi-secao-titulo">${titulo}</h2>${corpo}</section>`;
 }
+function biTabelaABC(titulo, itens, vazioTexto){
+  if(!itens.length) return biSecao(titulo, `<div class="vazio"><span class="big">📊</span>${vazioTexto}</div>`);
+  const resumo = ['A','B','C'].map(cl=>{
+    const doGrupo = itens.filter(i=>i.classe===cl);
+    const valor = doGrupo.reduce((s,i)=>s+i.valor,0);
+    const total = itens.reduce((s,i)=>s+i.valor,0);
+    return `<span class="bi-abc-resumo bi-abc-${cl.toLowerCase()}"><b>${cl}</b> ${doGrupo.length} · ${total?Math.round(valor/total*100):0}%</span>`;
+  }).join(' ');
+  return biSecao(titulo, `<div class="bi-abc-topo">${resumo}<span class="mini">A = até 80% do faturamento · B = até 95% · C = resto</span></div>
+    <div class="rel-lista">${itens.slice(0,15).map(i=>`
+      <div class="rel-linha bi-abc-linha">
+        <span class="bi-abc-badge bi-abc-${i.classe.toLowerCase()}">${i.classe}</span>
+        <span class="rel-nome">${esc(i.nome)}</span>
+        <span class="rel-qtd">${i.pct.toFixed(1).replace('.',',')}% · acum. ${i.acum.toFixed(0)}%</span>
+        <b class="rel-valor">${brl(i.valor)}</b>
+      </div>`).join('')}</div>
+    ${itens.length>15?`<p class="mini">Mostrando os 15 primeiros de ${itens.length}. O CSV traz todos.</p>`:''}`);
+}
+function biDetalhe(d){
+  if(!biFiltro.drill) return '';
+  const [tipo, valor] = biFiltro.drill.split(/:(.*)/).filter(x=>x!==undefined);
+  let titulo = 'Detalhe', linhas = [];
+  const linhaOrc = o=>({ numero:o.numero||'—', cliente:nomeClienteOrc(o), data:o.data||'',
+    status:(typeof statusOrc==='function'?statusOrc(o.status).label:o.status), valor:totalOrc(o) });
+  const linhaOS = o=>({ numero:o.numero||'—', cliente:nomeClienteOrdem(o), data:o.data||o.criadoEm||'',
+    status:(typeof statusOS==='function'?statusOS(o.status).label:o.status), valor:Number(o.valor)||0 });
+  if(tipo==='mes'){
+    titulo = 'Movimento de '+valor;
+    linhas = d.aprovados.filter(o=>String(o.data||'').slice(0,7)===valor).map(linhaOrc)
+      .concat(d.vendasOS.filter(o=>String(dataVendaOS(o)||'').slice(0,7)===valor).map(linhaOS));
+  } else if(tipo==='cliente'){
+    const c = d.abcClientes.find(x=>x.id===valor);
+    titulo = 'Vendas de '+((c&&c.nome)||'cliente');
+    linhas = d.aprovados.filter(o=>o.clienteId===valor).map(linhaOrc)
+      .concat(d.vendasOS.filter(o=>o.clienteId===valor).map(linhaOS));
+  } else if(tipo==='status'){
+    titulo = 'OS com status '+valor;
+    linhas = d.ordensPeriodo.filter(o=>o.status===valor).map(linhaOS);
+  } else if(tipo==='kpi'){
+    titulo = 'Detalhe do indicador';
+    linhas = d.aprovados.map(linhaOrc).concat(d.vendasOS.map(linhaOS));
+  }
+  linhas.sort((a,b)=>String(b.data).localeCompare(String(a.data)));
+  return biSecao('🔎 '+esc(titulo), `
+    <div class="rel-acoes"><button class="btn ghost sm" type="button" data-bi-drill-limpar="1">✕ Fechar detalhe</button>
+    <span class="mini" style="align-self:center">${linhas.length} registro(s) · total ${brl(linhas.reduce((s,l)=>s+l.valor,0))}</span></div>
+    ${linhas.length?`<div class="rel-lista">${linhas.slice(0,50).map(l=>`
+      <div class="rel-linha"><span class="rel-nome">${esc(l.numero)} · ${esc(l.cliente)}</span>
+      <span class="rel-qtd">${l.data?fmtData(String(l.data).slice(0,10)):''} · ${esc(l.status)}</span>
+      <b class="rel-valor">${brl(l.valor)}</b></div>`).join('')}</div>`
+      : '<div class="vazio"><span class="big">📊</span>Nenhum registro nesse recorte.</div>'}`);
+}
 function htmlBI(){
   if(!souAdmin()) return `<div class="vazio"><span class="big">🔒</span>BI é somente do administrador.</div>`;
   const d = biDados();
+  const ant = d.anterior;
   const chip = (id, rotulo)=>`<button type="button" class="rel-chip${biFiltro.periodo===id?' ativo':''}" data-bi-periodo="${esc(id)}" aria-pressed="${biFiltro.periodo===id?'true':'false'}">${rotulo}</button>`;
-  const kpi = (rotulo, valor, detalhe, cor)=>`<div class="bi-kpi" style="border-top-color:${cor}"><div class="bi-kpi-rotulo">${rotulo}</div><div class="bi-kpi-valor">${valor}</div><div class="bi-kpi-detalhe">${detalhe}</div></div>`;
+  const deltaHTML = (atual, anterior, menorMelhor)=>{
+    const v = biVariacao(atual, anterior, menorMelhor);
+    if(!v) return '';
+    return `<div class="bi-kpi-delta ${v.bom?'bom':'ruim'}">${v.seta} ${esc(v.texto)}</div>`;
+  };
+  const kpi = (rotulo, valor, detalhe, cor, delta, spark, drill)=>`
+    <button type="button" class="bi-kpi" style="border-top-color:${cor}" ${drill?`data-bi-drill="${esc(drill)}"`:''}>
+      <div class="bi-kpi-rotulo">${rotulo}</div>
+      <div class="bi-kpi-valor">${valor}</div>
+      <div class="bi-kpi-detalhe">${detalhe}</div>
+      ${delta||''}${spark||''}
+    </button>`;
   const vazio = texto=>`<div class="vazio"><span class="big">📊</span>${texto}</div>`;
+  const clientesOpts = (db.clientes||[]).slice()
+    .sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR'))
+    .map(c=>`<option value="${esc(c.id)}" ${biFiltro.clienteId===c.id?'selected':''}>${esc(c.nome||'—')}</option>`).join('');
+  const statusOpts = (typeof STATUS_ORC!=='undefined'?STATUS_ORC:[])
+    .map(s=>`<option value="${esc(s.id)}" ${biFiltro.status===s.id?'selected':''}>${esc(s.label)}</option>`).join('');
+  const tempoTexto = (t, rotuloBase)=>{
+    if(!t || !t.n) return 'sem data registrada ainda'+(rotuloBase?' ('+rotuloBase+')':'');
+    return 'média '+t.media.toFixed(1).replace('.',',')+'d · mediana '+t.mediana.toFixed(0)+'d · '+t.n+' registro(s)';
+  };
   return `
   <div class="rel-chips" role="group" aria-label="Período do BI">
     ${chip('mes','Mês atual')}${chip('3m','3 meses')}${chip('6m','6 meses')}${chip('12m','12 meses')}${chip('ano','Este ano')}${chip('personalizado','Personalizado')}
   </div>
-  ${biFiltro.periodo==='personalizado'?`<div class="rel-filtros">
+  <div class="rel-filtros bi-filtros">
+    ${biFiltro.periodo==='personalizado'?`
     <div class="campo"><label>De</label><input type="date" id="biIni" value="${esc(biFiltro.ini||'')}"></div>
-    <div class="campo"><label>Até</label><input type="date" id="biFim" value="${esc(biFiltro.fim||'')}"></div>
-  </div>`:''}
+    <div class="campo"><label>Até</label><input type="date" id="biFim" value="${esc(biFiltro.fim||'')}"></div>`:''}
+    <div class="campo"><label>Cliente</label><select id="biCliente"><option value="">Todos os clientes</option>${clientesOpts}</select></div>
+    <div class="campo"><label>Status do orçamento</label><select id="biStatus"><option value="">Todos os status</option>${statusOpts}</select></div>
+    ${(biFiltro.clienteId||biFiltro.status||biFiltro.drill)?'<div class="campo"><label>&nbsp;</label><button class="btn ghost" type="button" data-bi-limpar-filtros="1">Limpar filtros</button></div>':''}
+  </div>
   <div class="rel-acoes">
     <button class="btn ghost" data-act="bi-csv" type="button">⬇ Exportar CSV</button>
     <button class="btn ghost" data-act="bi-print" type="button">🖨️ Imprimir / PDF</button>
-    <span class="mini" style="align-self:center">Período: ${d.ini?fmtData(d.ini):'início'} até ${fmtData(d.fim)} · 🔒 somente administrador</span>
+    <span class="mini" style="align-self:center">Período: ${d.ini?fmtData(d.ini):'início'} até ${fmtData(d.fim)}${ant?' · anterior: '+fmtData(ant.ini)+' a '+fmtData(ant.fim):''} · 🔒 somente administrador</span>
   </div>
+  ${d.alertas.length?`<div class="bi-alertas" role="alert">${d.alertas.map(a=>`<div class="bi-alerta bi-alerta-${esc(a.tipo)}">⚠️ ${esc(a.texto)}</div>`).join('')}</div>`:''}
   ${!d.temDados?`<div class="vazio" style="margin-bottom:16px"><span class="big">📊</span>Sem movimento no período selecionado.<br>Os indicadores abaixo ficam zerados até entrar orçamento aprovado, venda, pagamento ou tarefa.</div>`:''}
   <div class="bi-kpis">
-    ${kpi('Faturamento no período', brl(d.faturamento), d.qtdVendas+' venda(s) aprovada(s)', '#0057b8')}
-    ${kpi('Recebido no período', brl(d.recebido), 'pagamentos + boletos + receitas', '#00b4e6')}
-    ${kpi('A receber vencido', brl(d.aReceberVencido), 'cobrar primeiro', '#dc2626')}
+    ${kpi('Faturamento no período', brl(d.faturamento), d.qtdVendas+' venda(s) aprovada(s)', '#0057b8',
+      ant?deltaHTML(d.faturamento, ant.faturamento):'', biSparkline(d.meses.map(m=>m.faturado),'#0057b8'), 'kpi:faturamento')}
+    ${kpi('Recebido no período', brl(d.recebido), 'pagamentos + boletos + receitas', '#00b4e6',
+      ant?deltaHTML(d.recebido, ant.recebido):'', biSparkline(d.meses.map(m=>m.recebido),'#00b4e6'))}
+    ${kpi('A receber vencido', brl(d.aReceberVencido), d.devedores.length+' cliente(s) devendo · cobrar primeiro', '#dc2626',
+      ant?deltaHTML(d.aReceberVencido, ant.aReceberVencido, true):'')}
     ${kpi('A receber a vencer', brl(d.aReceberAVencer), 'orçamentos + boletos abertos', '#ff7a00')}
-    ${kpi('Ticket médio', brl(d.ticket), 'por venda aprovada', '#0057b8')}
-    ${kpi('Conversão de orçamentos', d.conversao+'%', d.aprovados.length+' de '+d.orcsPeriodo.length+' aprovados', '#00b4e6')}
-    ${kpi('OS abertas agora', String(d.osAbertas), d.osConcluidas+' concluída(s)/vendida(s) no período', '#ff7a00')}
-    ${kpi('Clientes', String(d.clientesAtivos)+' ativos', d.clientesNovos+' novo(s) no período', '#0057b8')}
+    ${kpi('Ticket médio', brl(d.ticket), 'por venda aprovada', '#0057b8',
+      ant?deltaHTML(d.ticket, ant.ticket):'')}
+    ${kpi('Conversão de orçamentos', d.conversao+'%', d.aprovados.length+' de '+d.orcsPeriodo.length+' aprovados', '#00b4e6',
+      ant?deltaHTML(d.conversao, ant.conversao):'')}
+    ${kpi('OS abertas agora', String(d.osAbertas), d.osConcluidas+' concluída(s)/vendida(s) no período', '#ff7a00',
+      ant?deltaHTML(d.osConcluidas, ant.osConcluidas):'', biSparkline(d.meses.map(m=>m.osConcluidas),'#ff7a00'))}
+    ${kpi('Clientes', String(d.clientesAtivos)+' ativos', d.clientesNovos+' novo(s) no período', '#0057b8',
+      ant?deltaHTML(d.clientesAtivos, ant.clientesAtivos):'')}
+    ${kpi('Margem (itens com custo)', d.margem.pct==null?'—':d.margem.pct.toFixed(1).replace('.',',')+'%',
+      'lucro '+brl(d.margem.lucro)+' · custo em '+d.margem.itensComCusto+' de '+d.margem.itensTotal+' itens ('+d.margem.cobertura+'%)', '#16a34a')}
   </div>
+  ${biDetalhe(d)}
+  ${biSecao('🔮 Previsão de recebimento (estimativa)',
+    `<div class="bi-previsao">
+      <div><span>Próximos 30 dias</span><b>${brl(d.previsao.d30)}</b><small>inclui o já vencido</small></div>
+      <div><span>31 a 60 dias</span><b>${brl(d.previsao.d60)}</b><small>acumulado ${brl(d.previsao.d30+d.previsao.d60)}</small></div>
+      <div><span>61 a 90 dias</span><b>${brl(d.previsao.d90)}</b><small>acumulado ${brl(d.previsao.acumulado90)}</small></div>
+      <div><span>Depois de 90 dias</span><b>${brl(d.previsao.depois)}</b><small>${d.previsao.semVenc?'sem vencimento: '+brl(d.previsao.semVenc):'nada sem vencimento'}</small></div>
+    </div>
+    <p class="mini">Estimativa pelo a receber aberto e seu vencimento — não é garantia de pagamento.
+    Tendência de faturamento: média de <b>${brl(d.previsao.mediaMensal)}/mês</b> nos ${d.previsao.mesesBase} mês(es) com faturamento no período.</p>`)}
+  ${biSecao('🧭 Funil comercial',
+    d.funil[0].qtd
+      ? d.funil.map((e,i)=>{
+          const antEtapa = i ? d.funil[i-1].qtd : 0;
+          const conv = i && antEtapa ? Math.round(e.qtd/antEtapa*100) : null;
+          const largura = d.funil[0].qtd ? Math.max(4, Math.round(e.qtd/d.funil[0].qtd*100)) : 4;
+          return `<div class="bi-funil-linha">
+            <span class="bi-funil-rotulo">${esc(e.rotulo)}</span>
+            <span class="bi-barra-trilho"><span class="bi-barra" style="width:${largura}%;background:${['#64748b','#0057b8','#00b4e6','#ff7a00','#16a34a'][i]}"></span></span>
+            <b class="bi-barra-valor">${e.qtd} · ${brl(e.valor)}${conv!=null?' · '+conv+'% da etapa anterior':''}</b>
+          </div>`;
+        }).join('')
+        + '<p class="mini">OS do funil são as vinculadas aos orçamentos aprovados do período. Pago = orçamento quitado.</p>'
+      : vazio('Nenhum orçamento criado no período.'))}
   ${biSecao('📈 Faturamento x recebido por mês',
     d.meses.some(m=>m.faturado||m.recebido)
       ? biGraficoMeses(d.meses, [{campo:'faturado',rotulo:'Faturado',cor:'#0057b8'},{campo:'recebido',rotulo:'Recebido',cor:'#00b4e6'}])
@@ -14937,45 +15259,79 @@ function htmlBI(){
     ${biSecao('💸 Fluxo de caixa do período',
       d.meses.some(m=>m.entradas||m.saidas)
         ? biGraficoMeses(d.meses, [{campo:'entradas',rotulo:'Entradas',cor:'#16a34a'},{campo:'saidas',rotulo:'Saídas',cor:'#dc2626'}])
-          + `<p class="mini">Entradas ${brl(d.recebido)} · Saídas ${brl(d.saidas)} · Saldo do período <b>${brl(d.recebido-d.saidas)}</b></p>`
+          + `<p class="mini">Entradas ${brl(d.recebido)} · Saídas ${brl(d.saidas)} · Saldo do período <b>${brl(d.recebido-d.saidas)}</b>${biFiltro.clienteId?' · com filtro de cliente, lançamentos manuais ficam fora':''}</p>`
         : vazio('Sem entradas ou saídas lançadas no período.'))}
-    ${biSecao('🚨 Inadimplência por atraso',
-      d.faixas.some(f=>f.valor>0)
-        ? biBarras(d.faixas.map(f=>({rotulo:f.rotulo, valor:f.valor, texto:brl(f.valor)+' ('+f.qtd+')'})), '#dc2626')
-        : vazio('Nada vencido. 🎉'))}
+    ${biSecao('⏱️ Tempos médios',
+      `<div class="rel-lista">
+        <div class="rel-linha"><span class="rel-nome">Orçamento até aprovação</span><b class="rel-valor">${esc(tempoTexto(d.tempos.aprovacao, d.tempos.aprovacao.base+' aprovados'))}</b></div>
+        <div class="rel-linha"><span class="rel-nome">OS aberta até concluída</span><b class="rel-valor">${esc(tempoTexto(d.tempos.os, d.tempos.os.base+' concluídas'))}</b></div>
+        <div class="rel-linha"><span class="rel-nome">Vencimento até pagamento</span><b class="rel-valor">${esc(tempoTexto(d.tempos.pagamento))}</b></div>
+      </div>
+      <p class="mini">Aprovação e conclusão passam a ser registradas com data a partir da v141; registros antigos sem data ficam fora da média. Pagamento negativo = pagou antes do vencimento.</p>`)}
   </div>
+  ${biSecao('🚨 Inadimplência detalhada',
+    d.devedores.length
+      ? biBarras(d.faixas.map(f=>({rotulo:f.rotulo, valor:f.valor, texto:brl(f.valor)+' ('+f.qtd+')'})), '#dc2626')
+        + `<div class="rel-lista" style="margin-top:12px">${d.devedores.map(dev=>{
+            const tel = biTelefoneWhats(dev.id);
+            const texto = 'Olá, '+dev.nome+'! Passando para lembrar do valor em aberto de '+brl(dev.valor)
+              +' com a Suport Max'+(dev.vencMaisAntigo?', vencido em '+fmtData(dev.vencMaisAntigo):'')+'. Podemos acertar? Obrigado!';
+            return `<div class="rel-linha bi-devedor">
+              <span class="rel-nome">${esc(dev.nome)}</span>
+              <span class="rel-qtd">${dev.qtd} título(s) · maior atraso ${dev.maiorAtraso}d</span>
+              <b class="rel-valor">${brl(dev.valor)}</b>
+              ${tel?`<a class="btn ghost sm bi-whats" target="_blank" rel="noopener" href="https://wa.me/${tel}?text=${encodeURIComponent(texto)}">💬 Cobrar no WhatsApp</a>`
+                    :'<span class="mini">sem telefone cadastrado</span>'}
+            </div>`;
+          }).join('')}</div>
+          <p class="mini">O botão só abre o WhatsApp com o texto pronto — nada é enviado sozinho.</p>`
+      : vazio('Nada vencido. 🎉'))}
   <div class="bi-duas">
-    ${biSecao('🏆 Receita por cliente (top 10)',
-      d.topClientes.length
-        ? `<div class="rel-lista">${d.topClientes.map(c=>`
-            <button type="button" class="rel-linha bi-linha-clicavel" data-bi-cliente="${esc(c.id)}" ${c.id?'':'disabled'}>
-              <span class="rel-nome">${esc(c.nome)}</span><span class="rel-qtd">${c.qtd} venda(s)</span><b class="rel-valor">${brl(c.valor)}</b>
-            </button>`).join('')}</div>`
-        : vazio('Nenhuma venda aprovada no período.'))}
-    ${biSecao('🧰 Receita por item/serviço (top 10)',
-      d.topItens.length
-        ? biBarras(d.topItens.map(i=>({rotulo:i.nome, valor:i.valor, texto:brl(i.valor)})), '#ff7a00')
-        : vazio('Sem itens vendidos no período.'))}
+    ${biTabelaABC('🏆 Curva ABC de clientes', d.abcClientes, 'Nenhuma venda aprovada no período.')}
+    ${biTabelaABC('🧰 Curva ABC de itens/serviços', d.abcItens, 'Sem itens vendidos no período.')}
   </div>
   <div class="bi-duas">
     ${biSecao('🛠️ OS do período por status',
       d.osPorStatus.length
-        ? biBarras(d.osPorStatus.map(s=>({rotulo:s.label, valor:s.qtd, texto:String(s.qtd), cor:s.cor})), '#0057b8')
+        ? `<div class="bi-barras">${d.osPorStatus.map(s=>`
+            <button type="button" class="bi-barra-linha bi-barra-botao" data-bi-drill="status:${esc(s.id)}">
+              <span class="bi-barra-rotulo">${esc(s.label)}</span>
+              <span class="bi-barra-trilho"><span class="bi-barra" style="width:${Math.max(2,Math.round(s.qtd/Math.max(1,...d.osPorStatus.map(x=>x.qtd))*100))}%;background:${s.cor}"></span></span>
+              <b class="bi-barra-valor">${s.qtd}</b>
+            </button>`).join('')}</div><p class="mini">Toque num status para listar as OS.</p>`
         : vazio('Nenhuma OS criada no período.'))}
     ${biSecao('✅ Tarefas do período por status',
       d.tarefasPorStatus.length
         ? biBarras(d.tarefasPorStatus.map(s=>({rotulo:s.rotulo, valor:s.qtd, texto:String(s.qtd)})), '#00b4e6')
         : vazio('Nenhuma tarefa com data no período.'))}
   </div>
-  <div class="nota-rodape"><b>Como ler:</b> faturamento conta orçamento aprovado/aguardando e venda de OS na data da venda; recebido conta o dinheiro que entrou (pagamento, boleto pago, receita manual). Estoque baixo agora: <b>${d.estoqueBaixo}</b> produto(s) no mínimo ou abaixo. Toque num cliente do ranking para abrir o cadastro.</div>`;
+  <div class="nota-rodape"><b>Como ler:</b> faturamento conta orçamento aprovado/aguardando e venda de OS na data da venda; recebido conta o dinheiro que entrou (pagamento, boleto pago, receita manual). Variação compara com o período anterior de mesma duração. Margem só usa itens com custo cadastrado — cobertura de ${d.margem.cobertura}% dos itens vendidos. Estoque baixo agora: <b>${d.estoqueBaixo}</b> produto(s) no mínimo ou abaixo.</div>`;
 }
 function ligarBI(){
   document.querySelectorAll('[data-bi-periodo]').forEach(b=>{
-    b.onclick = ()=>{ biFiltro.periodo = b.dataset.biPeriodo; render(); };
+    b.onclick = ()=>{ biFiltro.periodo = b.dataset.biPeriodo; biFiltro.drill=''; render(); };
   });
   const ini = document.getElementById('biIni'), fim = document.getElementById('biFim');
   if(ini) ini.onchange = ()=>{ biFiltro.ini = ini.value; render(); };
   if(fim) fim.onchange = ()=>{ biFiltro.fim = fim.value; render(); };
+  const selCliente = document.getElementById('biCliente');
+  if(selCliente) selCliente.onchange = ()=>{ biFiltro.clienteId = selCliente.value; biFiltro.drill=''; render(); };
+  const selStatus = document.getElementById('biStatus');
+  if(selStatus) selStatus.onchange = ()=>{ biFiltro.status = selStatus.value; biFiltro.drill=''; render(); };
+  document.querySelectorAll('[data-bi-limpar-filtros]').forEach(b=>{
+    b.onclick = ()=>{ biFiltro.clienteId=''; biFiltro.status=''; biFiltro.drill=''; render(); };
+  });
+  document.querySelectorAll('[data-bi-drill]').forEach(b=>{
+    b.onclick = ()=>{
+      biFiltro.drill = b.dataset.biDrill;
+      render();
+      const detalhe = document.querySelector('.bi-secao .bi-whats, .rel-acoes [data-bi-drill-limpar]');
+      if(detalhe) detalhe.scrollIntoView({behavior:'smooth', block:'center'});
+    };
+  });
+  document.querySelectorAll('[data-bi-drill-limpar]').forEach(b=>{
+    b.onclick = ()=>{ biFiltro.drill=''; render(); };
+  });
   const bCsv = document.querySelector('[data-act="bi-csv"]');
   if(bCsv) bCsv.onclick = exportarBICSV;
   const bPrint = document.querySelector('[data-act="bi-print"]');
@@ -14994,14 +15350,34 @@ function exportarBICSV(){
   const add = (secao, rotulo, qtd, valor)=>linhas.push([secao, rotulo, qtd, Number(valor||0).toFixed(2)].map(csvEsc).join(';'));
   add('kpi','Faturamento no período', d.qtdVendas, d.faturamento);
   add('kpi','Recebido no período', '', d.recebido);
-  add('kpi','A receber vencido', '', d.aReceberVencido);
+  add('kpi','A receber vencido', d.devedores.length, d.aReceberVencido);
   add('kpi','A receber a vencer', '', d.aReceberAVencer);
   add('kpi','Ticket médio', '', d.ticket);
   add('kpi','Conversão de orçamentos %', d.orcsPeriodo.length, d.conversao);
-  d.meses.forEach(m=>{ add('mes_faturado', m.chave, '', m.faturado); add('mes_recebido', m.chave, '', m.recebido);
+  if(d.anterior){
+    add('kpi_anterior','Faturamento período anterior', d.anterior.qtdVendas, d.anterior.faturamento);
+    add('kpi_anterior','Recebido período anterior', '', d.anterior.recebido);
+    add('kpi_anterior','Ticket médio período anterior', '', d.anterior.ticket);
+    add('kpi_anterior','Conversão % período anterior', d.anterior.orcsPeriodo.length, d.anterior.conversao);
+  }
+  add('previsao_estimativa','Receber próximos 30 dias (inclui vencido)', '', d.previsao.d30);
+  add('previsao_estimativa','Receber 31 a 60 dias', '', d.previsao.d60);
+  add('previsao_estimativa','Receber 61 a 90 dias', '', d.previsao.d90);
+  add('previsao_estimativa','Receber depois de 90 dias', '', d.previsao.depois);
+  add('previsao_estimativa','Média mensal de faturamento', d.previsao.mesesBase, d.previsao.mediaMensal);
+  d.funil.forEach(e=>add('funil', e.rotulo, e.qtd, e.valor));
+  add('margem','Cobertura de custo %', d.margem.itensTotal, d.margem.cobertura);
+  add('margem','Lucro itens com custo', d.margem.itensComCusto, d.margem.lucro);
+  add('margem','Margem % itens com custo', '', d.margem.pct==null?'':d.margem.pct);
+  add('tempo_dias_media','Orçamento até aprovação', d.tempos.aprovacao.n, d.tempos.aprovacao.media||'');
+  add('tempo_dias_media','OS aberta até concluída', d.tempos.os.n, d.tempos.os.media||'');
+  add('tempo_dias_media','Vencimento até pagamento', d.tempos.pagamento.n, d.tempos.pagamento.media||'');
+  d.alertas.forEach(a=>add('alerta', a.texto, '', ''));
+  d.meses.forEach(m=>{ add('mes_faturado', m.chave, m.vendas, m.faturado); add('mes_recebido', m.chave, '', m.recebido);
     add('mes_entradas', m.chave, '', m.entradas); add('mes_saidas', m.chave, '', m.saidas); });
-  d.topClientes.forEach(c=>add('cliente', c.nome, c.qtd, c.valor));
-  d.topItens.forEach(i=>add('item', i.nome, i.qtd, i.valor));
+  d.abcClientes.forEach(c=>add('abc_cliente_'+c.classe, c.nome, c.qtd, c.valor));
+  d.abcItens.forEach(i=>add('abc_item_'+i.classe, i.nome, i.qtd, i.valor));
+  d.devedores.forEach(dev=>add('devedor', dev.nome+' (maior atraso '+dev.maiorAtraso+'d)', dev.qtd, dev.valor));
   d.faixas.forEach(f=>add('inadimplencia', f.rotulo, f.qtd, f.valor));
   d.osPorStatus.forEach(s=>add('os_status', s.label, s.qtd, ''));
   d.tarefasPorStatus.forEach(s=>add('tarefas_status', s.rotulo, s.qtd, ''));
@@ -15017,6 +15393,10 @@ function imprimirBI(){
   const tabelaMeses = `<table class="lp-tab"><thead><tr><th>Mês</th><th>Faturado</th><th>Recebido</th><th>Entradas</th><th>Saídas</th></tr></thead>
     <tbody>${d.meses.map(m=>`<tr><td>${esc(m.rotulo)}</td><td>${brl(m.faturado)}</td><td>${brl(m.recebido)}</td><td>${brl(m.entradas)}</td><td>${brl(m.saidas)}</td></tr>`).join('')}</tbody></table>`;
   const pagina = (titulo, corpo)=>`<div class="bi-print-pagina"><h2>${titulo}</h2>${corpo}</div>`;
+  const varTexto = (atual, anterior, menorMelhor)=>{
+    const v = biVariacao(atual, anterior, menorMelhor);
+    return v ? ' ('+v.seta+' '+esc(v.texto)+')' : '';
+  };
   area.innerHTML = `<div class="orc-doc orc-print bi-print">
     <div class="topo">
       <div class="marca-doc">
@@ -15025,23 +15405,36 @@ function imprimirBI(){
       </div>
       <div class="emissor"><div class="num">BI</div><div style="color:#64748b;font-size:13px;margin-top:3px">Período: ${d.ini?fmtData(d.ini):'início'} até ${fmtData(d.fim)}</div><div style="color:#64748b;font-size:13px">Gerado em ${fmtData(hojeISO())}</div></div>
     </div>
+    ${d.alertas.length?pagina('Alertas', '<ul>'+d.alertas.map(a=>'<li>'+esc(a.texto)+'</li>').join('')+'</ul>'):''}
     ${pagina('Indicadores do período', `<table class="lp-tab"><tbody>
-      <tr><td>Faturamento</td><td><b>${brl(d.faturamento)}</b> (${d.qtdVendas} venda(s))</td></tr>
-      <tr><td>Recebido</td><td><b>${brl(d.recebido)}</b></td></tr>
-      <tr><td>A receber vencido</td><td><b>${brl(d.aReceberVencido)}</b></td></tr>
+      <tr><td>Faturamento</td><td><b>${brl(d.faturamento)}</b> (${d.qtdVendas} venda(s))${d.anterior?varTexto(d.faturamento,d.anterior.faturamento):''}</td></tr>
+      <tr><td>Recebido</td><td><b>${brl(d.recebido)}</b>${d.anterior?varTexto(d.recebido,d.anterior.recebido):''}</td></tr>
+      <tr><td>A receber vencido</td><td><b>${brl(d.aReceberVencido)}</b> (${d.devedores.length} cliente(s))</td></tr>
       <tr><td>A receber a vencer</td><td><b>${brl(d.aReceberAVencer)}</b></td></tr>
-      <tr><td>Ticket médio</td><td><b>${brl(d.ticket)}</b></td></tr>
+      <tr><td>Ticket médio</td><td><b>${brl(d.ticket)}</b>${d.anterior?varTexto(d.ticket,d.anterior.ticket):''}</td></tr>
       <tr><td>Conversão de orçamentos</td><td><b>${d.conversao}%</b> (${d.aprovados.length}/${d.orcsPeriodo.length})</td></tr>
+      <tr><td>Margem (itens com custo)</td><td><b>${d.margem.pct==null?'—':d.margem.pct.toFixed(1).replace('.',',')+'%'}</b> · lucro ${brl(d.margem.lucro)} · cobertura ${d.margem.cobertura}%</td></tr>
       <tr><td>OS abertas agora</td><td><b>${d.osAbertas}</b></td></tr>
       <tr><td>Clientes ativos / novos</td><td><b>${d.clientesAtivos} / ${d.clientesNovos}</b></td></tr>
     </tbody></table>`)}
+    ${pagina('Previsão de recebimento (estimativa) e funil',
+      `<table class="lp-tab"><tbody>
+        <tr><td>Próximos 30 dias (inclui vencido)</td><td><b>${brl(d.previsao.d30)}</b></td></tr>
+        <tr><td>31 a 60 dias</td><td><b>${brl(d.previsao.d60)}</b></td></tr>
+        <tr><td>61 a 90 dias</td><td><b>${brl(d.previsao.d90)}</b></td></tr>
+        <tr><td>Média mensal de faturamento</td><td><b>${brl(d.previsao.mediaMensal)}</b> (${d.previsao.mesesBase} mês(es) com faturamento)</td></tr>
+      </tbody></table>`
+      + biBarras(d.funil.map(e=>({rotulo:e.rotulo, valor:e.qtd, texto:e.qtd+' · '+brl(e.valor)})), '#0057b8'))}
     ${pagina('Faturamento x recebido por mês', biGraficoMeses(d.meses,[{campo:'faturado',rotulo:'Faturado',cor:'#0057b8'},{campo:'recebido',rotulo:'Recebido',cor:'#00b4e6'}]) + tabelaMeses)}
     ${pagina('Fluxo de caixa e inadimplência',
       biGraficoMeses(d.meses,[{campo:'entradas',rotulo:'Entradas',cor:'#16a34a'},{campo:'saidas',rotulo:'Saídas',cor:'#dc2626'}])
-      + biBarras(d.faixas.map(f=>({rotulo:'Atraso '+f.rotulo, valor:f.valor, texto:brl(f.valor)+' ('+f.qtd+')'})), '#dc2626'))}
-    ${pagina('Top clientes e itens',
-      biBarras(d.topClientes.map(c=>({rotulo:c.nome, valor:c.valor, texto:brl(c.valor)})), '#0057b8')
-      + biBarras(d.topItens.map(i=>({rotulo:i.nome, valor:i.valor, texto:brl(i.valor)})), '#ff7a00'))}
+      + biBarras(d.faixas.map(f=>({rotulo:'Atraso '+f.rotulo, valor:f.valor, texto:brl(f.valor)+' ('+f.qtd+')'})), '#dc2626')
+      + (d.devedores.length?'<table class="lp-tab"><thead><tr><th>Devedor</th><th>Títulos</th><th>Maior atraso</th><th>Valor</th></tr></thead><tbody>'
+        + d.devedores.map(dev=>`<tr><td>${esc(dev.nome)}</td><td>${dev.qtd}</td><td>${dev.maiorAtraso}d</td><td>${brl(dev.valor)}</td></tr>`).join('')
+        + '</tbody></table>':''))}
+    ${pagina('Curva ABC de clientes e itens',
+      biBarras(d.abcClientes.slice(0,15).map(c=>({rotulo:c.classe+' · '+c.nome, valor:c.valor, texto:brl(c.valor)})), '#0057b8')
+      + biBarras(d.abcItens.slice(0,15).map(i=>({rotulo:i.classe+' · '+i.nome, valor:i.valor, texto:brl(i.valor)})), '#ff7a00'))}
   </div>`;
   document.body.classList.add('imprimindo','com-doc');
   window.print();
