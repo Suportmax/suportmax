@@ -10,7 +10,7 @@ const html = readFileSync(join(root, 'CRM-basico.html'), 'utf8');
 const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v131', () => assert.ok(sw.includes('suportmax-crm-v138')));
+test('cache v131', () => assert.ok(sw.includes('suportmax-crm-v139')));
 
 test('somente tarefas: guarda de rota e pouso nas tarefas', () => {
   assert.ok(app.includes('function somenteTarefas(){ return tarefasCompartilhadasAtivo(); }'));

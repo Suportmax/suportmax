@@ -1925,7 +1925,9 @@ function textoCabecalho(v){
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 const logDbg = (...args)=>{ try{ if(typeof location!=='undefined' && location.search.includes('debug=1')) console.log('[DBG]', ...args); }catch(e){} };
-function hojeISO(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+/* v139: data LOCAL em ISO (toISOString é UTC e virava o dia à noite no Brasil) */
+function isoLocal(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function hojeISO(){ return isoLocal(new Date()); }
 function agoraDT(){ return hojeISO()+'T'+String(new Date().getHours()).padStart(2,'0')+':'+String(new Date().getMinutes()).padStart(2,'0'); }
 function dataDeISO(iso){
   const s = String(iso==null?'':iso).slice(0,10);
@@ -2278,7 +2280,8 @@ document.addEventListener('input', e=>{
 function stage(id){ const nid = stageNormal(id); return STAGES.find(s=>s.id===nid) || STAGES[0]; }function badgeStatus(id){ const s=stage(id); return `<span class="badge" style="--c:${s.cor}">${s.label}</span>`; }
 function iniciais(nome){
   const p = String(nome||'?').trim().split(/\s+/);
-  return ((p[0]||'?')[0] + (p.length>1 ? p[p.length-1][0] : '')).toUpperCase();
+  /* v139: esc() — nome começando com < ou & não vira HTML no avatar */
+  return esc(((p[0]||'?')[0] + (p.length>1 ? p[p.length-1][0] : '')).toUpperCase());
 }
 function ultimoContato(c){
   if(!c.contatos || !c.contatos.length) return null;
@@ -2946,11 +2949,11 @@ function painelIndicadores(admin){
   };
 }
 function statPainel(lbl,val,ico,acao,aviso,sub){
-  return `<button type="button" class="stat stat-link ${aviso?'aviso':''}" data-painel="${acao}" aria-label="${esc(lbl)}: ${esc(val)}. Abrir tela relacionada">
+  return `<button type="button" class="stat stat-link ${aviso?'aviso':''}" data-painel="${esc(acao)}" aria-label="${esc(lbl)}: ${esc(val)}. Abrir tela relacionada">
     <span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div>${sub?`<div class="stat-sub">${sub}</div>`:''}</button>`;
 }
 function alertaPainel(acao,classe,texto,detalhe){
-  return `<button type="button" class="painel-alerta" data-painel="${acao}">
+  return `<button type="button" class="painel-alerta" data-painel="${esc(acao)}">
     <span class="selo ${classe}">${texto}</span>${detalhe?`<span class="mini">${detalhe}</span>`:''}<span class="link-btn">Ver →</span></button>`;
 }
 function htmlPainel(){
@@ -3097,7 +3100,7 @@ function htmlPainel(){
           </div>`;
           return resumo + (fups.length ? fups.map(c=>{
             const d = diasAte(c.followup.data);
-            return `<div class="linha-lista" data-act="cli-ficha" data-id="${c.id}">
+            return `<div class="linha-lista" data-act="cli-ficha" data-id="${esc(c.id)}">
               <div class="avatar">${iniciais(c.nome)}</div>
               <div><div class="nm">${esc(c.nome)}</div><div class="mt">${esc(c.followup.nota||c.empresa||'—')}</div></div>
               <div class="end">
@@ -3113,7 +3116,7 @@ function htmlPainel(){
     ${cartaoLigado('recentes')?`<div class="card">
       <div class="card-h"><h2>🕓 Últimos clientes cadastrados</h2><button class="link" data-go="clientes">Ver todos →</button></div>
       <div class="card-b">
-        ${recentes.map(c=>`<div class="linha-lista" data-act="cli-ficha" data-id="${c.id}">
+        ${recentes.map(c=>`<div class="linha-lista" data-act="cli-ficha" data-id="${esc(c.id)}">
           <div class="avatar">${iniciais(c.nome)}</div>
           <div><div class="nm">${esc(c.nome)}</div><div class="mt">${esc(c.empresa||c.telefone||'—')}</div></div>
           <div class="end">${badgeStatus(c.status)}</div>
@@ -3140,7 +3143,7 @@ function htmlPainel(){
   ${cartaoLigado('atividade')?`<div class="card" style="margin-top:18px">
     <div class="card-h"><h2>🗒️ Atividade recente</h2></div>
     <div class="card-b">
-      ${atividade.length ? atividade.map(t=>`<div class="linha-lista" data-act="cli-ficha" data-id="${t.cliente.id}">
+      ${atividade.length ? atividade.map(t=>`<div class="linha-lista" data-act="cli-ficha" data-id="${esc(t.cliente.id)}">
         <div class="hist-ico">${ICONES_TIPO[t.tipo]||'📝'}</div>
         <div><div class="nm">${esc(t.cliente.nome)}</div><div class="mt">${esc(t.tipo)} — ${esc(t.resumo||'Sem observação')}</div></div>
         <div class="end"><span class="mt">${fmtDT(t.data)}</span></div>
@@ -3784,16 +3787,16 @@ function selosClienteHTML(c, admin){
 }
 function acoesClienteHTML(c, completo){
   return `
-    <button class="icon-btn" title="Abrir ficha do cliente" data-act="cli-ficha" data-id="${c.id}">👤</button>
-    <button class="icon-btn" title="Falar no WhatsApp" data-act="cli-zap" data-id="${c.id}">💬</button>
-    <button class="icon-btn" title="Usar modelo de mensagem" data-act="cli-modelo" data-id="${c.id}">📝</button>
-    ${completo?`<button class="icon-btn" title="Novo orçamento" data-act="cli-orc" data-id="${c.id}">🧾</button>
-    <button class="icon-btn" title="Nova ordem de serviço" data-act="cli-os" data-id="${c.id}">🛠️</button>
-    <button class="icon-btn" title="Novo contrato mensal" data-act="cli-contrato" data-id="${c.id}">🔁</button>
-    <button class="icon-btn" title="Agendar visita" data-act="cli-visita" data-id="${c.id}">📍</button>`:''}
-    <button class="icon-btn" title="Registrar contato" data-act="historico" data-id="${c.id}">🗒️</button>
-    <button class="icon-btn" title="Editar" data-act="editar" data-id="${c.id}">✏️</button>
-    <button class="icon-btn del" title="Excluir" data-act="excluir" data-id="${c.id}">🗑️</button>`;
+    <button class="icon-btn" title="Abrir ficha do cliente" data-act="cli-ficha" data-id="${esc(c.id)}">👤</button>
+    <button class="icon-btn" title="Falar no WhatsApp" data-act="cli-zap" data-id="${esc(c.id)}">💬</button>
+    <button class="icon-btn" title="Usar modelo de mensagem" data-act="cli-modelo" data-id="${esc(c.id)}">📝</button>
+    ${completo?`<button class="icon-btn" title="Novo orçamento" data-act="cli-orc" data-id="${esc(c.id)}">🧾</button>
+    <button class="icon-btn" title="Nova ordem de serviço" data-act="cli-os" data-id="${esc(c.id)}">🛠️</button>
+    <button class="icon-btn" title="Novo contrato mensal" data-act="cli-contrato" data-id="${esc(c.id)}">🔁</button>
+    <button class="icon-btn" title="Agendar visita" data-act="cli-visita" data-id="${esc(c.id)}">📍</button>`:''}
+    <button class="icon-btn" title="Registrar contato" data-act="historico" data-id="${esc(c.id)}">🗒️</button>
+    <button class="icon-btn" title="Editar" data-act="editar" data-id="${esc(c.id)}">✏️</button>
+    <button class="icon-btn del" title="Excluir" data-act="excluir" data-id="${esc(c.id)}">🗑️</button>`;
 }
 function htmlClientes(){
   const admin = souAdmin();
@@ -3886,8 +3889,8 @@ function tabelaHTML(){
     return `<tr>
       <td>
         <div style="display:flex;gap:10px;align-items:center">
-          <button type="button" class="avatar" data-act="cli-ficha" data-id="${c.id}" title="Abrir ficha" style="border:0;cursor:pointer">${iniciais(c.nome)}</button>
-          <div style="min-width:0"><button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${c.id}" style="font-size:14px;text-align:left">${esc(c.nome)}</button>
+          <button type="button" class="avatar" data-act="cli-ficha" data-id="${esc(c.id)}" title="Abrir ficha" style="border:0;cursor:pointer">${iniciais(c.nome)}</button>
+          <div style="min-width:0"><button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${esc(c.id)}" style="font-size:14px;text-align:left">${esc(c.nome)}</button>
           <div class="mt">${esc(c.empresa||'Sem empresa')}${c.origem?' · '+esc(c.origem):''}${cidade?' · 📍 '+esc(cidade):''}</div>
           <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">${selosClienteHTML(c, admin)}</div></div>
         </div>
@@ -3918,9 +3921,9 @@ function cardsClientesHTML(){
     const cidade = [c.municipio, c.uf].filter(Boolean).join('/');
     return `<div class="contr-card cli-card">
       <div class="cc-top">
-        <button type="button" class="avatar" data-act="cli-ficha" data-id="${c.id}" title="Abrir ficha" style="border:0;cursor:pointer;flex:0 0 auto">${iniciais(c.nome)}</button>
+        <button type="button" class="avatar" data-act="cli-ficha" data-id="${esc(c.id)}" title="Abrir ficha" style="border:0;cursor:pointer;flex:0 0 auto">${iniciais(c.nome)}</button>
         <div style="flex:1;min-width:0">
-          <button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${c.id}" style="font-size:15px;text-align:left">${esc(c.nome)}</button>
+          <button type="button" class="link-btn nm" data-act="cli-ficha" data-id="${esc(c.id)}" style="font-size:15px;text-align:left">${esc(c.nome)}</button>
           <div class="mt">${esc(c.empresa||'Sem empresa')}${cidade?' · 📍 '+esc(cidade):''}</div>
           <div class="mt">${esc(c.telefone||'sem telefone')}${c.email?' · '+esc(c.email):''}</div>
         </div>
@@ -3929,12 +3932,12 @@ function cardsClientesHTML(){
       <div class="cc-meta">${badgeStatus(c.status)} ${selosClienteHTML(c, admin)}
         ${fu?`<span class="selo ${diasAte(fu)<0?'vencido':'info'}">⏰ ${fmtData(fu)}</span>`:''}</div>
       <div class="cc-acoes">
-        <button class="btn ghost sm" data-act="cli-ficha" data-id="${c.id}">👤 Ficha</button>
-        <button class="btn ghost sm" data-act="cli-zap" data-id="${c.id}">💬 WhatsApp</button>
-        <button class="btn ghost sm" data-act="cli-orc" data-id="${c.id}">🧾 Orçamento</button>
-        <button class="btn ghost sm" data-act="cli-os" data-id="${c.id}">🛠️ OS</button>
-        <button class="btn ghost sm" data-act="historico" data-id="${c.id}">🗒️ Contato</button>
-        <button class="btn ghost sm" data-act="editar" data-id="${c.id}">✏️ Editar</button>
+        <button class="btn ghost sm" data-act="cli-ficha" data-id="${esc(c.id)}">👤 Ficha</button>
+        <button class="btn ghost sm" data-act="cli-zap" data-id="${esc(c.id)}">💬 WhatsApp</button>
+        <button class="btn ghost sm" data-act="cli-orc" data-id="${esc(c.id)}">🧾 Orçamento</button>
+        <button class="btn ghost sm" data-act="cli-os" data-id="${esc(c.id)}">🛠️ OS</button>
+        <button class="btn ghost sm" data-act="historico" data-id="${esc(c.id)}">🗒️ Contato</button>
+        <button class="btn ghost sm" data-act="editar" data-id="${esc(c.id)}">✏️ Editar</button>
       </div>
     </div>`;
   }).join('');
@@ -4312,23 +4315,23 @@ function fichaCliente(id){
         ${linha('🧾 Orçamentos', v.orcamentos, 'Nenhum orçamento ainda.', o=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(o.numero||'Orçamento')}</div>
           <div class="mt">${o.data?fmtData(o.data):''} · ${brl(totalOrc(o))}</div></div>
-          <div class="end">${badgeOrc(o.status)}<button class="btn ghost sm" data-ficha-item="orc" data-id="${o.id}">Abrir</button></div></div>`)}
+          <div class="end">${badgeOrc(o.status)}<button class="btn ghost sm" data-ficha-item="orc" data-id="${esc(o.id)}">Abrir</button></div></div>`)}
         ${linha('🛠️ Ordens de serviço', v.ordens, 'Nenhuma OS ainda.', o=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(o.numero||'OS')}</div>
           <div class="mt">${esc(o.descricao||'')} · ${brl(totalOS(o))}</div></div>
-          <div class="end"><span class="selo info">${esc(statusOS(o.status).label)}</span><button class="btn ghost sm" data-ficha-item="os" data-id="${o.id}">Abrir</button></div></div>`)}
+          <div class="end"><span class="selo info">${esc(statusOS(o.status).label)}</span><button class="btn ghost sm" data-ficha-item="os" data-id="${esc(o.id)}">Abrir</button></div></div>`)}
         ${linha('🔁 Contratos mensais', v.contratos, 'Nenhum contrato mensal.', x=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(x.descricao||'Contrato mensal')}</div>
           <div class="mt">${brl(valorMensalContrato(x))}/mês${x.proximoVenc?' · vence '+fmtData(x.proximoVenc):''}</div></div>
-          <div class="end">${statusContratoSelo(x.status)}<button class="btn ghost sm" data-ficha-item="contrato" data-id="${x.id}">Abrir</button></div></div>`)}
+          <div class="end">${statusContratoSelo(x.status)}<button class="btn ghost sm" data-ficha-item="contrato" data-id="${esc(x.id)}">Abrir</button></div></div>`)}
         ${linha('📄 Contratos de serviço', v.contratosServico, 'Nenhum contrato de serviço.', x=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(x.numero||'Contrato')}</div>
           <div class="mt">${esc(x.descricao||x.titulo||'')}</div></div>
-          <div class="end"><button class="btn ghost sm" data-ficha-item="ct" data-id="${x.id}">Abrir</button></div></div>`)}
+          <div class="end"><button class="btn ghost sm" data-ficha-item="ct" data-id="${esc(x.id)}">Abrir</button></div></div>`)}
         ${admin?linha('🧾 Boletos (Inter)', v.boletos, 'Nenhum boleto vinculado.', b=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${brl(b.valor)}${b.descricao?' · '+esc(b.descricao):''}</div>
           <div class="mt">vencimento ${b.vencimento?fmtData(b.vencimento):'—'}${b.nossoNumero?' · nosso nº '+esc(b.nossoNumero):''}</div></div>
-          <div class="end">${seloBoleto(b)}<button class="btn ghost sm" data-ficha-item="boleto" data-id="${b.id}">Abrir</button></div></div>`):''}
+          <div class="end">${seloBoleto(b)}<button class="btn ghost sm" data-ficha-item="boleto" data-id="${esc(b.id)}">Abrir</button></div></div>`):''}
         ${linha('🗒️ Últimos contatos', contatos, 'Nenhum contato registrado.', t=>`
           <div class="linha-lista"><div style="min-width:0"><div class="nm">${esc(t.tipo||'Contato')}</div>
           <div class="mt">${esc(t.resumo||'Sem observação.')}</div></div>
@@ -4373,7 +4376,7 @@ function conferenciaClientesNfe(){
           <div class="avatar">${iniciais(c.nome)}</div>
           <div style="flex:1;min-width:0"><div class="nm">${esc(c.nome)}${c.empresa?' · '+esc(c.empresa):''}</div>
           <div class="mt">Falta: ${esc(faltasNfeCliente(c).join(', '))}</div></div>
-          <button class="btn primary sm" data-completar="${c.id}">Completar</button>
+          <button class="btn primary sm" data-completar="${esc(c.id)}">Completar</button>
         </div>`).join('')
         :'<div class="vazio"><span class="big">✅</span>Todos os clientes estão completos para NF-e.</div>'}
     </div>
@@ -4408,10 +4411,10 @@ function duplicadosClientesModal(){
           <div style="margin-bottom:9px"><span class="selo vence">⚠️ ${esc(par.motivos.join(' · '))}</span></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap">${resumoDuplicadoHTML(par.a)}${resumoDuplicadoHTML(par.b)}</div>
           <div class="cc-acoes" style="margin-top:10px">
-            <button class="btn primary sm" data-mesclar="${par.a.id}|${par.b.id}">Manter “${esc(par.a.nome)}” e mesclar</button>
-            <button class="btn ghost sm" data-mesclar="${par.b.id}|${par.a.id}">Manter “${esc(par.b.nome)}” e mesclar</button>
-            <button class="btn ghost sm" data-verdup="${par.a.id}">Ver ficha A</button>
-            <button class="btn ghost sm" data-verdup="${par.b.id}">Ver ficha B</button>
+            <button class="btn primary sm" data-mesclar="${esc(par.a.id)}|${par.b.id}">Manter “${esc(par.a.nome)}” e mesclar</button>
+            <button class="btn ghost sm" data-mesclar="${esc(par.b.id)}|${par.a.id}">Manter “${esc(par.b.nome)}” e mesclar</button>
+            <button class="btn ghost sm" data-verdup="${esc(par.a.id)}">Ver ficha A</button>
+            <button class="btn ghost sm" data-verdup="${esc(par.b.id)}">Ver ficha B</button>
           </div>
         </div></div>`).join('')
         :'<div class="vazio"><span class="big">✅</span>Nenhum duplicado encontrado por documento, telefone, e-mail ou nome parecido.</div>'}
@@ -4537,7 +4540,7 @@ function blocoIePreviaHTML(x){
     const opcoes=(d.ieOpcoes||[]).map(o=>
       `<option value="${esc(o.ie)}">${esc(o.uf||'?')} — IE ${esc(o.ie)} (ativa${o.tipo?' · '+esc(o.tipo):''})</option>`).join('');
     return `<div class="mt" style="margin-top:6px"><b>Inscrição estadual:</b> há IE ativa em mais de uma UF${ieAtual?' (atual no cadastro: '+esc(ieAtual)+')':''}. Escolha qual usar:</div>
-      <select class="filtro cnpj-ie-escolha" data-indice="${x.indice}" style="margin-top:5px;max-width:100%">
+      <select class="filtro cnpj-ie-escolha" data-indice="${esc(x.indice)}" style="margin-top:5px;max-width:100%">
         <option value="">Não preencher a IE agora</option>${opcoes}</select>`;
   }
   if(d.ieStatus==='inativa'){
@@ -4545,14 +4548,14 @@ function blocoIePreviaHTML(x){
     return `<div class="mt">⚠️ <b>IE inativa/baixada localizada</b> (${lista}) — não será aplicada como ativa.
       ${ieAtual?'IE atual no cadastro: '+esc(ieAtual)+'.':'Sem IE no cadastro.'}</div>
       ${!ieAtual?`<label style="display:flex;gap:7px;align-items:flex-start;cursor:pointer;margin-top:5px">
-        <input type="checkbox" class="cnpj-ie-isento" data-indice="${x.indice}" style="width:auto;min-width:auto;margin-top:2px">
+        <input type="checkbox" class="cnpj-ie-isento" data-indice="${esc(x.indice)}" style="width:auto;min-width:auto;margin-top:2px">
         <span>Confirmo: marcar <b>ISENTO</b> (isento/não contribuinte)</span></label>`:''}`;
   }
   if(d.ieStatus==='nenhuma'){
     return `<div class="mt">⚠️ <b>Sem IE localizada</b> — pode ser isento/não contribuinte, confirmar.
       ${ieAtual?'IE atual no cadastro: '+esc(ieAtual)+' (mantida).':''}</div>
       ${!ieAtual?`<label style="display:flex;gap:7px;align-items:flex-start;cursor:pointer;margin-top:5px">
-        <input type="checkbox" class="cnpj-ie-isento" data-indice="${x.indice}" style="width:auto;min-width:auto;margin-top:2px">
+        <input type="checkbox" class="cnpj-ie-isento" data-indice="${esc(x.indice)}" style="width:auto;min-width:auto;margin-top:2px">
         <span>Confirmo: marcar <b>ISENTO</b> (isento/não contribuinte)</span></label>`:''}`;
   }
   return '';
@@ -4581,7 +4584,7 @@ function previaAtualizacaoCnpjClientes(){
       ${comMudanca.map(x=>`
         <div class="card" style="margin-bottom:10px"><div class="card-b">
           <label style="display:flex;gap:9px;align-items:flex-start;cursor:pointer">
-            <input type="checkbox" class="cnpj-aplicar" data-indice="${x.indice}" checked style="width:auto;min-width:auto;margin-top:3px">
+            <input type="checkbox" class="cnpj-aplicar" data-indice="${esc(x.indice)}" checked style="width:auto;min-width:auto;margin-top:3px">
             <span style="flex:1;min-width:0"><span class="nm">${esc(x.cliente.nome||'Cliente')}</span>
             <span class="mt"> · CNPJ ${esc(x.cliente.cnpj||'')}</span><br>
             ${x.alteracoes.map(linhaAlt).join('')}
@@ -4917,7 +4920,7 @@ function formCliente(id, etapaPre){
         </div>
       </div>
       <div class="modal-f">
-        ${c?`<button type="button" class="btn danger" data-act="historico" data-id="${c.id}">🗒️ Histórico</button>`:''}
+        ${c?`<button type="button" class="btn danger" data-act="historico" data-id="${esc(c.id)}">🗒️ Histórico</button>`:''}
         <button type="button" class="btn ghost" data-fechar>Cancelar</button>
         <button type="submit" class="btn primary">${c?'Salvar alterações':'Cadastrar cliente'}</button>
       </div>
@@ -5140,7 +5143,7 @@ function histItem(t, cid){
     <div class="hist-ico">${ICONES_TIPO[t.tipo]||'📝'}</div>
     <div style="flex:1">
       <div class="top"><b>${esc(t.tipo)}</b><span class="quando">${fmtDT(t.data)}</span>
-        <button class="rm" data-rm="${t.id}" title="Excluir registro">🗑️</button></div>
+        <button class="rm" data-rm="${esc(t.id)}" title="Excluir registro">🗑️</button></div>
       <div class="resumo">${esc(t.resumo||'Sem observação.')}</div>
     </div>
   </div>`;
@@ -5324,7 +5327,7 @@ function rotaDoDia(){
         <div style="font-size:11px;color:var(--suave)">#${idx+1}</div>
       </div>
       <div class="info">
-        <div class="agenda-nome" data-cli="${c.id}"><b>${esc(c.nome)}</b>${c.empresa?` — ${esc(c.empresa)}`:''}</div>
+        <div class="agenda-nome" data-cli="${esc(c.id)}"><b>${esc(c.nome)}</b>${c.empresa?` — ${esc(c.empresa)}`:''}</div>
         ${end?`<div style="font-size:12.5px;margin-top:2px">📍 ${esc(end)}</div>`:`<div style="font-size:12.5px;margin-top:2px;color:var(--suave)">Sem endereço cadastrado</div>`}
         ${tel?`<div style="font-size:12.5px">📞 ${esc(tel)}</div>`:''}
         ${v.obs?`<div class="agenda-nota" style="margin-top:4px">📝 ${esc(v.obs)}</div>`:''}
@@ -5332,8 +5335,8 @@ function rotaDoDia(){
       <div class="agenda-acoes">
         ${end?`<a class="btn ghost" href="${rota}" target="_blank" rel="noopener">🗺️ Traçar rota</a>`:''}
         ${tel?`<a class="btn ghost" href="https://wa.me/${String(tel).replace(/\D/g,'')}" target="_blank" rel="noopener">💬 WhatsApp</a>`:''}
-        <button class="btn primary" data-act="visita-feito" data-cli="${c.id}" data-vis="${v.id}">✅ Marcar como visitado</button>
-        <button class="btn ghost" data-act="visita-remarcar" data-cli="${c.id}" data-vis="${v.id}">📅 Remarcar</button>
+        <button class="btn primary" data-act="visita-feito" data-cli="${esc(c.id)}" data-vis="${esc(v.id)}">✅ Marcar como visitado</button>
+        <button class="btn ghost" data-act="visita-remarcar" data-cli="${esc(c.id)}" data-vis="${esc(v.id)}">📅 Remarcar</button>
       </div>
     </div>`;
   }).join('');
@@ -5514,7 +5517,7 @@ function htmlFunil(){
       const val = arr.reduce((sum,x)=>sum+funilValorCliente(x),0);
       const base = s.id==='novo' ? Math.max(r.abertos.length,1) : (r.abertos.length||1);
       const pct = funilTaxaEtapa(s.id, base);
-      return `<button type="button" class="ff-etapa${(filtroFunil.etapa===s.id)?' on':''}" style="--ff-cor:${s.cor}" data-funil-etapa="${s.id}" title="Filtrar somente ${s.label}">
+      return `<button type="button" class="ff-etapa${(filtroFunil.etapa===s.id)?' on':''}" style="--ff-cor:${s.cor}" data-funil-etapa="${esc(s.id)}" title="Filtrar somente ${s.label}">
         <span class="ff-nome"><span class="dot"></span>${s.label}</span>
         <span class="ff-num">${arr.length}</span>
         <span class="ff-tot">${val>0?brl(val):'sem valor'}</span>
@@ -5642,7 +5645,7 @@ function htmlFunil(){
   const colunas = STAGES.map(s=>{
     const arr = ordenados.filter(x=>stageNormal(x.status)===s.id);
     const valor = arr.reduce((sum,x)=>sum+funilValorCliente(x),0);
-    return `<div class="col" data-stage="${s.id}" aria-label="Etapa ${s.label}">
+    return `<div class="col" data-stage="${esc(s.id)}" aria-label="Etapa ${s.label}">
       <div class="col-h">
         <span class="dot" style="background:${s.cor}"></span>${s.label}
         <span class="n">${arr.length}</span>
@@ -5656,7 +5659,7 @@ function htmlFunil(){
           const esf = funilEsfriando(c);
           const de = diasNaEtapa(c);
           const tel = telZap(c.telefone);
-          return `<div class="card-cli" draggable="true" data-id="${c.id}" data-abrir="${c.id}" title="Clique para editar · arraste para mudar de etapa">
+          return `<div class="card-cli" draggable="true" data-id="${esc(c.id)}" data-abrir="${esc(c.id)}" title="Clique para editar · arraste para mudar de etapa">
             ${esf?`<span class="stale" title="Sem contato desde ${de} dias">🤒 ${de}d</span>`:''}
             <div class="nm">${esc(c.nome)}</div>
             <div class="mt">${esc(c.empresa||c.telefone||'—')}</div>
@@ -5668,12 +5671,12 @@ function htmlFunil(){
             </div>
             <div class="card-acoes">
               ${tel?`<a class="btn sm ghost mini-btn" href="https://wa.me/${tel}" target="_blank" rel="noopener" title="Falar no WhatsApp" onclick="event.stopPropagation()">💬</a>`:''}
-              <button class="btn sm ghost mini-btn" data-act="visita-agendar" data-id="${c.id}" title="Agendar visita">📍</button>
-              <button class="btn sm ghost mini-btn" data-act="funil-registrar" data-id="${c.id}" title="Registrar contato e agendar o próximo">🗒️</button>
-              ${fu?`<button class="btn sm ghost mini-btn" data-act="concluir" data-id="${c.id}" title="Concluir o follow-up atual">✓</button>`:''}
+              <button class="btn sm ghost mini-btn" data-act="visita-agendar" data-id="${esc(c.id)}" title="Agendar visita">📍</button>
+              <button class="btn sm ghost mini-btn" data-act="funil-registrar" data-id="${esc(c.id)}" title="Registrar contato e agendar o próximo">🗒️</button>
+              ${fu?`<button class="btn sm ghost mini-btn" data-act="concluir" data-id="${esc(c.id)}" title="Concluir o follow-up atual">✓</button>`:''}
             </div>
           </div>`;
-        }).join('') || `<div class="vazio vazio-drop" style="padding:14px 6px;font-size:12.5px">Arraste clientes para cá</div>`}        <button class="col-add" data-act="funil-novo" data-etapa="${s.id}" title="Cadastrar um cliente já nesta etapa">＋ Adicionar em ${s.label}</button>
+        }).join('') || `<div class="vazio vazio-drop" style="padding:14px 6px;font-size:12.5px">Arraste clientes para cá</div>`}        <button class="col-add" data-act="funil-novo" data-etapa="${esc(s.id)}" title="Cadastrar um cliente já nesta etapa">＋ Adicionar em ${s.label}</button>
       </div>
     </div>`;
   }).join('');
@@ -5704,8 +5707,8 @@ function funilAcompanhamentoHTML(){
     if(!arr.length) return '';
     const valor = arr.reduce((s,x)=>s+funilValorCliente(x),0);
     const recolhido = colapsado(key);
-    return `<div class="grupo ${cls||''} ${recolhido?'recolhido':''}" data-grupo="${key}">
-      <div class="grupo-topo" data-act="funil-grupo" data-key="${key}" role="button" tabindex="0" aria-expanded="${recolhido?'false':'true'}">
+    return `<div class="grupo ${cls||''} ${recolhido?'recolhido':''}" data-grupo="${esc(key)}">
+      <div class="grupo-topo" data-act="funil-grupo" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${recolhido?'false':'true'}">
         <span class="seta">▾</span><b>${ico} ${titulo}</b>
         <span class="cnt">${arr.length}</span>
         ${valor>0?`<span class="mini">${brl(valor)}</span>`:''}
@@ -5740,9 +5743,9 @@ function funilLinha(c){
     <td>${uc?fmtDT(uc):'<span class="mt">—</span>'}</td>
     <td>${fu?`<span class="${d<0?'atrasado':''}">${fmtData(fu)}</span> <span class="mt">(${rotuloPrazo(fu)})</span>`:'<span class="sem-fup">🚫 sem follow-up</span>'}</td>
     <td><div class="acoes" style="justify-content:flex-end">
-      <button class="icon-btn" title="Registrar contato" data-act="funil-registrar" data-id="${c.id}">🗒️</button>
-      ${c.telefone?`<button class="icon-btn" title="WhatsApp" data-act="cli-zap" data-id="${c.id}">💬</button>`:''}
-      <button class="icon-btn" title="Editar cliente" data-act="editar" data-id="${c.id}">✏️</button>
+      <button class="icon-btn" title="Registrar contato" data-act="funil-registrar" data-id="${esc(c.id)}">🗒️</button>
+      ${c.telefone?`<button class="icon-btn" title="WhatsApp" data-act="cli-zap" data-id="${esc(c.id)}">💬</button>`:''}
+      <button class="icon-btn" title="Editar cliente" data-act="editar" data-id="${esc(c.id)}">✏️</button>
     </div></td>
   </tr>`;
 }
@@ -5915,7 +5918,7 @@ function htmlCalendario(){
     if(key===hojeKey) cls.push('hoje');
     if(lista.length) cls.push('tem');
     if(temAtrasado) cls.push('atrasado');
-    return `<div class="${cls.join(' ')}" data-dia="${key}" title="${fmtData(key)}${lista.length?` · ${lista.length} follow-up(s)`:''}">
+    return `<div class="${cls.join(' ')}" data-dia="${esc(key)}" title="${fmtData(key)}${lista.length?` · ${lista.length} follow-up(s)`:''}">
       <span class="cal-num">${d.getDate()}</span>
       ${lista.length?`<span class="cal-badge">${lista.length}</span>`:''}
       ${lista.length?`<div class="cal-chips">${lista.slice(0,2).map(c=>`<span class="cal-chip ${c.followup.prioridade||'media'}" title="${esc(c.nome)}">${esc(String(c.nome).split(' ')[0])}</span>`).join('')}${lista.length>2?`<span class="cal-chip mais">+${lista.length-2}</span>`:''}</div>`:''}
@@ -5944,11 +5947,11 @@ function calDetalheDia(key){
   const el = document.getElementById('calDetalhe');
   if(!el) return;
   if(!lista.length){
-    el.innerHTML = `<div class="card-h"><h2>📅 ${fmtData(key)}</h2><button class="link" data-cal-novo="${key}">＋ Agendar neste dia</button></div>
+    el.innerHTML = `<div class="card-h"><h2>📅 ${fmtData(key)}</h2><button class="link" data-cal-novo="${esc(key)}">＋ Agendar neste dia</button></div>
       <div class="card-b"><div class="vazio"><span class="big">📭</span>Nenhum follow-up neste dia.</div></div>`;
     return;
   }
-  el.innerHTML = `<div class="card-h"><h2>📅 ${fmtData(key)} <span class="cnt">${lista.length}</span></h2><button class="link" data-cal-novo="${key}">＋ Agendar neste dia</button></div>
+  el.innerHTML = `<div class="card-h"><h2>📅 ${fmtData(key)} <span class="cnt">${lista.length}</span></h2><button class="link" data-cal-novo="${esc(key)}">＋ Agendar neste dia</button></div>
     <div class="card-b">
       ${lista.map(c=>{
         const d = diasAte(c.followup.data);
@@ -5958,9 +5961,9 @@ function calDetalheDia(key){
           <div class="end">
             <span class="prio ${c.followup.prioridade||'media'}">${esc(c.followup.prioridade||'media')}</span>
             ${d<0?`<span class="atrasado">atrasado ${Math.abs(d)}d</span>`:`<span class="ok-texto">${rotuloPrazo(c.followup.data)}</span>`}
-            <button class="icon-btn" data-act="concluir" data-id="${c.id}" title="Concluir">✓</button>
-            <button class="icon-btn" data-act="cli-fup-zap" data-id="${c.id}" title="WhatsApp">💬</button>
-            <button class="icon-btn" data-act="editar" data-id="${c.id}" title="Editar cliente">✏️</button>
+            <button class="icon-btn" data-act="concluir" data-id="${esc(c.id)}" title="Concluir">✓</button>
+            <button class="icon-btn" data-act="cli-fup-zap" data-id="${esc(c.id)}" title="WhatsApp">💬</button>
+            <button class="icon-btn" data-act="editar" data-id="${esc(c.id)}" title="Editar cliente">✏️</button>
           </div>
         </div>`;
       }).join('')}
@@ -5980,7 +5983,7 @@ function ligarCalendario(){
     if(dia){ document.querySelectorAll('.cal-dia.sel').forEach(x=>x.classList.remove('sel')); dia.classList.add('sel'); calDetalheDia(dia.dataset.dia); }
   });
   /* seleciona o dia de hoje ao abrir */
-  const hj = document.querySelector(`.cal-dia[data-dia="${hojeISO()}"]`);
+  const hj = document.querySelector(`.cal-dia[data-dia="${esc(hojeISO())}"]`);
   if(hj){ hj.classList.add('sel'); calDetalheDia(hojeISO()); }
   else { const alvo = document.querySelector('.cal-dia.tem') || document.querySelector('.cal-dia'); if(alvo){ alvo.classList.add('sel'); calDetalheDia(alvo.dataset.dia); } }
   const det = document.getElementById('calDetalhe');
@@ -6026,7 +6029,7 @@ function htmlSemana(){
           <div class="sem-col ${c.key===hojeKey?'hoje':''}">
             <div class="sem-h"><div class="dow">${dow[c.d.getDay()]}</div><div class="num">${c.d.getDate()}</div></div>
             <div class="sem-body">
-              ${c.lista.length ? c.lista.map(cl=>`<div class="sem-item ${cl.followup.prioridade||'media'}" data-abrir="${cl.id}" title="${esc(cl.followup.nota||cl.nome)}">
+              ${c.lista.length ? c.lista.map(cl=>`<div class="sem-item ${cl.followup.prioridade||'media'}" data-abrir="${esc(cl.id)}" title="${esc(cl.followup.nota||cl.nome)}">
                 <div class="sn">${esc(String(cl.nome).split(' ')[0])}</div>
                 <div class="st">${esc(cl.followup.nota||cl.empresa||'')}</div>
               </div>`).join('') : `<div class="mini" style="text-align:center;opacity:.6">—</div>`}
@@ -6092,7 +6095,7 @@ function htmlAgenda(){
   const toolbar = `<div class="toolbar" style="margin-top:14px">
     <div class="seg" id="segAgenda">
       ${[['todos','Todos'],['atrasados','Atrasados'],['hoje','Hoje'],['semana','7 dias'],['futuros','Mais à frente']]
-        .map(([v,l])=>`<button class="seg-item${filtroAgenda.periodo===v?' active':''}" data-seg="${v}">${l}</button>`).join('')}
+        .map(([v,l])=>`<button class="seg-item${filtroAgenda.periodo===v?' active':''}" data-seg="${esc(v)}">${l}</button>`).join('')}
     </div>
     <div class="seg" id="segModoAgenda" title="Como visualizar">
       <button class="seg-item${filtroAgenda.modo==='lista'?' active':''}" data-modo="lista">☰ Lista</button>
@@ -6142,7 +6145,7 @@ function htmlAgenda(){
 
   const bloco = (titulo, icone, arr, cls) => !arr.length ? '' : `
     <div class="secao-agenda">
-      <h3>${icone} ${titulo} <span class="cnt">${arr.length}</span>${arr.length>1?`<button class="link-btn" data-act="agenda-adiar-todos" data-dias="7" data-grupo="${cls}">adiar todos +7d</button>`:''}</h3>
+      <h3>${icone} ${titulo} <span class="cnt">${arr.length}</span>${arr.length>1?`<button class="link-btn" data-act="agenda-adiar-todos" data-dias="7" data-grupo="${esc(cls)}">adiar todos +7d</button>`:''}</h3>
       ${arr.map(c=>{
         const d = diasAte(c.followup.data);
         const tel = telZap(c.telefone);
@@ -6151,7 +6154,7 @@ function htmlAgenda(){
           <div class="avatar">${iniciais(c.nome)}</div>
           <div class="info">
             <div class="dt">
-              <span class="agenda-nome" data-abrir="${c.id}">${esc(c.nome)}</span>
+              <span class="agenda-nome" data-abrir="${esc(c.id)}">${esc(c.nome)}</span>
               ${c.empresa?`<span class="mt" style="font-weight:400;color:var(--suave)">· ${esc(c.empresa)}</span>`:''}
               <span class="prio ${c.followup.prioridade||'media'}">${esc(c.followup.prioridade||'media')}</span>
             </div>
@@ -6165,21 +6168,21 @@ function htmlAgenda(){
             ${c.endereco?`<div class="mt" style="margin-top:2px">📍 ${esc(c.endereco)}</div>`:''}
           </div>
           <div class="agenda-acoes">
-            <button class="btn sm ghost" data-act="visita-agendar" data-id="${c.id}" title="Agendar visita ao cliente">📍 Agendar visita</button>
-            <button class="btn sm ok" data-act="concluir" data-id="${c.id}" title="Registra o contato e limpa o follow-up">✓ Concluir follow-up</button>
-            <button class="btn sm ghost" data-act="cli-fup-zap" data-id="${c.id}" title="Enviar mensagem de follow-up no WhatsApp">💬 WhatsApp</button>
+            <button class="btn sm ghost" data-act="visita-agendar" data-id="${esc(c.id)}" title="Agendar visita ao cliente">📍 Agendar visita</button>
+            <button class="btn sm ok" data-act="concluir" data-id="${esc(c.id)}" title="Registra o contato e limpa o follow-up">✓ Concluir follow-up</button>
+            <button class="btn sm ghost" data-act="cli-fup-zap" data-id="${esc(c.id)}" title="Enviar mensagem de follow-up no WhatsApp">💬 WhatsApp</button>
             <div class="menu-wrap">
-              <button class="btn sm ghost" data-menu="${c.id}" title="Adiar">⏰ Adiar ▾</button>
-              <div class="menu-pop" data-menu-pop="${c.id}" hidden>
-                <button data-act="adiarDias" data-id="${c.id}" data-dias="1">Amanhã (+1d)</button>
-                <button data-act="adiarDias" data-id="${c.id}" data-dias="3">Em 3 dias</button>
-                <button data-act="adiarDias" data-id="${c.id}" data-dias="7">Em 1 semana</button>
-                <button data-act="adiarDias" data-id="${c.id}" data-dias="30">Em 30 dias</button>
-                <button data-act="adiarEscolher" data-id="${c.id}">Escolher data...</button>
+              <button class="btn sm ghost" data-menu="${esc(c.id)}" title="Adiar">⏰ Adiar ▾</button>
+              <div class="menu-pop" data-menu-pop="${esc(c.id)}" hidden>
+                <button data-act="adiarDias" data-id="${esc(c.id)}" data-dias="1">Amanhã (+1d)</button>
+                <button data-act="adiarDias" data-id="${esc(c.id)}" data-dias="3">Em 3 dias</button>
+                <button data-act="adiarDias" data-id="${esc(c.id)}" data-dias="7">Em 1 semana</button>
+                <button data-act="adiarDias" data-id="${esc(c.id)}" data-dias="30">Em 30 dias</button>
+                <button data-act="adiarEscolher" data-id="${esc(c.id)}">Escolher data...</button>
               </div>
             </div>
-            <button class="btn sm ghost" data-act="historico" data-id="${c.id}">🗒️ Histórico</button>
-            <button class="btn sm ghost" data-act="editar" data-id="${c.id}">✏️</button>
+            <button class="btn sm ghost" data-act="historico" data-id="${esc(c.id)}">🗒️ Histórico</button>
+            <button class="btn sm ghost" data-act="editar" data-id="${esc(c.id)}">✏️</button>
           </div>
         </div>`;
       }).join('')}
@@ -6231,7 +6234,7 @@ function ligarAgenda(){
   document.querySelectorAll('[data-menu]').forEach(btn=>{
     btn.addEventListener('click', e=>{
       e.stopPropagation();
-      const pop = document.querySelector(`[data-menu-pop="${btn.dataset.menu}"]`);
+      const pop = document.querySelector(`[data-menu-pop="${esc(btn.dataset.menu)}"]`);
       const aberto = pop && !pop.hidden;
       document.querySelectorAll('[data-menu-pop]').forEach(p=>p.hidden=true);
       if(pop) pop.hidden = aberto;
@@ -6459,28 +6462,28 @@ function tabelaOrcHTML(){
     <td>${brl(subtotalOrc(o))}${descGeralV(o)>0?`<div class="mt">desconto ${brl(descGeralV(o))}</div>`:''}</td>
     <td class="vl-total">${brl(totalOrc(o))}</td>
     <td>
-      <select class="filtro" style="min-width:118px;padding:6px 8px" data-act="orc-status" data-id="${o.id}" title="Mudar status">
+      <select class="filtro" style="min-width:118px;padding:6px 8px" data-act="orc-status" data-id="${esc(o.id)}" title="Mudar status">
         ${STATUS_ORC.map(s=>`<option value="${s.id}" ${o.status===s.id?'selected':''}>${s.label}</option>`).join('')}
       </select>
     </td>
     <td>
       <div class="acoes">
-        <button class="icon-btn" title="Ver / Imprimir" data-act="orc-ver" data-id="${o.id}">👁️</button>
-        <button class="icon-btn" title="Link público para o cliente" data-act="orc-link" data-id="${o.id}">🔗</button>
-        <button class="icon-btn" title="Registrar acompanhamento e preparar WhatsApp" data-act="orc-zap-fup" data-id="${o.id}">🔔</button>
-        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF no WhatsApp" data-act="orc-pdf-zap" data-id="${o.id}">📄</button>
-        <button class="icon-btn${orcAprovadoOuAguardandoPagamento(o)?' ok-on':''}" title="${orcAprovadoOuAguardandoPagamento(o)?'Gerar ordem de serviço':'Só em orçamentos aprovados ou aguardando pagamento'}" data-act="orc-os" data-id="${o.id}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.35'}">🛠️</button>
-        <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${o.id}">📜</button>
-        <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${o.id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
-        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="orc-sebrae" data-id="${o.id}">🧾</button>`:''}
-        <button class="icon-btn" title="Clonar orçamento" aria-label="Clonar orçamento" data-act="orc-duplicar" data-id="${o.id}">⧉</button>
-        <button type="button" class="btn-whatsapp" title="Enviar orçamento por WhatsApp" aria-label="Enviar orçamento por WhatsApp" data-act="orc-zap" data-id="${o.id}">💬</button>
-        <button class="icon-btn" title="Usar modelo de mensagem" data-act="orc-modelo" data-id="${o.id}">📝</button>
-        <button class="icon-btn" title="Editar" data-act="orc-editar" data-id="${o.id}">✏️</button>
+        <button class="icon-btn" title="Ver / Imprimir" data-act="orc-ver" data-id="${esc(o.id)}">👁️</button>
+        <button class="icon-btn" title="Link público para o cliente" data-act="orc-link" data-id="${esc(o.id)}">🔗</button>
+        <button class="icon-btn" title="Registrar acompanhamento e preparar WhatsApp" data-act="orc-zap-fup" data-id="${esc(o.id)}">🔔</button>
+        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF no WhatsApp" data-act="orc-pdf-zap" data-id="${esc(o.id)}">📄</button>
+        <button class="icon-btn${orcAprovadoOuAguardandoPagamento(o)?' ok-on':''}" title="${orcAprovadoOuAguardandoPagamento(o)?'Gerar ordem de serviço':'Só em orçamentos aprovados ou aguardando pagamento'}" data-act="orc-os" data-id="${esc(o.id)}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.35'}">🛠️</button>
+        <button class="icon-btn" title="Gerar contrato de serviço" data-act="orc-contrato" data-id="${esc(o.id)}">📜</button>
+        <button class="icon-btn${nfPendente(o)?' nf-on':''}" title="${podeMarcarNF(o)?'Nota fiscal (controle)':(precisaNF(o)?'Nota fiscal (controle)':'Só em orçamentos aprovados')}" data-act="orc-nf" data-id="${esc(o.id)}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.35'}">📄</button>
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="orc-sebrae" data-id="${esc(o.id)}">🧾</button>`:''}
+        <button class="icon-btn" title="Clonar orçamento" aria-label="Clonar orçamento" data-act="orc-duplicar" data-id="${esc(o.id)}">⧉</button>
+        <button type="button" class="btn-whatsapp" title="Enviar orçamento por WhatsApp" aria-label="Enviar orçamento por WhatsApp" data-act="orc-zap" data-id="${esc(o.id)}">💬</button>
+        <button class="icon-btn" title="Usar modelo de mensagem" data-act="orc-modelo" data-id="${esc(o.id)}">📝</button>
+        <button class="icon-btn" title="Editar" data-act="orc-editar" data-id="${esc(o.id)}">✏️</button>
         ${abaArquivados
-          ? `<button class="icon-btn" title="Devolver para a lista de orçamentos" data-act="orc-desarquivar" data-id="${o.id}">↩️</button>`
-          : `<button class="icon-btn" title="Arquivar (sai da lista e vai para Arquivados)" data-act="orc-arquivar" data-id="${o.id}">📦</button>`}
-        <button class="icon-btn del" title="Excluir" data-act="orc-excluir" data-id="${o.id}">🗑️</button>
+          ? `<button class="icon-btn" title="Devolver para a lista de orçamentos" data-act="orc-desarquivar" data-id="${esc(o.id)}">↩️</button>`
+          : `<button class="icon-btn" title="Arquivar (sai da lista e vai para Arquivados)" data-act="orc-arquivar" data-id="${esc(o.id)}">📦</button>`}
+        <button class="icon-btn del" title="Excluir" data-act="orc-excluir" data-id="${esc(o.id)}">🗑️</button>
       </div>
     </td>
   </tr>`).join('');
@@ -6498,26 +6501,26 @@ function cardsOrcHTML(){
     const os = osDeOrcamento(o.id);
     const id = esc(String(o.id));
     const acoes = `
-      <button class="btn sm primary" data-act="orc-ver" data-id="${id}">👁️ Visualizar</button>
-      <button class="btn sm ghost" data-act="orc-editar" data-id="${id}">✏️ Editar</button>
-      <button class="btn sm ghost" data-act="orc-pdf-zap" data-id="${id}">📄 Enviar PDF no WhatsApp</button>
+      <button class="btn sm primary" data-act="orc-ver" data-id="${esc(id)}">👁️ Visualizar</button>
+      <button class="btn sm ghost" data-act="orc-editar" data-id="${esc(id)}">✏️ Editar</button>
+      <button class="btn sm ghost" data-act="orc-pdf-zap" data-id="${esc(id)}">📄 Enviar PDF no WhatsApp</button>
       <details class="mobile-action-more">
         <summary class="btn sm ghost">⋯ Mais ações</summary>
         <div class="mobile-action-menu">
-          <button class="btn sm ghost" data-act="orc-link" data-id="${id}">🔗 Link público</button>
-          <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${id}">🔔 Acompanhar / WhatsApp</button>
-          <button class="btn sm ghost" data-act="orc-os" data-id="${id}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.5'}">🛠️ Gerar ordem</button>
-          <button class="btn sm ghost" data-act="orc-contrato" data-id="${id}">📜 Gerar contrato</button>
-          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${id}">⚡ Pix</button>`:''}
-        <button class="btn sm ghost" data-act="orc-nf" data-id="${id}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
-          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-sebrae" data-id="${id}">🧾 Enviar pro Sebrae</button>`:''}
-          <button class="btn sm ghost" data-act="orc-duplicar" data-id="${id}">⧉ Clonar</button>
-          <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${id}">💬 Enviar por WhatsApp</button>
-          <button class="btn sm ghost" data-act="orc-modelo" data-id="${id}">📝 Modelo de mensagem</button>
+          <button class="btn sm ghost" data-act="orc-link" data-id="${esc(id)}">🔗 Link público</button>
+          <button class="btn sm ghost" data-act="orc-zap-fup" data-id="${esc(id)}">🔔 Acompanhar / WhatsApp</button>
+          <button class="btn sm ghost" data-act="orc-os" data-id="${esc(id)}" style="${orcAprovadoOuAguardandoPagamento(o)?'':'opacity:.5'}">🛠️ Gerar ordem</button>
+          <button class="btn sm ghost" data-act="orc-contrato" data-id="${esc(id)}">📜 Gerar contrato</button>
+          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-pix" data-id="${esc(id)}">⚡ Pix</button>`:''}
+        <button class="btn sm ghost" data-act="orc-nf" data-id="${esc(id)}" style="${podeMarcarNF(o)||precisaNF(o)?'':'opacity:.5'}">📄 Nota fiscal</button>
+          ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="orc-sebrae" data-id="${esc(id)}">🧾 Enviar pro Sebrae</button>`:''}
+          <button class="btn sm ghost" data-act="orc-duplicar" data-id="${esc(id)}">⧉ Clonar</button>
+          <button type="button" class="btn sm ghost" data-act="orc-zap" data-id="${esc(id)}">💬 Enviar por WhatsApp</button>
+          <button class="btn sm ghost" data-act="orc-modelo" data-id="${esc(id)}">📝 Modelo de mensagem</button>
           ${abaArquivados
-            ? `<button class="btn sm ghost" data-act="orc-desarquivar" data-id="${id}">↩️ Devolver à lista</button>`
-            : `<button class="btn sm ghost" data-act="orc-arquivar" data-id="${id}">📦 Arquivar</button>`}
-          <button class="btn sm del" data-act="orc-excluir" data-id="${id}">🗑️ Excluir</button>
+            ? `<button class="btn sm ghost" data-act="orc-desarquivar" data-id="${esc(id)}">↩️ Devolver à lista</button>`
+            : `<button class="btn sm ghost" data-act="orc-arquivar" data-id="${esc(id)}">📦 Arquivar</button>`}
+          <button class="btn sm del" data-act="orc-excluir" data-id="${esc(id)}">🗑️ Excluir</button>
         </div>
       </details>`;
     return `<article class="mobile-record-card">
@@ -6531,7 +6534,7 @@ function cardsOrcHTML(){
       </div>
       <div class="mobile-record-badges">${seloValidade(o)}${precisaNF(o)?badgeNF(o):''}${o.assinatura?`<span class="selo info">✍️ assinado</span>`:''}${o.acompanhamento&&o.acompanhamento.proximoContato?`<span class="selo ${diasAte(o.acompanhamento.proximoContato)<0?'vence':'info'}">⏰ Retorno ${fmtData(o.acompanhamento.proximoContato)}</span>`:''}${os?`<span class="selo info">🛠️ ${esc(os.numero)}</span>`:''}${seloArquivado(o)}</div>
       ${abaArquivados&&o.arquivadoMotivo?`<div class="mobile-record-note">${esc(o.arquivadoMotivo)}${o.arquivadoEm?' · '+esc(fmtDT(o.arquivadoEm)):''}</div>`:''}
-      <label class="mobile-record-status"><span>Status</span><select class="filtro" data-act="orc-status" data-id="${id}" title="Mudar status">${STATUS_ORC.map(s=>`<option value="${s.id}" ${o.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+      <label class="mobile-record-status"><span>Status</span><select class="filtro" data-act="orc-status" data-id="${esc(id)}" title="Mudar status">${STATUS_ORC.map(s=>`<option value="${s.id}" ${o.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
       <div class="mobile-record-actions">${acoes}</div>
     </article>`;
   }).join('');
@@ -6649,7 +6652,7 @@ function abrirSeletorProduto(itemId, aoEscolher, opts){
   const boxFiltros = modal2.querySelector('#pkFiltros');
   if(fs.length){
     boxFiltros.innerHTML = `<button type="button" class="chip ${fornecedorFiltro===''?'on':''}" data-forn="">Todos</button>`
-      + fs.map(f=>`<button type="button" class="chip" data-forn="${f.id}">🚚 ${esc(f.nome)}</button>`).join('');
+      + fs.map(f=>`<button type="button" class="chip" data-forn="${esc(f.id)}">🚚 ${esc(f.nome)}</button>`).join('');
     boxFiltros.addEventListener('click', e=>{
       const b = e.target.closest('.chip'); if(!b) return;
       fornecedorFiltro = b.dataset.forn;
@@ -6679,8 +6682,8 @@ function abrirSeletorProduto(itemId, aoEscolher, opts){
     const vis = ps.slice(0, limite);
     cont.innerHTML = `${vis.length} de ${ps.length} produto(s)${ps.length>vis.length?` — refine a busca para ver os demais`:''}`;
     lista.innerHTML = vis.map(p=>`
-      <button type="button" class="pick-item" data-id="${p.id}">
-        ${p.foto?`<img class="pick-foto" src="${p.foto}" alt="">`:`<span class="pick-foto vazia">📦</span>`}
+      <button type="button" class="pick-item" data-id="${esc(p.id)}">
+        ${p.foto?`<img class="pick-foto" src="${esc(p.foto)}" alt="">`:`<span class="pick-foto vazia">📦</span>`}
         <span class="pick-txt">
           <span class="pick-nome">${esc(p.nome)}</span>
           <span class="pick-desc">${esc(p.desc||'Sem descrição padrão')}</span>
@@ -6720,8 +6723,8 @@ function itemOrcHTML(it){
   const p = it.produtoId ? buscarProd(it.produtoId) : null;
   const rotulo = p ? `${esc(p.nome)}` : '— Escolher produto —';
   const subRot = p ? `${brl(p.preco)}` : 'Buscar no catálogo';
-  return `<tr data-item="${it.id}">
-    <td data-label="Produto / serviço"><div style="display:flex;gap:6px;align-items:center">${p&&p.foto?`<img class="cat-foto" data-foto-item src="${p.foto}" alt="">`:'<span data-foto-item></span>'}<button type="button" class="prod-pick ${p?'':'vazio'}" data-campo="produto" data-prod-id="${esc(it.produtoId||'')}" title="${p?esc(p.nome):'Escolher produto do catálogo'}"><span class="pp-nome">${rotulo}</span><span class="pp-sub">${subRot}</span><span class="pp-seta">🔍</span></button></div></td>
+  return `<tr data-item="${esc(it.id)}">
+    <td data-label="Produto / serviço"><div style="display:flex;gap:6px;align-items:center">${p&&p.foto?`<img class="cat-foto" data-foto-item src="${esc(p.foto)}" alt="">`:'<span data-foto-item></span>'}<button type="button" class="prod-pick ${p?'':'vazio'}" data-campo="produto" data-prod-id="${esc(it.produtoId||'')}" title="${p?esc(p.nome):'Escolher produto do catálogo'}"><span class="pp-nome">${rotulo}</span><span class="pp-sub">${subRot}</span><span class="pp-seta">🔍</span></button></div></td>
     <td class="col-qtd" data-label="Qtd"><input data-campo="qtd" type="number" min="0" step="1" value="${Number(it.qtd)||0}"></td>
     <td class="col-unit" data-label="Valor unit. R$"><input data-campo="unit" type="number" min="0" step="0.01" value="${Number(it.unit)||0}"></td>
     <td class="col-desc-item" data-label="Desc. item">
@@ -7193,7 +7196,7 @@ function orcDocHTML(o){
 
     <div class="orc-assin-linha">
       <div class="orc-assin-bloco">${o.assinatura
-        ? `<img class="assin-img" src="${o.assinatura.img}" alt="Assinatura de ${esc(o.assinatura.nome||'cliente')}"><div><b>${esc(o.assinatura.nome||'')}</b></div><div style="font-size:10px">Assinado em ${fmtData(o.assinatura.data)}</div>`
+        ? `<img class="assin-img" src="${esc(o.assinatura.img)}" alt="Assinatura de ${esc(o.assinatura.nome||'cliente')}"><div><b>${esc(o.assinatura.nome||'')}</b></div><div style="font-size:10px">Assinado em ${fmtData(o.assinatura.data)}</div>`
         : 'ASSINATURA DO CLIENTE'}</div>
     </div>
 
@@ -7222,12 +7225,12 @@ function verOrc(id){
       <button type="button" class="btn ghost" id="btnClonarOrc">⧉ Clonar</button>
       <button type="button" class="btn ghost" id="btnAssinarOrc">✍️ ${o.assinatura?'Ver assinatura':'Assinar'}</button>
       <button type="button" class="btn ghost" id="btnContratoOrc">📜 Contrato</button>
-      <button type="button" class="btn ghost" data-act="orc-copiar" data-id="${o.id}">📋 Copiar texto</button>
+      <button type="button" class="btn ghost" data-act="orc-copiar" data-id="${esc(o.id)}">📋 Copiar texto</button>
       ${((typeof souAdmin==='function'&&souAdmin())&&(orcAprovadoOuAguardandoPagamento(o)||o.status==='entregue'||o.status==='fechado'||o.status==='venda'||o.status==='concluida'||o.status==='convertido'))?`<button type="button" class="btn ghost" id="btnNfeXml">📄 Gerar XML pro Emissor Sebrae (PC)</button>`:''}
       ${orcVendaFechada(o)?`<button type="button" class="btn ghost" id="btnRecibo">🧾 Recibo</button>`:''}
-      <button type="button" class="btn ok" data-act="orc-mail" data-id="${o.id}">✉️ E-mail</button>
-      <button type="button" class="btn ok" data-act="orc-zap" data-id="${o.id}">💬 WhatsApp</button>
-      <button type="button" class="btn ok" data-act="orc-pdf-zap" data-id="${o.id}">📄 Enviar PDF no WhatsApp</button>
+      <button type="button" class="btn ok" data-act="orc-mail" data-id="${esc(o.id)}">✉️ E-mail</button>
+      <button type="button" class="btn ok" data-act="orc-zap" data-id="${esc(o.id)}">💬 WhatsApp</button>
+      <button type="button" class="btn ok" data-act="orc-pdf-zap" data-id="${esc(o.id)}">📄 Enviar PDF no WhatsApp</button>
       <button type="button" class="btn primary" id="btnImprimir">🖨️ Imprimir / PDF</button>
     </div>`, true);
   modal.querySelectorAll('[data-fechar]').forEach(b=>b.onclick=fecharModal);
@@ -7254,7 +7257,7 @@ function formAssinaturaOrc(id){
     <div class="modal-h"><h2>✍️ Assinatura do orçamento ${esc(o.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b">
       ${jaTem?`<div class="aviso-assinado">✅ Orçamento assinado por <b>${esc(o.assinatura.nome||'cliente')}</b> em ${fmtData(o.assinatura.data)}.</div>
-        <div class="assin-preview"><img src="${o.assinatura.img}" alt="Assinatura"></div>
+        <div class="assin-preview"><img src="${esc(o.assinatura.img)}" alt="Assinatura"></div>
         <p style="font-size:13px;color:var(--suave);margin-top:10px">Você pode apagar a assinatura atual e assinar novamente (ex.: para corrigir).</p>`:''}
       <p style="font-size:13.5px;color:var(--suave);margin:0 0 10px">Peça para o cliente <b>assinar com o dedo</b> (celular) ou com o mouse (computador) no espaço abaixo. A assinatura fica salva no orçamento e aparece na impressão.</p>
       <div class="campo" style="margin-bottom:10px">
@@ -7400,6 +7403,18 @@ function valorEmTexto(v){
   return txt || 'zero reais';
 }
 
+/* v139: sem o jsPDF (CDN fora do ar/sem internet), em vez de erro seco
+   oferece a impressão do mesmo documento — dá para salvar como PDF pelo
+   navegador. Devolve true se tratou (jsPDF ausente); false se o erro é outro. */
+function oferecerImpressaoSemPdf(montarHtml){
+  if(window.jspdf && window.jspdf.jsPDF) return false;
+  if(confirm('O gerador de PDF não carregou (pode ser falta de internet).\n\nQuer abrir a impressão do documento? Na janela de impressão dá para salvar como PDF.')){
+    try{ imprimirDoc(montarHtml()); }catch(e){ console.error(e); toast('Não foi possível abrir a impressão do documento.','erro'); }
+  } else {
+    toast('PDF não gerado: o gerador não carregou. Verifique a conexão e tente de novo.','erro');
+  }
+  return true;
+}
 function imprimirDoc(html){
   const area = document.getElementById('areaImpressao');
   area.dataset.espelho = '';           /* conteúdo impresso de verdade (não é só espelho) */
@@ -7995,6 +8010,7 @@ function enviarPdfOrcZap(id){
     if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
   }catch(e){
     console.error('Erro ao gerar PDF do orçamento:',e);
+    if(oferecerImpressaoSemPdf(()=>orcDocHTML(o))) return;
     toast(e&&e.message?e.message:'Não foi possível gerar o PDF do orçamento.','erro');
     return;
   }
@@ -8569,6 +8585,7 @@ function enviarPdfOSZap(id){
     if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
   }catch(e){
     console.error('Erro ao gerar PDF da OS:',e);
+    if(oferecerImpressaoSemPdf(()=>osDocHTML(os))) return;
     toast(e&&e.message?e.message:'Não foi possível gerar o PDF da ordem de serviço.','erro');
     return;
   }
@@ -8723,13 +8740,13 @@ function fichaSebraeHTML(d){
     const idx = textos.push(v)-1;
     return `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--borda)">
       <div style="font-size:13px;min-width:0"><span class="mini">${esc(rotulo)}</span><br><b style="overflow-wrap:anywhere">${esc(v||'—')}</b></div>
-      ${v?`<button type="button" class="btn ghost sm" data-sebrae-copiar="${idx}" style="flex:none">📋 Copiar</button>`:''}
+      ${v?`<button type="button" class="btn ghost sm" data-sebrae-copiar="${esc(idx)}" style="flex:none">📋 Copiar</button>`:''}
     </div>`;
   };
   const bloco = (titulo, linhas)=>{
     const idx = textos.push(linhas.join('\n'))-1;
     return `<div class="subtitulo" style="margin:16px 0 4px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${titulo}</span>
-      <button type="button" class="btn ghost sm" data-sebrae-copiar="${idx}">📋 Copiar bloco</button></div>`;
+      <button type="button" class="btn ghost sm" data-sebrae-copiar="${esc(idx)}">📋 Copiar bloco</button></div>`;
   };
   const cli = d.cli, em = db.emissor||{}, nfe = db.nfe||{};
   const doc = cli?docCliente(cli):null;
@@ -9218,7 +9235,7 @@ function htmlOrdens(){
   </div>
   ${filtroOS.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só ordens arquivadas (${arquivadasOS.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista. Relatórios e vínculos continuam contando.</p>`:''}
   <div class="toolbar" id="filtroOSRapido" style="margin:-6px 0 12px;gap:8px">
-    ${[['todas','Todas'],['abertas','Abertas'],['aguardando_entrega','🚚 Aguardando entrega'],['aguardando_pagamento','💸 Aguardando pagamento'],['vencer','Vencem hoje'],['vencidas','Vencidas'],['minhas','Minhas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroOS.rapido===id?'primary':''}" data-osr="${id}">${rot}</button>`).join('')}
+    ${[['todas','Todas'],['abertas','Abertas'],['aguardando_entrega','🚚 Aguardando entrega'],['aguardando_pagamento','💸 Aguardando pagamento'],['vencer','Vencem hoje'],['vencidas','Vencidas'],['minhas','Minhas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroOS.rapido===id?'primary':''}" data-osr="${esc(id)}">${rot}</button>`).join('')}
   </div>
   <div class="contagem" id="contOS"></div>
   <div class="tabela-wrap tabela-os-desktop"><table>
@@ -9279,18 +9296,18 @@ function tabelaOSHTML(){
       <td><div class="nm">${esc(nomeClienteOrdem(os))}</div><div class="mt">${esc((buscarCli(os.clienteId)||{}).empresa||'')}</div>${os.fornecedorId&&buscarForn(os.fornecedorId)?`<div style="margin-top:4px"><span class="selo info" title="Fornecedor">🚚 ${esc(buscarForn(os.fornecedorId).nome)}</span></div>`:''}</td>
       <td class="vl-total">${brl(totalOS(os))}</td>
       <td>${pr.total?`<div style="font-size:12px;color:var(--suave)">${pr.feito}/${pr.total} · ${pr.pct}%</div><div class="meta-barra" style="width:90px"><i style="width:${pr.pct}%"></i></div>`:'<span class="mini">sem checklist</span>'}</td>
-      <td><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" style="min-width:150px;padding:6px 8px" data-act="os-status" data-id="${os.id}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></td>
+      <td><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" style="min-width:150px;padding:6px 8px" data-act="os-status" data-id="${esc(os.id)}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></td>
       <td><div class="acoes">
         ${vendaDaOS(os)
-          ? `<button class="icon-btn" title="Ver comprovante da venda" data-act="os-comprovante" data-id="${os.id}">🧾</button>`
-          : `<button class="icon-btn" title="Converter em venda" data-act="os-venda" data-id="${os.id}">💰</button>`}
-        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="os-sebrae" data-id="${os.id}">🧾</button>`:''}
-        <button class="icon-btn" title="Gerar contrato de serviço" aria-label="Gerar contrato de serviço a partir da OS" data-act="os-contrato" data-id="${os.id}">📝</button>
-        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF da OS no WhatsApp" data-act="os-pdf-zap" data-id="${os.id}">📄</button>
-        <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${os.id}">👁️</button>
-        <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${os.id}">✏️</button>
-        ${osArquivada(os)?`<button class="icon-btn" title="Desarquivar (volta para a lista)" data-act="os-desarquivar" data-id="${os.id}">📤</button>`:(osArquivavel(os)?`<button class="icon-btn" title="Arquivar ordem concluída" data-act="os-arquivar" data-id="${os.id}">📦</button>`:'')}
-        <button class="icon-btn del" title="Excluir" data-act="os-excluir" data-id="${os.id}">🗑️</button>
+          ? `<button class="icon-btn" title="Ver comprovante da venda" data-act="os-comprovante" data-id="${esc(os.id)}">🧾</button>`
+          : `<button class="icon-btn" title="Converter em venda" data-act="os-venda" data-id="${esc(os.id)}">💰</button>`}
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="icon-btn" title="Enviar pro Sebrae (ficha da nota)" data-act="os-sebrae" data-id="${esc(os.id)}">🧾</button>`:''}
+        <button class="icon-btn" title="Gerar contrato de serviço" aria-label="Gerar contrato de serviço a partir da OS" data-act="os-contrato" data-id="${esc(os.id)}">📝</button>
+        <button class="icon-btn" title="Enviar PDF no WhatsApp" aria-label="Enviar PDF da OS no WhatsApp" data-act="os-pdf-zap" data-id="${esc(os.id)}">📄</button>
+        <button class="icon-btn" title="Abrir / Imprimir" data-act="os-ver" data-id="${esc(os.id)}">👁️</button>
+        <button class="icon-btn" title="Editar" data-act="os-editar" data-id="${esc(os.id)}">✏️</button>
+        ${osArquivada(os)?`<button class="icon-btn" title="Desarquivar (volta para a lista)" data-act="os-desarquivar" data-id="${esc(os.id)}">📤</button>`:(osArquivavel(os)?`<button class="icon-btn" title="Arquivar ordem concluída" data-act="os-arquivar" data-id="${esc(os.id)}">📦</button>`:'')}
+        <button class="icon-btn del" title="Excluir" data-act="os-excluir" data-id="${esc(os.id)}">🗑️</button>
       </div></td>
     </tr>`;
   }).join('');
@@ -9315,20 +9332,20 @@ function cardsOSHTML(){
         <div><span>Serviço</span><strong>${esc(os.descricao||'—')}</strong>${fornecedor?`<small>🚚 ${esc(fornecedor.nome)}</small>`:''}</div>
       </div>
       <div class="mobile-os-progress">${pr.total?`<span>${pr.feito}/${pr.total} etapas · ${pr.pct}%</span><div class="meta-barra"><i style="width:${pr.pct}%"></i></div>`:'<span class="mini">Sem checklist</span>'}</div>
-      <label class="mobile-record-status"><span>Status</span><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" data-act="os-status" data-id="${id}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+      <label class="mobile-record-status"><span>Status</span><select class="filtro" aria-label="Status da ordem de serviço ${esc(os.numero||'')}" data-act="os-status" data-id="${esc(id)}">${STATUS_OS.map(s=>`<option value="${s.id}" ${os.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
       <div class="mobile-record-actions">
-        <button class="btn sm primary" data-act="os-ver" data-id="${id}">👁️ Visualizar</button>
-        <button class="btn sm ghost" data-act="os-pdf-zap" data-id="${id}">📄 PDF no WhatsApp</button>
-        <button class="btn sm ghost" data-act="os-contrato" data-id="${id}">📝 Contrato</button>
-        <button class="btn sm ghost" data-act="os-editar" data-id="${id}">✏️ Editar</button>
-        ${osArquivada(os)?`<button class="btn sm ghost" data-act="os-desarquivar" data-id="${id}">📤 Desarquivar</button>`:(osArquivavel(os)?`<button class="btn sm ghost" data-act="os-arquivar" data-id="${id}">📦 Arquivar</button>`:'')}
+        <button class="btn sm primary" data-act="os-ver" data-id="${esc(id)}">👁️ Visualizar</button>
+        <button class="btn sm ghost" data-act="os-pdf-zap" data-id="${esc(id)}">📄 PDF no WhatsApp</button>
+        <button class="btn sm ghost" data-act="os-contrato" data-id="${esc(id)}">📝 Contrato</button>
+        <button class="btn sm ghost" data-act="os-editar" data-id="${esc(id)}">✏️ Editar</button>
+        ${osArquivada(os)?`<button class="btn sm ghost" data-act="os-desarquivar" data-id="${esc(id)}">📤 Desarquivar</button>`:(osArquivavel(os)?`<button class="btn sm ghost" data-act="os-arquivar" data-id="${esc(id)}">📦 Arquivar</button>`:'')}
         ${venda
-          ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${id}">🧾 Comprovante</button>`
-          : `<button class="btn sm primary" data-act="os-venda" data-id="${id}">💰 Converter em venda</button>`}
-        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="os-sebrae" data-id="${id}">🧾 Enviar pro Sebrae</button>`:''}
+          ? `<button class="btn sm ghost" data-act="os-comprovante" data-id="${esc(id)}">🧾 Comprovante</button>`
+          : `<button class="btn sm primary" data-act="os-venda" data-id="${esc(id)}">💰 Converter em venda</button>`}
+        ${(typeof souAdmin==='function'&&souAdmin())?`<button class="btn sm ghost" data-act="os-sebrae" data-id="${esc(id)}">🧾 Enviar pro Sebrae</button>`:''}
         <details class="mobile-action-more">
           <summary class="btn sm ghost">⋯ Mais ações</summary>
-          <div class="mobile-action-menu"><button class="btn sm del" data-act="os-excluir" data-id="${id}">🗑️ Excluir ordem</button></div>
+          <div class="mobile-action-menu"><button class="btn sm del" data-act="os-excluir" data-id="${esc(id)}">🗑️ Excluir ordem</button></div>
         </details>
       </div>
     </article>`;
@@ -9754,9 +9771,9 @@ function formOrdem(id, clientePreId){
   function renderCheck(){
     listaCheck.innerHTML = v.checklist.length ? v.checklist.map((c,i)=>`
       <div class="check-linha ${c.feito?'feito':''}">
-        <input type="checkbox" data-chk="${i}" ${c.feito?'checked':''}>
+        <input type="checkbox" data-chk="${esc(i)}" ${c.feito?'checked':''}>
         <div class="cl-txt"><b>${esc(c.tarefa)}</b>${c.obs?`<span>${esc(c.obs)}</span>`:''}</div>
-        <button type="button" class="icon-btn del" data-chkrm="${i}">🗑</button>
+        <button type="button" class="icon-btn del" data-chkrm="${esc(i)}">🗑</button>
       </div>`).join('') : `<div class="mini" style="padding:4px 0">Nenhuma tarefa no checklist.</div>`;
   }
   renderCheck();
@@ -10811,7 +10828,7 @@ function rotuloOrdemReqCompra(r){
   return `${os.numero||'OS'}${cli&&cli!=='Cliente removido'?' · '+cli:''}`;
 }
 function dataReqCompra(r){
-  if(r&&r.criadoEm&&typeof r.criadoEm==='number') return new Date(r.criadoEm).toISOString().slice(0,10);
+  if(r&&r.criadoEm&&typeof r.criadoEm==='number') return isoLocal(new Date(r.criadoEm)); /* v139: dia local */
   return String((r&&r.criadoEm)||'').slice(0,10);
 }
 function seloPrazoReqCompra(r){
@@ -10957,7 +10974,7 @@ function htmlRequisicoesCompra(){
   const recebidasArquivaveis = ativas.filter(r=>r.status==='recebida');
   const valorAberto = ativas.filter(reqCompraAberta).reduce((s,r)=>s+totalReqCompra(r),0);
   const urgentes = ativas.filter(reqCompraUrgente).length;
-  const statReq = (lbl,val,ico,rapido,aviso)=>stat(lbl,val,ico,!!aviso,`data-req-filtro="${rapido}" title="Filtrar: ${lbl}"`);
+  const statReq = (lbl,val,ico,rapido,aviso)=>stat(lbl,val,ico,!!aviso,`data-req-filtro="${esc(rapido)}" title="Filtrar: ${lbl}"`);
   return `
   <div class="grid-stats">
     ${statReq('Pendentes', ativas.filter(r=>(r.status||'pendente')==='pendente').length, '🛒', 'pendente')}
@@ -10980,7 +10997,7 @@ function htmlRequisicoesCompra(){
   </div>
   ${filtroReqCompra.arquivadas?`<p class="mini" style="margin:0 0 10px">Mostrando só requisições arquivadas (${arquivadas.length}). Arquivar não apaga nada — use Desarquivar para voltar à lista.</p>`:''}
   <div class="toolbar" style="margin:-6px 0 12px;gap:8px">
-    ${[['todas','Todas'],['pendente','Pendentes'],['andamento','Aprovadas / em compra'],['comprada','🚚 Aguardando entrega'],['recebida','Recebidas'],['urgentes','⏰ Urgentes/atrasadas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroReqCompra.rapido===id?'primary':''}" data-req-rapido="${id}">${rot}</button>`).join('')}
+    ${[['todas','Todas'],['pendente','Pendentes'],['andamento','Aprovadas / em compra'],['comprada','🚚 Aguardando entrega'],['recebida','Recebidas'],['urgentes','⏰ Urgentes/atrasadas']].map(([id,rot])=>`<button type="button" class="btn sm ghost ${filtroReqCompra.rapido===id?'primary':''}" data-req-rapido="${esc(id)}">${rot}</button>`).join('')}
   </div>
   <div class="contagem" id="contReqCompra" aria-live="polite"></div>
   <div class="tabela-wrap tabela-desktop">
@@ -11012,21 +11029,21 @@ function acoesReqCompraHTML(r, mobile){
   const admin = reqCompraAdmin();
   const podeEntrada = admin && r.status==='recebida' && itensReqCompra(r).some(i=>!i.estoqueLancadoEm);
   if(mobile) return `
-    <button class="btn sm primary" type="button" data-req-ver="${r.id}">👁️ Documento</button>
-    <button class="btn sm ghost" type="button" data-req-editar="${r.id}">✏️ Editar</button>
-    <button class="btn sm ghost" type="button" data-req-pdf="${r.id}">📄 PDF no WhatsApp</button>
-    ${podeEntrada?`<button class="btn sm primary" type="button" data-req-estoque="${r.id}">📥 Entrada no estoque</button>`:''}
-    <button class="btn sm ghost" type="button" data-req-duplicar="${r.id}">⧉ Duplicar</button>
-    ${reqCompraArquivada(r)?`<button class="btn sm ghost" type="button" data-req-desarquivar="${r.id}">📤 Desarquivar</button>`:(reqCompraArquivavel(r)?`<button class="btn sm ghost" type="button" data-req-arquivar="${r.id}">📦 Arquivar</button>`:'')}
-    <button class="btn sm ghost" type="button" data-req-rm="${r.id}">🗑️ Excluir</button>`;
+    <button class="btn sm primary" type="button" data-req-ver="${esc(r.id)}">👁️ Documento</button>
+    <button class="btn sm ghost" type="button" data-req-editar="${esc(r.id)}">✏️ Editar</button>
+    <button class="btn sm ghost" type="button" data-req-pdf="${esc(r.id)}">📄 PDF no WhatsApp</button>
+    ${podeEntrada?`<button class="btn sm primary" type="button" data-req-estoque="${esc(r.id)}">📥 Entrada no estoque</button>`:''}
+    <button class="btn sm ghost" type="button" data-req-duplicar="${esc(r.id)}">⧉ Duplicar</button>
+    ${reqCompraArquivada(r)?`<button class="btn sm ghost" type="button" data-req-desarquivar="${esc(r.id)}">📤 Desarquivar</button>`:(reqCompraArquivavel(r)?`<button class="btn sm ghost" type="button" data-req-arquivar="${esc(r.id)}">📦 Arquivar</button>`:'')}
+    <button class="btn sm ghost" type="button" data-req-rm="${esc(r.id)}">🗑️ Excluir</button>`;
   return `
-    <button class="icon-btn" type="button" data-req-ver="${r.id}" title="Ver documento">👁️</button>
-    <button class="icon-btn" type="button" data-req-editar="${r.id}" title="Editar">✏️</button>
-    <button class="icon-btn" type="button" data-req-pdf="${r.id}" title="Enviar PDF no WhatsApp">📄</button>
-    ${podeEntrada?`<button class="icon-btn" type="button" data-req-estoque="${r.id}" title="Dar entrada no estoque">📥</button>`:''}
-    <button class="icon-btn" type="button" data-req-duplicar="${r.id}" title="Duplicar">⧉</button>
-    ${reqCompraArquivada(r)?`<button class="icon-btn" type="button" data-req-desarquivar="${r.id}" title="Desarquivar">📤</button>`:(reqCompraArquivavel(r)?`<button class="icon-btn" type="button" data-req-arquivar="${r.id}" title="Arquivar">📦</button>`:'')}
-    <button class="icon-btn del" type="button" data-req-rm="${r.id}" title="Excluir">🗑️</button>`;
+    <button class="icon-btn" type="button" data-req-ver="${esc(r.id)}" title="Ver documento">👁️</button>
+    <button class="icon-btn" type="button" data-req-editar="${esc(r.id)}" title="Editar">✏️</button>
+    <button class="icon-btn" type="button" data-req-pdf="${esc(r.id)}" title="Enviar PDF no WhatsApp">📄</button>
+    ${podeEntrada?`<button class="icon-btn" type="button" data-req-estoque="${esc(r.id)}" title="Dar entrada no estoque">📥</button>`:''}
+    <button class="icon-btn" type="button" data-req-duplicar="${esc(r.id)}" title="Duplicar">⧉</button>
+    ${reqCompraArquivada(r)?`<button class="icon-btn" type="button" data-req-desarquivar="${esc(r.id)}" title="Desarquivar">📤</button>`:(reqCompraArquivavel(r)?`<button class="icon-btn" type="button" data-req-arquivar="${esc(r.id)}" title="Arquivar">📦</button>`:'')}
+    <button class="icon-btn del" type="button" data-req-rm="${esc(r.id)}" title="Excluir">🗑️</button>`;
 }
 function renderTabelaReqCompra(){
   const tb = document.getElementById('tabelaReqCompra'); if(!tb) return;
@@ -11048,7 +11065,7 @@ function renderTabelaReqCompra(){
         ${osRot?`<div class="mt">🛠️ ${esc(osRot)}</div>`:''}</td>
       <td><div class="nm">${itens.length} item(ns)</div><div class="mt">${esc(itens.slice(0,2).map(i=>`${qtdReqItem(i)||''}× ${i.nome||i.desc||''}`).join(' · '))}${itens.length>2?' …':''}</div></td>
       ${admin?`<td class="vl-total">${totalReqCompra(r)>0?brl(totalReqCompra(r)):'—'}</td>`:''}
-      <td><select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" style="min-width:140px;padding:6px 8px" data-req-status="${r.id}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></td>
+      <td><select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" style="min-width:140px;padding:6px 8px" data-req-status="${esc(r.id)}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></td>
       <td style="text-align:right"><div class="acoes">${acoesReqCompraHTML(r,false)}</div></td>
     </tr>`;
   }).join('') : `<tr><td colspan="${admin?6:5}"><div class="vazio"><span class="big">${filtroReqCompra.arquivadas?'📦':'🛒'}</span>${vazio}</div></td></tr>`;
@@ -11067,7 +11084,7 @@ function renderTabelaReqCompra(){
       </div>
       <div style="text-align:right">${badgeReqCompra(r.status)}${admin&&totalReqCompra(r)>0?`<div class="nm" style="margin-top:6px">${brl(totalReqCompra(r))}</div>`:''}</div></div>
       <label class="mobile-record-status" style="margin-top:10px"><span>Status</span>
-        <select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" data-req-status="${r.id}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
+        <select class="filtro" aria-label="Status da requisição ${esc(r.numero||'')}" data-req-status="${esc(r.id)}">${STATUS_REQ_COMPRA.map(s=>`<option value="${s.id}" ${(r.status||'pendente')===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
       <div class="registro-card-acoes">${acoesReqCompraHTML(r,true)}</div></article>`;
   }).join('') : `<div class="vazio"><span class="big">${filtroReqCompra.arquivadas?'📦':'🛒'}</span>${vazio}</div>`;
   const cont=document.getElementById('contReqCompra');
@@ -11138,7 +11155,7 @@ function formRequisicaoCompra(id){
   const m=modalAtivo(); const f=m.querySelector('#fReqCompra');
   const caixaItens=m.querySelector('#reqItens');
   function linhaItemHTML(i, idx){
-    return `<div class="req-item-row" data-idx="${idx}">
+    return `<div class="req-item-row" data-idx="${esc(idx)}">
       <select data-campo="produtoId" aria-label="Produto do catálogo">
         <option value="">Produto livre (digitar →)</option>
         ${produtos.map(p=>`<option value="${p.id}" ${i.produtoId===p.id?'selected':''}>${esc(p.nome)}</option>`).join('')}
@@ -11555,6 +11572,7 @@ function enviarPdfReqCompraZap(id){
     if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
   }catch(e){
     console.error('Erro ao gerar PDF da requisição:',e);
+    if(oferecerImpressaoSemPdf(()=>reqCompraDocHTML(r))) return;
     toast(e&&e.message?e.message:'Não foi possível gerar o PDF da requisição.','erro');
     return;
   }
@@ -11617,8 +11635,8 @@ function renderTabelaCat(){
       <td class="vl-total">${brl(p.preco)}</td>
       <td>${m&&m.custo?`${seloMargem(p)}<div class="mt">${brl(m.valor)}</div>`:'<span class="mini">—</span>'}</td>
       <td><div class="acoes">
-        <button class="icon-btn" type="button" title="Editar" data-cat-edit="${p.id}">✏️</button>
-        <button class="icon-btn del" type="button" title="Excluir" data-cat-rm="${p.id}">🗑️</button>
+        <button class="icon-btn" type="button" title="Editar" data-cat-edit="${esc(p.id)}">✏️</button>
+        <button class="icon-btn del" type="button" title="Excluir" data-cat-rm="${esc(p.id)}">🗑️</button>
       </div></td>
     </tr>`;
   }).join('') : `<tr><td colspan="7"><div class="vazio"><span class="big">📦</span>${listaProdutos().length?'Nenhum item corresponde aos filtros.':'Seu catálogo ainda está vazio.'}</div></td></tr>`;
@@ -11643,8 +11661,8 @@ function renderFornecedores(){
         <b>${esc(f.nome)}</b>
         <div style="font-size:12.3px;color:var(--suave)">${esc([f.documento&&'CNPJ/CPF '+f.documento, f.contato, f.telefone, f.email, [f.municipio,f.uf].filter(Boolean).join('/')].filter(Boolean).join(' · ')||'Sem contato')}</div>
       </div>
-      <button class="icon-btn" data-forn-edit="${f.id}" title="Editar">✏️</button>
-      <button class="icon-btn del" data-forn-rm="${f.id}" title="Excluir">🗑️</button>
+      <button class="icon-btn" data-forn-edit="${esc(f.id)}" title="Editar">✏️</button>
+      <button class="icon-btn del" data-forn-rm="${esc(f.id)}" title="Excluir">🗑️</button>
     </div>`).join('') : `<div class="vazio" style="padding:22px"><span class="big">🚚</span>Nenhum fornecedor cadastrado.</div>`;
   el.querySelectorAll('[data-forn-edit]').forEach(b=>b.onclick=()=>formFornecedor(b.dataset.fornEdit));
   el.querySelectorAll('[data-forn-rm]').forEach(b=>b.onclick=()=>{
@@ -11677,7 +11695,7 @@ function formProduto(id){
               <div class="campo full">
                 <label>Foto do item</label>
                 <div class="foto-prod">
-                  <div class="foto-prod-prev" id="fotoPrev">${v.foto?`<img src="${v.foto}" alt="Foto do item">`:'<span class="foto-vazio">📷</span>'}</div>
+                  <div class="foto-prod-prev" id="fotoPrev">${v.foto?`<img src="${esc(v.foto)}" alt="Foto do item">`:'<span class="foto-vazio">📷</span>'}</div>
                   <div class="foto-prod-acoes">
                     <input type="file" id="fotoArquivo" accept="image/*" hidden>
                     <button type="button" class="btn ghost sm" id="fotoEscolher">📷 Escolher foto</button>
@@ -11730,7 +11748,7 @@ function formProduto(id){
   const prev = document.getElementById('fotoPrev');
   const btnRemFoto = document.getElementById('fotoRemover');
   const mostrarFoto = ()=>{
-    prev.innerHTML = fotoAtual ? `<img src="${fotoAtual}" alt="Foto do item">` : '<span class="foto-vazio">📷</span>';
+    prev.innerHTML = fotoAtual ? `<img src="${esc(fotoAtual)}" alt="Foto do item">` : '<span class="foto-vazio">📷</span>';
     if(btnRemFoto) btnRemFoto.hidden = !fotoAtual;
   };
   document.getElementById('fotoEscolher').onclick = ()=>inpFoto.click();
@@ -11843,7 +11861,7 @@ function abrirImportacaoNFeProdutos(){
     x.precoMercado=Number(mediana.toFixed(2));
     x.precoSugerido=Number(Math.max(piso,mediana).toFixed(2));
   };
-  const renderItensXml=()=>{itensEl.innerHTML=produtosXml.map((x,i)=>`<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:12.5px"><input type="checkbox" data-nfe-linha="${i}" checked style="margin-top:3px"><span style="flex:1;min-width:0"><b>${esc(x.nome)}</b><span class="mini"> · ${esc(x.codigo)} · ${x.qtd} ${esc(x.un)} × custo NF ${brl(x.custo)} + rateio ${brl(x.custoAdicionalUnitario||0)} = custo total ${brl(x.custoTotal||x.custo)} · venda sugerida ${brl(x.precoSugerido)}</span><br><span class="mini">NCM ${esc(x.ncm||'—')} · CEST ${esc(x.cest||'—')} · CFOP ${esc(x.cfop||'—')} · CSOSN 400 · Origem ${esc(x.origem||'—')}${x.precoMercado?` · mediana online ${brl(x.precoMercado)}`:''}</span>${(x.referenciasMercado||[]).slice(0,3).map(r=>`<div class="mini"><a href="${esc(r.link||'#')}" target="_blank" rel="noopener">${esc(r.loja||'Loja')} · ${esc(r.titulo||'Produto')} · ${brl(r.preco)}</a></div>`).join('')}</span></label>`).join('');};
+  const renderItensXml=()=>{itensEl.innerHTML=produtosXml.map((x,i)=>`<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:12.5px"><input type="checkbox" data-nfe-linha="${esc(i)}" checked style="margin-top:3px"><span style="flex:1;min-width:0"><b>${esc(x.nome)}</b><span class="mini"> · ${esc(x.codigo)} · ${x.qtd} ${esc(x.un)} × custo NF ${brl(x.custo)} + rateio ${brl(x.custoAdicionalUnitario||0)} = custo total ${brl(x.custoTotal||x.custo)} · venda sugerida ${brl(x.precoSugerido)}</span><br><span class="mini">NCM ${esc(x.ncm||'—')} · CEST ${esc(x.cest||'—')} · CFOP ${esc(x.cfop||'—')} · CSOSN 400 · Origem ${esc(x.origem||'—')}${x.precoMercado?` · mediana online ${brl(x.precoMercado)}`:''}</span>${(x.referenciasMercado||[]).slice(0,3).map(r=>`<div class="mini"><a href="${esc(r.link||'#')}" target="_blank" rel="noopener">${esc(r.loja||'Loja')} · ${esc(r.titulo||'Produto')} · ${brl(r.preco)}</a></div>`).join('')}</span></label>`).join('');};
   const atualizarPrecos=()=>{salvarRegraPreco();produtosXml.forEach(calcularPrecoSugerido);renderItensXml();};
   markupInput.onchange=atualizarPrecos;
   despesasInput.onchange=atualizarPrecos;
@@ -12483,8 +12501,10 @@ function decodificarOrcLink(enc){
 }
 function htmlOrcPublico(d){
   const em = db.emissor || {};
-  const itens = (d.it||[]).map(i=>`<tr><td>${esc(i.d)}</td><td class="num">${i.q}</td><td class="num">${brl(i.u)}</td><td class="num">${brl(i.q*i.u)}</td></tr>`).join('');
-  const sub = (d.it||[]).reduce((s,i)=>s+i.q*i.u,0);
+  /* v139: link público é entrada não confiável — q/u/dgv sempre número, it sempre lista */
+  const listaItens = Array.isArray(d.it) ? d.it : [];
+  const itens = listaItens.map(i=>`<tr><td>${esc(i.d)}</td><td class="num">${Number(i.q)||0}</td><td class="num">${brl(i.u)}</td><td class="num">${brl((Number(i.q)||0)*(Number(i.u)||0))}</td></tr>`).join('');
+  const sub = listaItens.reduce((s,i)=>s+(Number(i.q)||0)*(Number(i.u)||0),0);
   return `<div class="pub-wrap">
     <div class="orc-doc" style="border:1px solid var(--borda);border-radius:14px;padding:26px;box-shadow:var(--sombra);background:#fff">
       <div class="topo">
@@ -12506,7 +12526,7 @@ function htmlOrcPublico(d){
       <div style="margin-top:9px">
         <div class="tot-line"><span>Subtotal</span><b>${brl(sub)}</b></div>
         ${d.fr>0?`<div class="tot-line"><span>Frete / instalação</span><b>+ ${brl(d.fr)}</b></div>`:''}
-        ${d.dg>0?`<div class="tot-line"><span>Desconto${d.dgt==='%'?` (${d.dgv}%)`:''}</span><b>− ${brl(d.dg)}</b></div>`:''}
+        ${d.dg>0?`<div class="tot-line"><span>Desconto${d.dgt==='%'?` (${Number(d.dgv)||0}%)`:''}</span><b>− ${brl(d.dg)}</b></div>`:''}
         <div class="tot-line geral"><span>TOTAL</span><b>${brl(d.tt)}</b></div>
       </div>
       ${d.ob?`<div class="obs"><b>Condições:</b><br>${esc(d.ob)}</div>`:''}
@@ -12561,14 +12581,14 @@ const relSecoesAbertas = new Set(['rel-sec-faturamento']);
 function relSecao(id, titulo, corpo, abertaPadrao){
   const aberta = relSecoesAbertas.has(id);
   return `<section class="op-card rel-secao${aberta?' aberta':''}" id="${id}">
-    <button type="button" class="rel-secao-h" data-rel-secao="${id}" aria-expanded="${aberta?'true':'false'}">
+    <button type="button" class="rel-secao-h" data-rel-secao="${esc(id)}" aria-expanded="${aberta?'true':'false'}">
       <span>${titulo}</span><span class="rel-secao-seta" aria-hidden="true">▾</span>
     </button>
     <div class="rel-secao-corpo">${corpo}</div>
   </section>`;
 }
 function statRel(lbl, val, ico, secao, aviso){
-  return `<button type="button" class="stat stat-link rel-stat${aviso?' aviso':''}" data-rel-ir="${secao}" title="Ver seção"><span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div></button>`;
+  return `<button type="button" class="stat stat-link rel-stat${aviso?' aviso':''}" data-rel-ir="${esc(secao)}" title="Ver seção"><span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${val}</div></button>`;
 }
 
 function relOrcamentosFiltrados(){
@@ -12738,9 +12758,9 @@ function lancamentosHTML(){
       <div class="lanc-val">${rec?'+':'−'} ${brl(valorLanc(x))}</div>
       <div class="lanc-acoes">
         ${(x.osId && buscarOrdem(x.osId) && vendaDaOS(buscarOrdem(x.osId)))
-          ? `<button class="icon-btn" title="Ver / reimprimir comprovante" data-act="fin-comprovante" data-id="${x.id}">🧾</button>`:''}
-        <button class="icon-btn" title="Editar" data-act="fin-lanc-editar" data-id="${x.id}">✏️</button>
-        <button class="icon-btn del" title="Excluir" data-act="fin-lanc-excluir" data-id="${x.id}">🗑️</button>
+          ? `<button class="icon-btn" title="Ver / reimprimir comprovante" data-act="fin-comprovante" data-id="${esc(x.id)}">🧾</button>`:''}
+        <button class="icon-btn" title="Editar" data-act="fin-lanc-editar" data-id="${esc(x.id)}">✏️</button>
+        <button class="icon-btn del" title="Excluir" data-act="fin-lanc-excluir" data-id="${esc(x.id)}">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -12796,9 +12816,9 @@ function tabelaFinHTML(){
       <td style="font-weight:700;color:${ab>0?'#b91c1c':'#15803d'}">${brl(ab)}</td>
       <td><span class="mini">${rot}</span></td>
       <td><div class="acoes">
-        ${st!=='pago'?`<button class="icon-btn" title="Registrar pagamento" data-act="fin-pagar" data-id="${o.id}">💵</button>`:''}
-        <button class="icon-btn" title="Ver pagamentos" data-act="fin-ver" data-id="${o.id}">👁️</button>
-        <button class="icon-btn" title="Abrir orçamento" data-act="orc-abrir" data-id="${o.id}">🧾</button>
+        ${st!=='pago'?`<button class="icon-btn" title="Registrar pagamento" data-act="fin-pagar" data-id="${esc(o.id)}">💵</button>`:''}
+        <button class="icon-btn" title="Ver pagamentos" data-act="fin-ver" data-id="${esc(o.id)}">👁️</button>
+        <button class="icon-btn" title="Abrir orçamento" data-act="orc-abrir" data-id="${esc(o.id)}">🧾</button>
       </div></td>
     </tr>`;
   }).join('') + `<tr><td colspan="2" style="font-weight:700">Total filtrado</td><td colspan="3" style="font-weight:700">${brl(totalGeral)}</td><td colspan="2"></td></tr>`;
@@ -12850,12 +12870,12 @@ function verPagamentos(orcId){
     <div style="margin-top:12px">
     ${pgs.length ? pgs.map(p=>`<div class="linha-lista">
         <div><div class="nm">${brl(p.valor)}</div><div class="mt">${fmtData(p.data)} · ${esc(p.forma||'')}</div></div>
-        <div class="end"><button class="icon-btn del" data-act="fin-rm" data-id="${o.id}" data-pag="${p.id}" title="Remover">🗑️</button></div>
+        <div class="end"><button class="icon-btn del" data-act="fin-rm" data-id="${esc(o.id)}" data-pag="${esc(p.id)}" title="Remover">🗑️</button></div>
       </div>`).join('') : `<div class="vazio"><span class="big">💳</span>Nenhum pagamento registrado.</div>`}
     </div>
     <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
       <button type="button" class="btn ghost" data-fechar>Fechar</button>
-      ${abertoOrc(o)>0?`<button type="button" class="btn primary" data-act="fin-pagar" data-id="${o.id}">＋ Pagamento</button>`:''}
+      ${abertoOrc(o)>0?`<button type="button" class="btn primary" data-act="fin-pagar" data-id="${esc(o.id)}">＋ Pagamento</button>`:''}
     </div>
   </div>`);
 }
@@ -12963,7 +12983,7 @@ function listaBoletosFiltrada(){
 function statBol(lbl, item, ico, filtro, aviso){
   const ativo = filtroBol.status===filtro || (filtro==='mes' && filtroBol.mes===hojeISO().slice(0,7) && filtroBol.status==='todos')
     || (filtro==='pagos-mes' && filtroBol.status==='pago' && filtroBol.mes===hojeISO().slice(0,7));
-  return `<button type="button" class="stat stat-link bol-stat ${aviso?'aviso':''} ${ativo?'bol-stat-ativo':''}" data-bol-filtro="${filtro}"
+  return `<button type="button" class="stat stat-link bol-stat ${aviso?'aviso':''} ${ativo?'bol-stat-ativo':''}" data-bol-filtro="${esc(filtro)}"
     aria-label="${esc(lbl)}: ${esc(brl(item.valor))}, ${item.qtd} boleto(s). Toque para filtrar">
     <span class="ico">${ico}</span><div class="lbl">${lbl}</div><div class="val">${brl(item.valor)}</div>
     <div class="stat-sub">${item.qtd} boleto(s) · toque p/ filtrar</div></button>`;
@@ -13028,25 +13048,25 @@ function acoesBoletoHTML(b, mobile){
   const cls = mobile ? 'btn ghost bol-acao' : 'btn ghost sm bol-acao-desk';
   const arquivado = boletoArquivado(b);
   const principais = `
-    ${aberto&&!arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${b.id}">💬 Cobrar</button>
-    <button class="${cls}" data-act="bol-pix" data-id="${b.id}">⚡ Pix QR</button>
-    <button class="${cls}" data-act="bol-pdf-zap" data-id="${b.id}">📄 Enviar PDF no WhatsApp</button>
-    <button class="${cls}" data-act="bol-imprimir" data-id="${b.id}">🖨️ Imprimir</button>
-    <button class="${cls}" data-act="bol-pagar" data-id="${b.id}">💵 Pago</button>`:''}
-    ${arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-desarquivar" data-id="${b.id}">📤 Desarquivar</button>`
-      :(st==='pago'?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:'')}
-    <button class="${cls}" data-act="bol-editar" data-id="${b.id}">✏️ Editar</button>`;
+    ${aberto&&!arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-zap" data-id="${esc(b.id)}">💬 Cobrar</button>
+    <button class="${cls}" data-act="bol-pix" data-id="${esc(b.id)}">⚡ Pix QR</button>
+    <button class="${cls}" data-act="bol-pdf-zap" data-id="${esc(b.id)}">📄 Enviar PDF no WhatsApp</button>
+    <button class="${cls}" data-act="bol-imprimir" data-id="${esc(b.id)}">🖨️ Imprimir</button>
+    <button class="${cls}" data-act="bol-pagar" data-id="${esc(b.id)}">💵 Pago</button>`:''}
+    ${arquivado?`<button class="${mobile?'btn primary bol-acao':cls}" data-act="bol-desarquivar" data-id="${esc(b.id)}">📤 Desarquivar</button>`
+      :(st==='pago'?`<button class="${cls}" data-act="bol-arquivar" data-id="${esc(b.id)}">📦 Arquivar</button>`:'')}
+    <button class="${cls}" data-act="bol-editar" data-id="${esc(b.id)}">✏️ Editar</button>`;
   const extras = `
-    ${!(aberto&&!arquivado)?`<button class="${cls}" data-act="bol-pdf-zap" data-id="${b.id}">📄 Enviar PDF no WhatsApp</button>
-    <button class="${cls}" data-act="bol-imprimir" data-id="${b.id}">🖨️ Imprimir</button>
-    <button class="${cls}" data-act="bol-pdf-baixar" data-id="${b.id}">⬇ Baixar PDF</button>`:''}
-    ${aberto&&!arquivado?`<button class="${cls}" data-act="bol-pdf-baixar" data-id="${b.id}">⬇ Baixar PDF</button>`:''}
-    ${b.linhaDigitavel?`<button class="${cls}" data-act="bol-copiar" data-id="${b.id}">📋 Copiar linha</button>`:''}
-    ${aberto?`<button class="${cls}" data-act="bol-regua" data-id="${b.id}">📨 Régua</button>
-    <button class="${cls}" data-act="bol-modelo" data-id="${b.id}">📝 Modelo</button>`:''}
-    ${st!=='cancelado'&&st!=='pago'&&!arquivado?`<button class="${cls}" data-act="bol-cancelar" data-id="${b.id}">🚫 Cancelar</button>`:''}
-    ${st==='cancelado'&&!arquivado?`<button class="${cls}" data-act="bol-arquivar" data-id="${b.id}">📦 Arquivar</button>`:''}
-    <button class="${cls} bol-acao-del" data-act="bol-excluir" data-id="${b.id}">🗑️ Excluir</button>`;
+    ${!(aberto&&!arquivado)?`<button class="${cls}" data-act="bol-pdf-zap" data-id="${esc(b.id)}">📄 Enviar PDF no WhatsApp</button>
+    <button class="${cls}" data-act="bol-imprimir" data-id="${esc(b.id)}">🖨️ Imprimir</button>
+    <button class="${cls}" data-act="bol-pdf-baixar" data-id="${esc(b.id)}">⬇ Baixar PDF</button>`:''}
+    ${aberto&&!arquivado?`<button class="${cls}" data-act="bol-pdf-baixar" data-id="${esc(b.id)}">⬇ Baixar PDF</button>`:''}
+    ${b.linhaDigitavel?`<button class="${cls}" data-act="bol-copiar" data-id="${esc(b.id)}">📋 Copiar linha</button>`:''}
+    ${aberto?`<button class="${cls}" data-act="bol-regua" data-id="${esc(b.id)}">📨 Régua</button>
+    <button class="${cls}" data-act="bol-modelo" data-id="${esc(b.id)}">📝 Modelo</button>`:''}
+    ${st!=='cancelado'&&st!=='pago'&&!arquivado?`<button class="${cls}" data-act="bol-cancelar" data-id="${esc(b.id)}">🚫 Cancelar</button>`:''}
+    ${st==='cancelado'&&!arquivado?`<button class="${cls}" data-act="bol-arquivar" data-id="${esc(b.id)}">📦 Arquivar</button>`:''}
+    <button class="${cls} bol-acao-del" data-act="bol-excluir" data-id="${esc(b.id)}">🗑️ Excluir</button>`;
   if(mobile) return `<div class="bol-card-acoes">${principais}
     <details class="mobile-action-more bol-mais"><summary class="btn ghost bol-acao">⋯ Mais ações</summary>
     <div class="mobile-action-menu bol-mais-menu">${extras}</div></details></div>`;
@@ -14248,9 +14268,9 @@ function atualizarListaMsg(){
     return `<div class="card" style="margin-bottom:12px">
       <div class="card-h"><h2>${esc(m.nome)}</h2><span class="mini" style="margin-left:8px">${tag?tag[1]:''}</span>
         <div style="margin-left:auto" class="acoes">
-          <button class="icon-btn" title="Copiar" data-act="msg-copiar" data-id="${m.id}">📋</button>
-          <button class="icon-btn" title="Editar" data-act="msg-editar" data-id="${m.id}">✏️</button>
-          <button class="icon-btn del" title="Excluir" data-act="msg-excluir" data-id="${m.id}">🗑️</button>
+          <button class="icon-btn" title="Copiar" data-act="msg-copiar" data-id="${esc(m.id)}">📋</button>
+          <button class="icon-btn" title="Editar" data-act="msg-editar" data-id="${esc(m.id)}">✏️</button>
+          <button class="icon-btn del" title="Excluir" data-act="msg-excluir" data-id="${esc(m.id)}">🗑️</button>
         </div>
       </div>
       <div class="card-b"><div class="msg-texto">${esc(m.texto)}</div></div>
@@ -14327,9 +14347,9 @@ function menuMensagens(ctx){
   abrirModal(`
   <div class="modal-h"><h2>💬 Escolher modelo</h2><button type="button" class="x" data-fechar>×</button></div>
   <div class="modal-b">
-    ${ms.map(m=>`<div class="linha-lista" data-msg-escolher="${m.id}">
+    ${ms.map(m=>`<div class="linha-lista" data-msg-escolher="${esc(m.id)}">
       <div><div class="nm">${esc(m.nome)}</div><div class="mt">${esc(String(m.texto).slice(0,70))}${String(m.texto).length>70?'…':''}</div></div>
-      <div class="end"><button class="btn ghost sm" data-msg-usar="${m.id}">Usar</button></div>
+      <div class="end"><button class="btn ghost sm" data-msg-usar="${esc(m.id)}">Usar</button></div>
     </div>`).join('')}
   </div>`);
   modal.querySelectorAll('[data-msg-usar]').forEach(b=>b.addEventListener('click', ()=>{
@@ -14463,7 +14483,7 @@ function htmlRelatorios(){
   const opcoesCliente = ['<option value="todos">Todos os clientes</option>', ...clientes.map(c=>`<option value="${c.id}" ${relFiltro.cliente===c.id?'selected':''}>${esc(c.nome)}</option>`)].join('');
 
   const periodoAtivo = relPeriodoAtivo();
-  const chip = (tipo, rotulo)=>`<button type="button" class="rel-chip${periodoAtivo===tipo?' ativo':''}" data-rel-periodo="${tipo}" aria-pressed="${periodoAtivo===tipo?'true':'false'}">${rotulo}</button>`;
+  const chip = (tipo, rotulo)=>`<button type="button" class="rel-chip${periodoAtivo===tipo?' ativo':''}" data-rel-periodo="${esc(tipo)}" aria-pressed="${periodoAtivo===tipo?'true':'false'}">${rotulo}</button>`;
   const rotuloMes = m=>{ const [mes,ano]=String(m.label).split('/'); return `${mes}<span class="rel-bar-ano">/${ano||''}</span>`; };
   const barra = (m, valor, cls, detalhe)=>`
       <button type="button" class="rel-bar-wrap" data-rel-bar="${esc(detalhe)}" title="${esc(detalhe)}" aria-label="${esc(detalhe)}">
@@ -14871,8 +14891,8 @@ function catalogoProdutos(){
           <div style="font-size:12.3px;color:var(--suave)">${[p.ncm?'NCM '+p.ncm:'',p.cest?'CEST '+p.cest:'',p.cfop?'CFOP '+p.cfop:'',p.csosn?'CSOSN '+p.csosn:''].filter(Boolean).map(esc).join(' · ')||esc(p.desc||'Sem dados fiscais')}</div>
         </div>
         <div class="preco">${brl(p.preco)}</div>
-        <button type="button" class="icon-btn" data-pedit="${p.id}" title="Editar">✏️</button>
-        <button type="button" class="icon-btn del" data-prm="${p.id}" title="Excluir">🗑️</button>
+        <button type="button" class="icon-btn" data-pedit="${esc(p.id)}" title="Editar">✏️</button>
+        <button type="button" class="icon-btn del" data-prm="${esc(p.id)}" title="Excluir">🗑️</button>
       </div>`).join('') : `<div class="vazio"><span class="big">📦</span>Nenhum produto ou serviço cadastrado ainda.<br>Cadastre os itens que você usa sempre.</div>`;
     document.getElementById('contProd').textContent = `${lista.length} item(ns) no catálogo`;
   }
@@ -15117,7 +15137,7 @@ function htmlDados(){
     <p>Escolha quais cartões aparecem no Painel.</p>
     <div class="checks-painel">
       ${[['resumo','Resumo do mês'],['caixa','Fluxo de caixa'],['atencao','Precisa de atenção'],['followups','Follow-ups próximos'],['recentes','Últimos clientes'],['orcamentos','Últimos orçamentos'],['atividade','Atividade recente']]
-        .map(([k,l])=>`<label class="chk"><input type="checkbox" data-cartao="${k}" ${prefs().cartoes[k]!==false?'checked':''}> ${l}</label>`).join('')}
+        .map(([k,l])=>`<label class="chk"><input type="checkbox" data-cartao="${esc(k)}" ${prefs().cartoes[k]!==false?'checked':''}> ${l}</label>`).join('')}
     </div>
     <p style="font-size:12.5px;color:var(--suave);margin-top:8px">Sempre visíveis: os indicadores do topo (clientes, orçamentos, valor aprovado).</p>
   </div>
@@ -15157,7 +15177,7 @@ function htmlDados(){
       <p>Guarda as últimas cópias internas (${(db.backups||[]).length}/${BACKUPS_MAX}) com data. Você pode restaurar escolhendo o dia.</p>
       ${(db.backups||[]).length ? (db.backups.slice(0,6).map(b=>`
         <div class="linha-lista"><div><div class="nm">${esc(b.rotulo||'Backup')}</div><div class="mt">${esc(b.em)} · ${esc(b.resumo||'')}</div></div>
-          <div class="end"><button class="btn ghost sm" data-act="backup-restaurar" data-id="${b.id}">Restaurar</button></div></div>`).join('')) : '<p class="mini">Nenhum backup interno ainda. Clique em "Backup agora".</p>'}
+          <div class="end"><button class="btn ghost sm" data-act="backup-restaurar" data-id="${esc(b.id)}">Restaurar</button></div></div>`).join('')) : '<p class="mini">Nenhum backup interno ainda. Clique em "Backup agora".</p>'}
       ${(db.backups||[]).length ? `<div style="margin-top:10px"><button class="btn danger sm" data-act="backups-limpar">🗑️ Limpar todos os backups internos</button></div>` : ''}
     </div>
     <div class="op-card">
@@ -16034,7 +16054,7 @@ function iniciarBuscaGlobal(){
     if(!gr.length){ box.innerHTML = `<div class="br-vazio">Nada encontrado para "${esc(inp.value.trim())}".</div>`; box.hidden=false; return; }
     box.innerHTML = gr.map(g=>`
       <div class="br-grupo">${g.grupo}</div>
-      ${g.itens.map(it=>`<div class="br-item" data-tipo="${it.tipo}" data-id="${it.id}">
+      ${g.itens.map(it=>`<div class="br-item" data-tipo="${esc(it.tipo)}" data-id="${esc(it.id)}">
         <div class="br-ico">${it.ico}</div>
         <div class="br-main"><b>${esc(it.titulo)}</b><span>${esc(it.sub)}</span></div>
       </div>`).join('')}`).join('');
@@ -16095,6 +16115,8 @@ function iniciarAtalhos(){
     if(e.ctrlKey||e.metaKey||e.altKey) return;
     /* overlay aberto? não dispara */
     if(overlay && overlay.classList.contains('open')) return;
+    /* v139: usuário somente-tarefas não abre orçamento/cliente/OS/visita por atalho */
+    if(typeof somenteTarefas==='function' && somenteTarefas() && ['n','c','o','v'].includes(e.key.toLowerCase())) return;
     const alvo = ATALHOS.find(a=>a.tecla.toLowerCase()===e.key.toLowerCase());
     if(alvo){ e.preventDefault(); alvo.fn(); }
   });
@@ -16637,7 +16659,7 @@ function ctRascunho(orc, os){
   };
 }
 function itemCTHTML(it){
-  return `<tr data-item="${it.id}">
+  return `<tr data-item="${esc(it.id)}">
     <td data-label="Descrição"><input data-campo="desc" maxlength="160" value="${esc(it.desc||'')}" placeholder="Descrição do serviço"></td>
     <td data-label="Qtd" class="col-qtd num"><input data-campo="qtd" type="number" min="0" step="0.01" value="${Number(it.qtd)||0}"></td>
     <td data-label="Valor unit. R$" class="col-unit num"><input data-campo="unit" type="number" min="0" step="0.01" value="${Number(it.unit)||0}"></td>
@@ -16723,7 +16745,7 @@ function contratoDocHTML(c){
 
     <div class="assinaturas">
       <div>${c.assinatura
-        ? `<img class="assin-img" src="${c.assinatura.img}" alt="Assinatura de ${esc(c.assinatura.nome||'cliente')}">
+        ? `<img class="assin-img" src="${esc(c.assinatura.img)}" alt="Assinatura de ${esc(c.assinatura.nome||'cliente')}">
            <div style="margin-top:2px"><b>${esc(c.assinatura.nome||'')}</b></div>
            <div style="font-size:10.5px;color:#64748b">Assinado digitalmente em ${fmtData(c.assinatura.data)}</div>`
         : 'Assinatura do contratante'}</div>
@@ -16997,7 +17019,7 @@ function formAssinaturaCT(id){
     <div class="modal-h"><h2>✍️ Assinatura do contrato ${esc(c.numero||'')}</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b">
       ${jaTem?`<div class="aviso-assinado">✅ Contrato assinado por <b>${esc(c.assinatura.nome||'cliente')}</b> em ${fmtData(c.assinatura.data)}.</div>
-        <div class="assin-preview"><img src="${c.assinatura.img}" alt="Assinatura"></div>
+        <div class="assin-preview"><img src="${esc(c.assinatura.img)}" alt="Assinatura"></div>
         <p style="font-size:13px;color:var(--suave);margin-top:10px">Você pode apagar a assinatura atual e assinar novamente (ex.: para corrigir).</p>`:''}
       <p style="font-size:13.5px;color:var(--suave);margin:0 0 10px">Peça para o cliente <b>assinar com o dedo</b> (celular) ou com o mouse (computador) no espaço abaixo. A assinatura fica salva no contrato e aparece na impressão.</p>
       <div class="campo" style="margin-bottom:10px">
@@ -17278,19 +17300,19 @@ function atualizarTabelaCT(){
     </td>
     <td class="vl-total">${brl(totalCT(c))}</td>
     <td>
-      <select class="filtro" style="min-width:118px;padding:6px 8px" data-act="ct-status" data-id="${c.id}" title="Mudar status">
+      <select class="filtro" style="min-width:118px;padding:6px 8px" data-act="ct-status" data-id="${esc(c.id)}" title="Mudar status">
         ${STATUS_CT.map(s=>`<option value="${s.id}" ${c.status===s.id?'selected':''}>${s.label}</option>`).join('')}
       </select>
     </td>
     <td>
       <div class="acoes">
-        <button class="icon-btn" title="Ver / Imprimir" data-act="ct-ver" data-id="${c.id}">👁️</button>
-        <button class="icon-btn" title="Link para o cliente assinar" data-act="ct-link" data-id="${c.id}">🔗</button>
-        <button class="icon-btn" title="Enviar por WhatsApp" data-act="ct-zap" data-id="${c.id}">💬</button>
-        <button class="icon-btn" title="Enviar por e-mail" data-act="ct-mail" data-id="${c.id}">✉️</button>
-        <button class="icon-btn" title="Assinar" data-act="ct-assinar" data-id="${c.id}">✍️</button>
-        <button class="icon-btn" title="Editar" data-act="ct-editar" data-id="${c.id}">✏️</button>
-        <button class="icon-btn del" title="Excluir" data-act="ct-excluir" data-id="${c.id}">🗑️</button>
+        <button class="icon-btn" title="Ver / Imprimir" data-act="ct-ver" data-id="${esc(c.id)}">👁️</button>
+        <button class="icon-btn" title="Link para o cliente assinar" data-act="ct-link" data-id="${esc(c.id)}">🔗</button>
+        <button class="icon-btn" title="Enviar por WhatsApp" data-act="ct-zap" data-id="${esc(c.id)}">💬</button>
+        <button class="icon-btn" title="Enviar por e-mail" data-act="ct-mail" data-id="${esc(c.id)}">✉️</button>
+        <button class="icon-btn" title="Assinar" data-act="ct-assinar" data-id="${esc(c.id)}">✍️</button>
+        <button class="icon-btn" title="Editar" data-act="ct-editar" data-id="${esc(c.id)}">✏️</button>
+        <button class="icon-btn del" title="Excluir" data-act="ct-excluir" data-id="${esc(c.id)}">🗑️</button>
       </div>
     </td>
   </tr>`;
@@ -17304,15 +17326,15 @@ function atualizarTabelaCT(){
       <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">${seloCT(c)}${c.assinatura?'<span class="selo ok">✍️ assinado</span>':''}</div></div>
       <div class="vl-total">${brl(totalCT(c))}</div></div>
       <label class="registro-card-status"><span>Status</span>
-        <select class="filtro" data-act="ct-status" data-id="${c.id}" title="Mudar status">
+        <select class="filtro" data-act="ct-status" data-id="${esc(c.id)}" title="Mudar status">
           ${STATUS_CT.map(s=>`<option value="${s.id}" ${c.status===s.id?'selected':''}>${s.label}</option>`).join('')}
         </select></label>
       <div class="registro-card-acoes">
-        <button class="btn ghost sm" type="button" data-act="ct-ver" data-id="${c.id}">👁️ Ver</button>
-        <button class="btn ghost sm" type="button" data-act="ct-zap" data-id="${c.id}">💬 WhatsApp</button>
-        <button class="btn ghost sm" type="button" data-act="ct-link" data-id="${c.id}">🔗 Assinar</button>
-        <button class="btn ghost sm" type="button" data-act="ct-editar" data-id="${c.id}">✏️ Editar</button>
-        <button class="btn ghost sm" type="button" data-act="ct-excluir" data-id="${c.id}">🗑️ Excluir</button>
+        <button class="btn ghost sm" type="button" data-act="ct-ver" data-id="${esc(c.id)}">👁️ Ver</button>
+        <button class="btn ghost sm" type="button" data-act="ct-zap" data-id="${esc(c.id)}">💬 WhatsApp</button>
+        <button class="btn ghost sm" type="button" data-act="ct-link" data-id="${esc(c.id)}">🔗 Assinar</button>
+        <button class="btn ghost sm" type="button" data-act="ct-editar" data-id="${esc(c.id)}">✏️ Editar</button>
+        <button class="btn ghost sm" type="button" data-act="ct-excluir" data-id="${esc(c.id)}">🗑️ Excluir</button>
       </div></article>`;
   }).join('');
 }
@@ -17378,7 +17400,7 @@ function itemPlanoVisita(v){
     <div class="pi-acoes">
       ${tel?`<a class="btn sm ghost" href="https://wa.me/${telZap(tel)}" target="_blank" rel="noopener" title="WhatsApp do cliente">💬</a>`:''}
       ${end?`<a class="btn sm ghost" href="${rota}" target="_blank" rel="noopener" title="Traçar rota">🗺️</a>`:''}
-      <button class="btn sm ok" data-act="visita-feito" data-cli="${v.clienteId}" data-vis="${v.id}" title="Marcar como visitado">✅</button>
+      <button class="btn sm ok" data-act="visita-feito" data-cli="${esc(v.clienteId)}" data-vis="${esc(v.id)}" title="Marcar como visitado">✅</button>
     </div>
   </div>`;
 }
@@ -17386,7 +17408,7 @@ function itemPlanoTarefa(t){
   const st = statusTarefa(t);
   const cli = buscarCli(t.clienteId);
   return `<div class="plano-item ${st==='concluida'?'feita':'hoje'}">
-    <button class="tk-check" data-act="tarefa-feito" data-id="${t.id}" title="${st==='concluida'?'Reabrir':'Marcar como feita'}">✓</button>
+    <button class="tk-check" data-act="tarefa-feito" data-id="${esc(t.id)}" title="${st==='concluida'?'Reabrir':'Marcar como feita'}">✓</button>
     <div class="pi-info">
       <div class="pi-titulo">✅ ${esc(t.titulo||'Tarefa')}</div>
       <div class="pi-sub">${esc(nomeStatusTarefa(st))}${t.hora?` · ⏰ ${esc(t.hora)}`:''}${t.local?` · 📍 ${esc(t.local)}`:''}</div>
@@ -17395,8 +17417,8 @@ function itemPlanoTarefa(t){
     </div>
     <div class="pi-acoes">
       ${t.endereco?`<a class="btn sm ghost" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t.endereco)}" target="_blank" rel="noopener" title="Abrir no mapa">🗺️</a>`:''}
-      ${(cli&&cli.telefone)?`<button class="btn sm ghost" data-act="tarefa-zap" data-id="${t.id}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}
-      <button class="btn sm ghost" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button>
+      ${(cli&&cli.telefone)?`<button class="btn sm ghost" data-act="tarefa-zap" data-id="${esc(t.id)}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}
+      <button class="btn sm ghost" data-act="tarefa-editar" data-id="${esc(t.id)}" aria-label="Editar tarefa" title="Editar">✏️</button>
     </div>
   </div>`;
 }
@@ -17410,9 +17432,9 @@ function itemPlanoFollowup(c){
       <div class="pi-sub">📆 ${fmtData(c.followup.data)}${d<0?` · atrasado ${Math.abs(d)}d`:''}</div>
     </div>
     <div class="pi-acoes">
-      <button class="btn sm ok" data-act="concluir" data-id="${c.id}" title="Registrar contato e limpar follow-up">✓</button>
-      ${c.telefone?`<button class="btn sm ghost" data-act="cli-fup-zap" data-id="${c.id}" title="WhatsApp">💬</button>`:''}
-      <button class="btn sm ghost" data-act="visita-agendar" data-id="${c.id}" title="Agendar visita a este cliente">📍</button>
+      <button class="btn sm ok" data-act="concluir" data-id="${esc(c.id)}" title="Registrar contato e limpar follow-up">✓</button>
+      ${c.telefone?`<button class="btn sm ghost" data-act="cli-fup-zap" data-id="${esc(c.id)}" title="WhatsApp">💬</button>`:''}
+      <button class="btn sm ghost" data-act="visita-agendar" data-id="${esc(c.id)}" title="Agendar visita a este cliente">📍</button>
     </div>
   </div>`;
 }
@@ -17527,9 +17549,9 @@ function htmlVisitasAgendadas(){
           <div class="agenda-acoes">
             ${tel?`<a class="btn sm ghost" href="https://wa.me/${telZap(tel)}" target="_blank" rel="noopener">💬</a>`:''}
             ${end?`<a class="btn sm ghost" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(end)}" target="_blank" rel="noopener">🗺️</a>`:''}
-            <button class="btn sm ok" data-act="visita-feito" data-cli="${v.clienteId}" data-vis="${v.id}">✅ Feita</button>
-            <button class="btn sm ghost" data-act="visita-remarcar" data-cli="${v.clienteId}" data-vis="${v.id}" title="Remarcar">📅</button>
-            <button class="btn sm ghost" data-act="visita-cancelar" data-cli="${v.clienteId}" data-vis="${v.id}" title="Cancelar visita">🗑️</button>
+            <button class="btn sm ok" data-act="visita-feito" data-cli="${esc(v.clienteId)}" data-vis="${esc(v.id)}">✅ Feita</button>
+            <button class="btn sm ghost" data-act="visita-remarcar" data-cli="${esc(v.clienteId)}" data-vis="${esc(v.id)}" title="Remarcar">📅</button>
+            <button class="btn sm ghost" data-act="visita-cancelar" data-cli="${esc(v.clienteId)}" data-vis="${esc(v.id)}" title="Cancelar visita">🗑️</button>
           </div>
         </div>`;
       }).join('')}
@@ -17602,11 +17624,11 @@ function itemTarefaHTML(t){
   const cli=buscarCli(t.clienteId);
   const status=statusTarefa(t), prioridade=['alta','normal','baixa'].includes(t.prioridade)?t.prioridade:'normal';
   const atrasada=!t.feito&&t.data&&t.data<hojeISO();
-  return `<article class="tk-card ${atrasada?'atrasada':''}" draggable="true" data-tarefa-card="${t.id}">
+  return `<article class="tk-card ${atrasada?'atrasada':''}" draggable="true" data-tarefa-card="${esc(t.id)}">
     <div class="tk-card-topo"><div class="tk-card-titulo">${esc(t.titulo||'Sem título')}</div></div>
     <div class="tk-card-meta"><span class="tk-prioridade ${prioridade}">${prioridade==='alta'?'🔴 Alta':prioridade==='baixa'?'⚪ Baixa':'🔵 Normal'}</span><span>${atrasada?'⚠️ Atrasada · '+fmtData(t.data):'📅 '+fmtData(t.data)}</span>${t.hora?`<span>⏰ ${esc(t.hora)}</span>`:''}${t.local?`<span>📍 ${esc(t.local)}</span>`:''}${cli?`<span>👤 ${esc(cli.nome)}${cli.empresa?' · '+esc(cli.empresa):''}</span>`:''}${t.endereco?`<span title="${esc(t.endereco)}">🏠 ${esc(t.endereco)}</span>`:''}</div>
     ${t.obs?`<div class="tk-card-obs">${esc(t.obs)}</div>`:''}${t.feito&&t.feitoEm?`<div class="mini" style="margin-top:6px">✅ Concluída em ${fmtData(t.feitoEm)}</div>`:''}
-    <div class="tk-card-acoes"><div class="tk-card-botoes">${t.endereco?`<button class="icon-btn" data-act="tarefa-mapa" data-id="${t.id}" aria-label="Abrir no mapa" title="Abrir no mapa">🗺️</button>`:''}${(cli&&cli.telefone)?`<button class="icon-btn" data-act="tarefa-zap" data-id="${t.id}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}<button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button><button class="icon-btn" data-act="tarefa-arquivar" data-id="${t.id}" aria-label="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}" title="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}">${t.arquivada?'↩️':'📦'}</button><button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" aria-label="Excluir tarefa" title="Excluir">🗑️</button></div><select class="filtro tk-mover" data-mover-tarefa="${t.id}" aria-label="Mover tarefa de coluna">${STATUS_TAREFAS.map(s=>`<option value="${s.id}" ${status===s.id?'selected':''}>${esc(nomeStatusTarefa(s.id))}</option>`).join('')}</select></div>
+    <div class="tk-card-acoes"><div class="tk-card-botoes">${t.endereco?`<button class="icon-btn" data-act="tarefa-mapa" data-id="${esc(t.id)}" aria-label="Abrir no mapa" title="Abrir no mapa">🗺️</button>`:''}${(cli&&cli.telefone)?`<button class="icon-btn" data-act="tarefa-zap" data-id="${esc(t.id)}" aria-label="WhatsApp do cliente" title="WhatsApp do cliente">💬</button>`:''}<button class="icon-btn" data-act="tarefa-editar" data-id="${esc(t.id)}" aria-label="Editar tarefa" title="Editar">✏️</button><button class="icon-btn" data-act="tarefa-arquivar" data-id="${esc(t.id)}" aria-label="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}" title="${t.arquivada?'Restaurar cartão':'Arquivar cartão'}">${t.arquivada?'↩️':'📦'}</button><button class="icon-btn del" data-act="tarefa-excluir" data-id="${esc(t.id)}" aria-label="Excluir tarefa" title="Excluir">🗑️</button></div><select class="filtro tk-mover" data-mover-tarefa="${esc(t.id)}" aria-label="Mover tarefa de coluna">${STATUS_TAREFAS.map(s=>`<option value="${s.id}" ${status===s.id?'selected':''}>${esc(nomeStatusTarefa(s.id))}</option>`).join('')}</select></div>
   </article>`;
 }
 function htmlTarefas(){
@@ -17652,7 +17674,7 @@ function htmlTarefas(){
     const cards=lista.filter(t=>statusTarefa(t)===s.id);
     const total=sem.filter(t=>statusTarefa(t)===s.id).length;
     const vazio=filtroTarefas.busca?'Nenhum cartão encontrado.':'Solte cartões aqui ou adicione uma tarefa.';
-    return `<section class="tarefas-coluna" data-tarefa-coluna="${s.id}"><div class="tc-topo"><span>${s.icone}</span><input class="tc-nome" data-nome-coluna="${s.id}" maxlength="32" value="${esc(nomeStatusTarefa(s.id))}" aria-label="Nome da coluna ${esc(nomeStatusTarefa(s.id))}" title="Clique para editar o nome da coluna" enterkeyhint="done"><span class="tc-contagem">${cards.length}${cards.length!==total?` de ${total}`:''}</span></div><div class="tc-lista">${cards.map(itemTarefaHTML).join('')||`<div class="td-vazio">${vazio}</div>`}</div><button class="tc-adicionar" data-act="tarefa-novo" data-status="${s.id}">＋ Adicionar cartão</button></section>`;
+    return `<section class="tarefas-coluna" data-tarefa-coluna="${esc(s.id)}"><div class="tc-topo"><span>${s.icone}</span><input class="tc-nome" data-nome-coluna="${esc(s.id)}" maxlength="32" value="${esc(nomeStatusTarefa(s.id))}" aria-label="Nome da coluna ${esc(nomeStatusTarefa(s.id))}" title="Clique para editar o nome da coluna" enterkeyhint="done"><span class="tc-contagem">${cards.length}${cards.length!==total?` de ${total}`:''}</span></div><div class="tc-lista">${cards.map(itemTarefaHTML).join('')||`<div class="td-vazio">${vazio}</div>`}</div><button class="tc-adicionar" data-act="tarefa-novo" data-status="${esc(s.id)}">＋ Adicionar cartão</button></section>`;
   }).join('');
   return stats+topo+toolbar+`<div class="tarefas-quadro" id="quadroTarefas">${colunas}</div>`;
 }
@@ -18053,9 +18075,9 @@ function verTodasTarefas(){
       <td>${cli?esc(cli.nome):'—'}</td>
       <td><span class="selo ${statusTarefa(t)==='concluida'?'ok':statusTarefa(t)==='andamento'?'info':'vence'}">${esc(nomeStatusTarefa(statusTarefa(t)))}</span>${t.prioridade==='alta'?'<div class="mini">🔴 Alta prioridade</div>':''}</td>
       <td><div class="acoes">
-        <button class="icon-btn" data-act="tarefa-feito" data-id="${t.id}" title="${t.feito?'Reabrir':'Marcar como feita'}">${t.feito?'↩️':'✓'}</button>
-        <button class="icon-btn" data-act="tarefa-editar" data-id="${t.id}" aria-label="Editar tarefa" title="Editar">✏️</button>
-        <button class="icon-btn del" data-act="tarefa-excluir" data-id="${t.id}" aria-label="Excluir tarefa" title="Excluir">🗑️</button>
+        <button class="icon-btn" data-act="tarefa-feito" data-id="${esc(t.id)}" title="${t.feito?'Reabrir':'Marcar como feita'}">${t.feito?'↩️':'✓'}</button>
+        <button class="icon-btn" data-act="tarefa-editar" data-id="${esc(t.id)}" aria-label="Editar tarefa" title="Editar">✏️</button>
+        <button class="icon-btn del" data-act="tarefa-excluir" data-id="${esc(t.id)}" aria-label="Excluir tarefa" title="Excluir">🗑️</button>
       </div></td>
     </tr>`;
   }).join('');
@@ -18184,7 +18206,7 @@ function htmlContratoPublico(d){
       <div style="margin-top:9px">
         <div class="tot-line"><span>Subtotal</span><b>${brl(sub)}</b></div>
         ${d.fr>0?`<div class="tot-line"><span>Frete / instalação</span><b>+ ${brl(d.fr)}</b></div>`:''}
-        ${d.dg>0?`<div class="tot-line"><span>Desconto${d.dgt==='%'?` (${d.dgv}%)`:''}</span><b>− ${brl(d.dg)}</b></div>`:''}
+        ${d.dg>0?`<div class="tot-line"><span>Desconto${d.dgt==='%'?` (${Number(d.dgv)||0}%)`:''}</span><b>− ${brl(d.dg)}</b></div>`:''}
         <div class="tot-line geral"><span>TOTAL DO CONTRATO</span><b>${brl(d.tt)}</b></div>
       </div>
       ${(d.pr||d.pg||d.ga)?`<div class="obs ct-condicoes">${[d.pr?`<b>Prazo:</b> ${esc(d.pr)}`:'',d.pg?`<b>Pagamento:</b> ${esc(d.pg)}`:'',d.ga?`<b>Garantia:</b> ${esc(d.ga)}`:''].filter(Boolean).join(' &nbsp;·&nbsp; ')}</div>`:''}
@@ -19268,16 +19290,16 @@ function aplicarAjusteFinoEstoque(opcoes){
 function conferirFiscalEstoque(){
   if(!souAdmin()) return toast('Acesso somente do administrador.','erro');
   const r=resumoConferenciaFiscal();
-  const inp=(campo,valor,ph,largura)=>`<input data-campo="${campo}" value="${esc(valor??'')}" placeholder="${ph}" inputmode="decimal" style="width:${largura}px;padding:5px 6px;font-size:12px">`;
+  const inp=(campo,valor,ph,largura)=>`<input data-campo="${esc(campo)}" value="${esc(valor??'')}" placeholder="${ph}" inputmode="decimal" style="width:${largura}px;padding:5px 6px;font-size:12px">`;
   const linha=a=>{
     const p=a.produto, s=a.sugestao;
     const marcado=!a.completoFiscal && !a.duvidoso && !!s.ncm;
     const seloEstoque=a.estoqueStatus==='nao-definido'?'<span class="selo vence">estoque não definido</span>'
       :a.estoqueStatus==='zerado'?'<span class="selo vence">zerado</span>'
       :a.estoqueStatus==='baixo'?'<span class="selo vence">estoque baixo</span>':'<span class="selo ok">estoque ok</span>';
-    return `<div data-conf-linha="${p.id}" data-incompleto="${a.completoFiscal?0:1}" data-estoque="${a.estoqueStatus}" style="padding:10px;border-bottom:1px solid var(--borda)">
+    return `<div data-conf-linha="${esc(p.id)}" data-incompleto="${esc(a.completoFiscal?0:1)}" data-estoque="${esc(a.estoqueStatus)}" style="padding:10px;border-bottom:1px solid var(--borda)">
       <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px">
-        <input type="checkbox" data-conf-id="${p.id}" ${marcado?'checked':''} style="margin-top:3px">
+        <input type="checkbox" data-conf-id="${esc(p.id)}" ${marcado?'checked':''} style="margin-top:3px">
         <span style="flex:1;min-width:0"><b>${esc(p.nome)}</b>
         ${a.completoFiscal?'<span class="selo ok">completo p/ NF-e</span>':`<span class="selo vence">falta: ${esc(a.faltas.join(', '))}</span>`}
         ${a.duvidoso?'<span class="selo vence">confirmar com contador</span>':''} ${seloEstoque}
@@ -19295,7 +19317,7 @@ function conferirFiscalEstoque(){
         <label class="mini">Mínimo<br>${inp('estoqueMinimo',a.minimo==null?'':a.minimo,'mín.',56)}</label>
         <label class="mini">Custo R$<br>${inp('custo',Number(p.custo)>0?p.custo:'','custo',76)}</label>
         <label class="mini">Preço R$<br>${inp('preco',Number(p.preco)>0?p.preco:'','preço',76)}</label>
-        <button type="button" class="btn ghost sm" data-conf-editar="${p.id}">Editar produto</button>
+        <button type="button" class="btn ghost sm" data-conf-editar="${esc(p.id)}">Editar produto</button>
       </div>
     </div>`;
   };
@@ -19518,7 +19540,7 @@ function linhaEstoqueHTML(a){
   const fornOpts = `<option value="">— Nenhum —</option>`+listaFornecedores().slice()
     .sort((x,y)=>String(x.nome).localeCompare(String(y.nome),'pt-BR'))
     .map(f=>`<option value="${f.id}" ${p.fornecedorId===f.id?'selected':''}>${esc(f.nome)}</option>`).join('');
-  const inp=(campo,valor,ph,extra)=>`<input class="estoque-input" data-est-campo="${campo}" data-est-id="${p.id}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${campo} de ${esc(p.nome)}">`;
+  const inp=(campo,valor,ph,extra)=>`<input class="estoque-input" data-est-campo="${esc(campo)}" data-est-id="${esc(p.id)}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${campo} de ${esc(p.nome)}">`;
   const marcado = !a.completoFiscal && !a.duvidoso && !!s.ncm;
   const seloFiscal = a.completoFiscal
     ? '<span class="selo ok">completo p/ NF-e</span>'
@@ -19526,8 +19548,8 @@ function linhaEstoqueHTML(a){
   const seloEstoque = a.estoqueStatus==='nao-definido' ? '<span class="selo vence">estoque não definido</span>'
     : a.estoqueStatus==='zerado' ? '<span class="selo vence">zerado</span>'
     : a.estoqueStatus==='baixo' ? '<span class="selo vence">estoque baixo</span>' : '';
-  return `<tr data-est-linha="${p.id}">
-    <td><input type="checkbox" data-est-check="${p.id}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"></td>
+  return `<tr data-est-linha="${esc(p.id)}">
+    <td><input type="checkbox" data-est-check="${esc(p.id)}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"></td>
     <td class="estoque-produto"><div class="nm">${esc(p.nome)}</div>
       <div class="mt">${seloFiscal} ${a.duvidoso?'<span class="selo vence">confirmar com contador</span>':''} ${seloEstoque}</div>
       ${!a.completoFiscal && s.ncm?`<div class="mt">Sugestão: NCM ${esc(s.ncm)}${s.cest?' · CEST '+esc(s.cest):' · sem CEST/não ST'}</div>`:''}
@@ -19544,11 +19566,11 @@ function linhaEstoqueHTML(a){
     <td>${inp('cfop',p.cfop||'','5102','inputmode="numeric" maxlength="4"')}</td>
     <td>${inp('csosn',p.csosn||'','102','inputmode="numeric" maxlength="3"')}</td>
     <td>${inp('origem',p.origem==null?'':p.origem,'0','inputmode="numeric" maxlength="1"')}</td>
-    <td><select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${p.id}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></td>
+    <td><select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${esc(p.id)}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></td>
     <td><div class="acoes">
-      <button class="icon-btn" type="button" title="Editar produto completo" data-est-edit="${p.id}">✏️</button>
-      <button class="icon-btn" type="button" title="Entrada / saída / ajuste de estoque" data-est-ajuste="${p.id}">⇄</button>
-      <button class="icon-btn" type="button" title="Histórico de estoque" data-est-hist="${p.id}">🕘</button>
+      <button class="icon-btn" type="button" title="Editar produto completo" data-est-edit="${esc(p.id)}">✏️</button>
+      <button class="icon-btn" type="button" title="Entrada / saída / ajuste de estoque" data-est-ajuste="${esc(p.id)}">⇄</button>
+      <button class="icon-btn" type="button" title="Histórico de estoque" data-est-hist="${esc(p.id)}">🕘</button>
     </div></td>
   </tr>`;
 }
@@ -19562,7 +19584,7 @@ function cardEstoqueHTML(a){
     .sort((x,y)=>String(x.nome).localeCompare(String(y.nome),'pt-BR'))
     .map(f=>`<option value="${f.id}" ${p.fornecedorId===f.id?'selected':''}>${esc(f.nome)}</option>`).join('');
   const campo=(rotulo,campo,valor,ph,extra)=>`<label class="estoque-card-campo"><span>${rotulo}</span>
-    <input class="estoque-input" data-est-campo="${campo}" data-est-id="${p.id}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${rotulo} de ${esc(p.nome)}"></label>`;
+    <input class="estoque-input" data-est-campo="${esc(campo)}" data-est-id="${esc(p.id)}" value="${esc(valor==null?'':valor)}" placeholder="${esc(ph||'')}" ${extra||''} aria-label="${rotulo} de ${esc(p.nome)}"></label>`;
   const marcado = !a.completoFiscal && !a.duvidoso && !!s.ncm;
   const seloFiscal = a.completoFiscal
     ? '<span class="selo ok">completo p/ NF-e</span>'
@@ -19571,9 +19593,9 @@ function cardEstoqueHTML(a){
     : a.estoqueStatus==='zerado' ? '<span class="selo vence">zerado</span>'
     : a.estoqueStatus==='baixo' ? '<span class="selo vence">estoque baixo</span>'
     : '<span class="selo ok">estoque ok</span>';
-  return `<article class="estoque-card" data-est-linha="${p.id}">
+  return `<article class="estoque-card" data-est-linha="${esc(p.id)}">
     <div class="estoque-card-topo">
-      <label class="estoque-card-check"><input type="checkbox" data-est-check="${p.id}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"><span>Completar</span></label>
+      <label class="estoque-card-check"><input type="checkbox" data-est-check="${esc(p.id)}" ${marcado?'checked':''} aria-label="Marcar ${esc(p.nome)} para completar em massa"><span>Completar</span></label>
       <div class="estoque-card-nome"><div class="nm">${esc(p.nome)}</div>
         <div class="mt">${esc(p.codigo||'sem código')} · ${esc(p.un||'un')}${a.estoque!=null?` · ${a.estoque} em estoque`:''} · ${brl(p.preco||0)}</div></div>
     </div>
@@ -19593,12 +19615,12 @@ function cardEstoqueHTML(a){
       ${campo('Código','codigo',p.codigo||'','SKU')}
       ${campo('GTIN/EAN','gtin',p.gtin||'','cód. barras','inputmode="numeric" maxlength="14"')}
       <label class="estoque-card-campo estoque-card-forn"><span>Fornecedor</span>
-        <select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${p.id}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></label>
+        <select class="estoque-input" data-est-campo="fornecedorId" data-est-id="${esc(p.id)}" aria-label="Fornecedor de ${esc(p.nome)}">${fornOpts}</select></label>
     </div>
     <div class="estoque-card-acoes">
-      <button class="btn ghost sm" type="button" data-est-ajuste="${p.id}">⇄ Entrada/saída</button>
-      <button class="btn ghost sm" type="button" data-est-hist="${p.id}">🕘 Histórico</button>
-      <button class="btn ghost sm" type="button" data-est-edit="${p.id}">✏️ Editar completo</button>
+      <button class="btn ghost sm" type="button" data-est-ajuste="${esc(p.id)}">⇄ Entrada/saída</button>
+      <button class="btn ghost sm" type="button" data-est-hist="${esc(p.id)}">🕘 Histórico</button>
+      <button class="btn ghost sm" type="button" data-est-edit="${esc(p.id)}">✏️ Editar completo</button>
     </div>
   </article>`;
 }
@@ -19672,7 +19694,7 @@ function ligarEstoque(){
     cont.addEventListener('change',e=>{
       const chk=e.target.closest('[data-est-check]');
       if(chk){
-        document.querySelectorAll(`[data-est-check="${chk.dataset.estCheck}"]`).forEach(c=>{ c.checked=chk.checked; });
+        document.querySelectorAll(`[data-est-check="${esc(chk.dataset.estCheck)}"]`).forEach(c=>{ c.checked=chk.checked; });
         renderTabelaEstoqueContagem(); return;
       }
       const inp=e.target.closest('[data-est-campo]');
@@ -19731,7 +19753,7 @@ function abrirAjusteFinoEstoque(){
     if(i.cfopAtual!=='5102') partes.push('CFOP '+(i.cfopAtual||'vazio')+' → 5102');
     partes.push('estoque '+(i.estoque==null?'não definido':i.estoque)+' → 0');
     return `<label style="display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--borda);font-size:13px">
-      <input type="checkbox" data-af-produto="${i.id}" checked style="margin-top:3px">
+      <input type="checkbox" data-af-produto="${esc(i.id)}" checked style="margin-top:3px">
       <span style="flex:1;min-width:0"><b>${esc(i.nome)}</b>${i.duvidoso?' <span class="selo vence">confirmar com contador</span>':''}
       <br><span class="mini">${esc(partes.join(' · '))}</span></span></label>`;
   };
@@ -19850,9 +19872,32 @@ function pixCampo(id, valor){ const v=String(valor); return id+String(v.length).
 function pixLimpar(s, max){
   return semAcento(s).toUpperCase().replace(/[^A-Z0-9 ]/g,'').trim().slice(0,max)||'SUPORT MAX';
 }
+/* v139: chave Pix no formato que o banco espera no payload —
+   CNPJ/CPF só dígitos; telefone 10-11 dígitos ganha +55 (11 dígitos só vira
+   telefone se não for CPF válido ou se veio formatado como telefone);
+   e-mail e chave aleatória ficam como estão. */
+function normalizarChavePix(bruta){
+  const c=String(bruta||'').trim();
+  if(!c) return '';
+  if(c.includes('@')) return c;
+  if(!/^\+?[\d\s().\/-]+$/.test(c)) return c; /* aleatória (UUID) etc. */
+  const d=c.replace(/\D/g,'');
+  if(c.startsWith('+')) return '+'+d;
+  if(d.length===14) return d; /* CNPJ */
+  if(d.length===12||d.length===13) return d.startsWith('55') ? '+'+d : c;
+  if(d.length===10) return '+55'+d; /* telefone fixo com DDD */
+  if(d.length===11){
+    const cpfValido=(()=>{ if(/^(\d)\1{10}$/.test(d)) return false;
+      for(const n of [9,10]){ let s=0; for(let i=0;i<n;i++) s+=Number(d[i])*(n+1-i);
+        if(((s*10)%11)%10!==Number(d[n])) return false; } return true; })();
+    const caraDeTelefone=/^\(/.test(c)||/\s/.test(c);
+    return (cpfValido&&!caraDeTelefone) ? d : '+55'+d;
+  }
+  return c;
+}
 function gerarPixCopiaCola(valor, txid){
   const em=db.emissor||{};
-  const chave=String(em.chavePix||'').trim();
+  const chave=normalizarChavePix(em.chavePix);
   if(!chave) return '';
   const gui=pixCampo('00','br.gov.bcb.pix')+pixCampo('01',chave);
   let payload=pixCampo('00','01')+pixCampo('26',gui)+pixCampo('52','0000')+pixCampo('53','986');
@@ -19999,6 +20044,16 @@ function mostrarPixBoleto(id){
 function identificacaoBoleto(b){
   return (b&&b.nossoNumero) ? String(b.nossoNumero) : txidPixBoleto(b);
 }
+/* v139: pagador sem duplicar — quando o nome do cliente já é a empresa,
+   não repete "Empresa — Empresa" no documento de cobrança. */
+function pagadorBoleto(b, cli){
+  const nome=String((b&&b.cliente)||'').trim();
+  const empresa=String((cli&&cli.empresa)||'').trim();
+  if(!nome) return empresa||'—';
+  if(!empresa) return nome;
+  const norm=s=>semAcento(s).replace(/\s+/g,' ').trim();
+  return norm(nome)===norm(empresa) ? nome : nome+' — '+empresa;
+}
 function nomeArquivoCobrancaBoleto(b){
   const cli = semAcento((b&&b.cliente)||'cliente').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40) || 'cliente';
   const venc = (b&&b.vencimento) ? String(b.vencimento) : 'sem-vencimento';
@@ -20013,7 +20068,7 @@ function docCobrancaBoletoHTML(b){
   const tel = em.telefone || '(71) 98158-9773';
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
   const benef = (em.nome||MARCA_NOME) + ' — CNPJ ' + cnpj;
-  const pagador = (b.cliente||'—') + (cli&&cli.empresa ? ' — ' + cli.empresa : '');
+  const pagador = pagadorBoleto(b, cli); /* v139: sem duplicar cliente==empresa */
   const venc = b.vencimento ? fmtData(b.vencimento) : '—';
   const campo = (rotulo, valor, cls) =>
     `<div class="bol-campo ${cls||''}"><div class="bol-campo-rotulo">${rotulo}</div><div class="bol-campo-valor">${valor}</div></div>`;
@@ -20169,7 +20224,7 @@ function gerarPdfBoleto(b){
   /* Grade estilo boleto: campos com rótulo pequeno e valor, como boleto bancário */
   const cli = b.clienteId ? buscarCli(b.clienteId) : null;
   const benef = (textoLimpo(em.nome)||MARCA_NOME) + ' — CNPJ ' + cnpj;
-  const pagador = (b.cliente||'—') + (cli&&cli.empresa ? ' — ' + cli.empresa : '');
+  const pagador = pagadorBoleto(b, cli); /* v139: sem duplicar cliente==empresa */
   const vencTxt = b.vencimento ? fmtData(b.vencimento) : '—';
   function campo(x,yy,w,h,rotulo,valor,opts){
     opts = opts||{};
@@ -20260,7 +20315,9 @@ function gerarPdfBoleto(b){
 function baixarPdfBoleto(id){
   const b = boletoParaDocumento(id); if(!b) return;
   try{ baixarBlob(gerarPdfBoleto(b).output('blob'), nomeArquivoCobrancaBoleto(b)); toast('PDF da cobrança baixado.'); }
-  catch(e){ console.error('Erro ao gerar PDF da cobrança:',e); toast(e&&e.message?e.message:'Não foi possível gerar o PDF da cobrança.','erro'); }
+  catch(e){ console.error('Erro ao gerar PDF da cobrança:',e);
+    if(oferecerImpressaoSemPdf(()=>docCobrancaBoletoHTML(b))) return;
+    toast(e&&e.message?e.message:'Não foi possível gerar o PDF da cobrança.','erro'); }
 }
 function enviarPdfBoletoZap(id){
   const b = boletoParaDocumento(id); if(!b) return;
@@ -20271,6 +20328,7 @@ function enviarPdfBoletoZap(id){
     if(typeof File==='function') arquivo = new File([blob],nome,{type:'application/pdf'});
   }catch(e){
     console.error('Erro ao gerar PDF da cobrança:',e);
+    if(oferecerImpressaoSemPdf(()=>docCobrancaBoletoHTML(b))) return;
     toast(e&&e.message?e.message:'Não foi possível gerar o PDF da cobrança.','erro');
     return;
   }
@@ -20324,7 +20382,7 @@ function reguaCobrancaZap(id){
       <div class="msg-texto" style="white-space:pre-wrap;font-size:13px">${esc(textos[k])}</div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <a class="btn primary sm" target="_blank" rel="noopener" href="${(tel?'https://wa.me/'+tel+'?text=':'https://wa.me/?text=')+encodeURIComponent(textos[k])}">💬 Enviar no WhatsApp</a>
-        <button type="button" class="btn ghost sm" data-regua-copiar="${k}">📋 Copiar</button>
+        <button type="button" class="btn ghost sm" data-regua-copiar="${esc(k)}">📋 Copiar</button>
       </div></div>`).join('')}
   </div>`, true);
   modal.querySelectorAll('[data-fechar]').forEach(b2=>b2.onclick=fecharModal);
@@ -20373,14 +20431,25 @@ function parseValorBR(s){
   if(!t) return 0;
   if(t.includes(',')&&t.includes('.')) t=t.replace(/\./g,'').replace(',','.');
   else if(t.includes(',')) t=t.replace(',','.');
+  /* v139: "1.500" é milhar (1500), não 1,50 — ponto seguido de grupos de 3
+     dígitos é separador de milhar; "1.50"/"1500.00" continuam decimal. */
+  else if(/^-?\d{1,3}(\.\d{3})+$/.test(t)) t=t.replace(/\./g,'');
   return Math.abs(Number(t)||0);
 }
 function parseDataBR(s){
   const t=String(s||'').trim();
-  let m=t.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  /* v139: data impossível (31/02, 00/13) é rejeitada, não vira vencimento fantasma */
+  const valida=(ano,mes,dia)=>{
+    ano=Number(ano); mes=Number(mes); dia=Number(dia);
+    if(!(ano>0)||mes<1||mes>12||dia<1) return '';
+    const ultimo=new Date(ano,mes,0).getDate();
+    if(dia>ultimo) return '';
+    return `${String(ano).padStart(4,'0')}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
+  };
+  let m=t.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return valida(m[1],m[2],m[3]);
   m=t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
-  if(m){ const ano=m[3].length===2?'20'+m[3]:m[3]; return `${ano}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
-  m=t.match(/^(\d{4})(\d{2})(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+  if(m){ const ano=m[3].length===2?'20'+m[3]:m[3]; return valida(ano,m[2],m[1]); }
+  m=t.match(/^(\d{4})(\d{2})(\d{2})/); if(m) return valida(m[1],m[2],m[3]);
   return '';
 }
 function lerArquivoTexto(accept, cb){
@@ -20463,18 +20532,20 @@ function conciliarExtrato(){
     const usados=new Set(); const matches=[];
     movs.filter(m=>m.credito).forEach(m=>{
       let b=abertos.find(x=>!usados.has(x.id)&&x.nossoNumero&&soDig(m.descricao+' '+m.doc).includes(soDig(x.nossoNumero))&&soDig(x.nossoNumero).length>=5);
-      if(!b) b=abertos.find(x=>!usados.has(x.id)&&Math.abs((Number(x.valor)||0)-m.valor)<0.01
-        && (!m.data||Math.abs((diasAte(m.data)??0)-(diasAte(x.vencimento)??0))<=15));
-      if(b){ usados.add(b.id); matches.push({boleto:b, mov:m}); }
+      /* v139: casamento só por valor+data é fraco — vem desmarcado p/ ele conferir */
+      let porValor=false;
+      if(!b){ b=abertos.find(x=>!usados.has(x.id)&&Math.abs((Number(x.valor)||0)-m.valor)<0.01
+        && (!m.data||Math.abs((diasAte(m.data)??0)-(diasAte(x.vencimento)??0))<=15)); porValor=!!b; }
+      if(b){ usados.add(b.id); matches.push({boleto:b, mov:m, porValor}); }
     });
     abrirModal(`
     <div class="modal-h"><h2>🏦 Conciliar extrato</h2><button type="button" class="x" data-fechar>×</button></div>
     <div class="modal-b">
-      <p class="mini" style="margin-bottom:10px">${movs.length} lançamento(s) lido(s). <b>${matches.length}</b> boleto(s) em aberto casaram com crédito do extrato (nosso número ou valor+data). Confira e confirme — nada é baixado sem sua confirmação.</p>
+      <p class="mini" style="margin-bottom:10px">${movs.length} lançamento(s) lido(s). <b>${matches.length}</b> boleto(s) em aberto casaram com crédito do extrato (nosso número ou valor+data). Os que casaram só pelo valor vêm desmarcados. Confira e confirme — nada é baixado sem sua confirmação.</p>
       ${matches.map((m,i)=>`<label style="display:flex;gap:8px;align-items:flex-start;padding:9px;border-bottom:1px solid var(--borda);font-size:13px">
-        <input type="checkbox" data-conc="${i}" checked style="margin-top:3px">
+        <input type="checkbox" data-conc="${esc(i)}"${m.porValor?'':' checked'} style="margin-top:3px">
         <span><b>${esc(m.boleto.cliente)}</b> · ${brl(m.boleto.valor)} · venc. ${fmtData(m.boleto.vencimento)}<br>
-        <span class="mini">Extrato: ${m.mov.data?fmtData(m.mov.data):'sem data'} · ${esc(m.mov.descricao||'crédito')}</span></span></label>`).join('')
+        <span class="mini">Extrato: ${m.mov.data?fmtData(m.mov.data):'sem data'} · ${esc(m.mov.descricao||'crédito')}${m.porValor?' · ⚠️ casou só pelo valor — confira antes de marcar':''}</span></span></label>`).join('')
         ||'<div class="vazio">Nenhum boleto casou com este extrato.</div>'}
       <div class="btn-linha" style="justify-content:flex-end;margin-top:16px">
         <button type="button" class="btn ghost" data-fechar>Cancelar</button>
@@ -20485,7 +20556,8 @@ function conciliarExtrato(){
     const btn=document.getElementById('btnConfirmarConc');
     if(btn) btn.onclick=()=>{
       const idx=[...modal.querySelectorAll('[data-conc]:checked')].map(x=>Number(x.dataset.conc));
-      idx.forEach(i=>{ const m=matches[i]; m.boleto.status='pago'; m.boleto.dataPagamento=m.mov.data||hojeISO(); m.boleto.atualizadoEm=agoraDT(); });
+      idx.forEach(i=>{ const m=matches[i]; m.boleto.status='pago'; m.boleto.dataPagamento=m.mov.data||hojeISO(); m.boleto.atualizadoEm=agoraDT();
+        aposBaixaParcelaOS(m.boleto); /* v139: parcela de OS gera receita/fecha igual à baixa manual */ });
       auditar('faturamento', `${idx.length} boleto(s) baixado(s) por conciliação de extrato`);
       salvar(); fecharModal(); render(); toast(`${idx.length} boleto(s) marcado(s) como pago(s). ✅`,'ok');
     };
@@ -20504,7 +20576,7 @@ function statusContaPagar(c){
 function fluxoProjetado(dias){
   const hoje=hojeISO();
   const limite=new Date(); limite.setDate(limite.getDate()+dias);
-  const limISO=limite.toISOString().slice(0,10);
+  const limISO=isoLocal(limite); /* v139: limite no fuso local, não UTC */
   const receber=listaBoletos().filter(b=>['aberto','vence-hoje','vencido'].includes(statusBoleto(b))&&String(b.vencimento||'')<=limISO)
     .reduce((s,b)=>s+(Number(b.valor)||0),0)
     + contasReceber().filter(c=>!c.venc||String(c.venc)<=limISO).reduce((s,c)=>s+(Number(c.aberto)||0),0);
@@ -20546,9 +20618,9 @@ function htmlContasPagarFluxo(){
         <div><div class="nm">${esc(c.descricao||'—')}</div><div class="mt">${esc(c.categoria||'')}${c.recorrencia&&c.recorrencia!=='unica'?' · 🔁 '+esc(c.recorrencia):''} · venc. ${c.vencimento?fmtData(c.vencimento):'—'}</div></div>
         <div class="end"><span class="vl-total">${brl(c.valor)}</span>
         <span class="selo ${st==='pago'?'ok':st==='vencido'?'vencido':st==='vence-hoje'?'vence':'info'}">${st==='pago'?'✅ pago':st==='vencido'?'🚨 vencido':st==='vence-hoje'?'⏰ vence hoje':'🔵 aberto'}</span>
-        ${st!=='pago'?`<button class="icon-btn" title="Baixar (pagar)" data-act="pagar-baixar" data-id="${c.id}">💵</button>`:''}
-        <button class="icon-btn" title="Editar" data-act="pagar-editar" data-id="${c.id}">✏️</button>
-        <button class="icon-btn del" title="Excluir" data-act="pagar-excluir" data-id="${c.id}">🗑️</button></div></div>`;}).join('')
+        ${st!=='pago'?`<button class="icon-btn" title="Baixar (pagar)" data-act="pagar-baixar" data-id="${esc(c.id)}">💵</button>`:''}
+        <button class="icon-btn" title="Editar" data-act="pagar-editar" data-id="${esc(c.id)}">✏️</button>
+        <button class="icon-btn del" title="Excluir" data-act="pagar-excluir" data-id="${esc(c.id)}">🗑️</button></div></div>`;}).join('')
       :'<div class="vazio"><span class="big">📉</span>Nenhuma conta a pagar. Cadastre aluguel, internet, fornecedores…</div>'}
       ${abertas.length?`<p class="mini" style="margin-top:10px">Total a pagar em aberto: <b>${brl(abertas.reduce((s,c)=>s+(Number(c.valor)||0),0))}</b></p>`:''}
     </div></div>`;

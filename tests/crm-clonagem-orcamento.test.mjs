@@ -122,7 +122,7 @@ test('clonagem: clonarOrc salva, audita, avisa e abre o clone na edição', () =
 
 test('clonagem: botões Clonar na lista desktop, no card mobile e na visualização', () => {
   assert.match(app, /title="Clonar orçamento"[^>]*data-act="orc-duplicar"/);
-  assert.match(app, /data-act="orc-duplicar" data-id="\$\{id\}">⧉ Clonar<\/button>/);
+  assert.match(app, /data-act="orc-duplicar" data-id="\$\{esc\(id\)\}">⧉ Clonar<\/button>/); /* v139: id escapado */
   assert.match(app, /id="btnClonarOrc">⧉ Clonar<\/button>/);
   assert.match(app, /btnClonarOrc'\)\.onclick = \(\)=>\{ fecharModal\(\); clonarOrc\(o\.id\); \}/);
 });

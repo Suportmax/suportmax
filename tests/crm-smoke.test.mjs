@@ -20,7 +20,12 @@ test('the CRM links its local assets and the service worker caches them', () => 
   assert.match(essentials, /['"]\.\/CRM-basico\.css['"]/);
   assert.match(essentials, /['"]\.\/CRM-basico\.js['"]/);
   assert.match(worker, /const SDK_JSPDF = ['"]https:\/\/cdn\.jsdelivr\.net\/npm\/jspdf@2\.5\.2\/dist\/jspdf\.umd\.min\.js['"]/);
-  assert.match(worker, /const sdkUrl = ehSdkSupabase \? SDK_SUPABASE : SDK_JSPDF/);
+  /* v139: SDK do Supabase é local (crm-vendor/), só o jsPDF vem de CDN */
+  assert.match(html, /src=["']\.\/crm-vendor\/supabase\.js["']/);
+  assert.doesNotMatch(html, /@supabase\/supabase-js/);
+  assert.match(essentials, /['"]\.\/crm-vendor\/supabase\.js['"]/);
+  assert.doesNotMatch(worker, /SDK_SUPABASE/);
+  assert.match(worker, /const sdkUrl = SDK_JSPDF/);
   assert.match(worker, /caches\.match\(sdkUrl\)/);
   assert.match(worker, /\.put\(sdkUrl, copia\)/);
 });

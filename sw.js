@@ -5,14 +5,14 @@
    - Demais requisições do mesmo site: cache primeiro, atualizando em segundo plano.
    - Requisições para outros domínios são ignoradas, exceto os SDKs necessários ao app. */
 
-const CACHE = 'suportmax-crm-v138';
-const SDK_SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+const CACHE = 'suportmax-crm-v139';
 const SDK_JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
 const ESSENCIAIS = [
   './',
   './CRM-basico.html',
   './CRM-basico.css',
   './CRM-basico.js',
+  './crm-vendor/supabase.js',
   './index.html',
   './manifest.webmanifest',
   './crm-icon.svg'
@@ -41,9 +41,8 @@ self.addEventListener('fetch', (e) => {
 
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
-  const ehSdkSupabase = req.url === SDK_SUPABASE;
   const ehSdkJspdf = req.url === SDK_JSPDF;
-  if (url.origin !== self.location.origin && !ehSdkSupabase && !ehSdkJspdf) return;
+  if (url.origin !== self.location.origin && !ehSdkJspdf) return;
 
   /* Navegação: tenta a rede, cai para o cache (abre offline) */
   if (req.mode === 'navigate') {
@@ -61,9 +60,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  /* Guarda o SDK após uma carga online para restaurar sessões já autenticadas offline. */
-  if (ehSdkSupabase || ehSdkJspdf) {
-    const sdkUrl = ehSdkSupabase ? SDK_SUPABASE : SDK_JSPDF;
+  /* Guarda o jsPDF após uma carga online para gerar PDF offline.
+     (O SDK do Supabase é local desde a v139: crm-vendor/supabase.js.) */
+  if (ehSdkJspdf) {
+    const sdkUrl = SDK_JSPDF;
     e.respondWith(
       caches.match(sdkUrl).then((cacheado) => cacheado ||
         fetch(req).then((resp) => {
@@ -78,7 +78,7 @@ self.addEventListener('fetch', (e) => {
 
   /* Arquivos principais do app: rede primeiro (atualização chega na abertura),
      cache só como reserva offline. */
-  if(/\/(CRM-basico\.(html|js|css)|index\.html|manifest\.webmanifest)$/.test(url.pathname)){
+  if(/\/(CRM-basico\.(html|js|css)|index\.html|manifest\.webmanifest|crm-vendor\/supabase\.js)$/.test(url.pathname)){
     e.respondWith(
       fetch(req)
         .then((resp) => {

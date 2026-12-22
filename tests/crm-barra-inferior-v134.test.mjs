@@ -7,7 +7,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 
-test('cache v134 (barra) + v135', () => assert.ok(sw.includes('suportmax-crm-v138')));
+test('cache v134 (barra) + v135', () => assert.ok(sw.includes('suportmax-crm-v139')));
 test('barra inferior compacta: 40px de toque + 3px em cima/baixo + safe-area', () => {
   assert.ok(css.includes('padding:3px max(8px,env(safe-area-inset-left,0px))'));
   assert.ok(css.includes('calc(3px + env(safe-area-inset-bottom,0px))'));

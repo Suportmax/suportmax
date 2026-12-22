@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v138'));
+  assert.ok(sw.includes('suportmax-crm-v139'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -200,7 +200,7 @@ test('X dos modais sempre fecha (ligarFecharModal em abrirModal/abrirModal2)', (
 test('Pix do boleto: payload EMV com valor, chave CNPJ, txid e CRC16 válido', () => {
   const ctx = contexto();
   ctx.db.emissor = { chavePix:'64103177000104', nomePix:'', nome:'SUPORT MAX', cidadePix:'', cidade:'Lauro de Freitas' };
-  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','chavePixFormatada'].map(extrair).join('\n');
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','normalizarChavePix','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','chavePixFormatada'].map(extrair).join('\n');
   runInNewContext(codigo + `
     globalThis.__bol = {id:'abc123', cliente:'Loja Central', valor:350.5, vencimento:'2026-12-20', status:'aberto', nossoNumero:'12345678'};
     globalThis.__pix = pixCopiaColaBoleto(globalThis.__bol);
@@ -233,7 +233,7 @@ test('Pix do boleto: payload EMV com valor, chave CNPJ, txid e CRC16 válido', (
 test('cobrança destaca Pix e linha vira secundária; sem linha funciona igual', () => {
   const ctx = contexto();
   ctx.db.emissor = { chavePix:'64103177000104', nome:'SUPORT MAX', cidade:'Lauro de Freitas' };
-  const codigo = ['listaBoletos','statusBoleto','pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola',
+  const codigo = ['listaBoletos','statusBoleto','pixCRC16','pixCampo','pixLimpar','normalizarChavePix','gerarPixCopiaCola',
     'txidPixBoleto','pixCopiaColaBoleto','chavePixFormatada','textoCobrancaBoleto'].map(extrair).join('\n');
   runInNewContext(codigo + `
     globalThis.__comLinha = textoCobrancaBoleto({id:'1', cliente:'Loja Central', descricao:'Contrato', valor:300,
@@ -283,7 +283,7 @@ test('modelos: {pix} do boleto é copia-e-cola, {linha} intacto, sugerido novo s
   const ctx = contexto();
   ctx.db.emissor = { chavePix:'64103177000104', nome:'SUPORT MAX', cidade:'Lauro de Freitas' };
   ctx.MARCA_NOME = 'Suport Max';
-  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','aplicarVariaveis'].map(extrair).join('\n');
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','normalizarChavePix','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto','aplicarVariaveis'].map(extrair).join('\n');
   runInNewContext(codigo + `
     globalThis.__pix = pixCopiaColaBoleto({id:'9', valor:200, nossoNumero:'777'});
     globalThis.__txt = aplicarVariaveis('Pix copia-e-cola: {pix}\\nLinha digitável: {linha}',
@@ -307,8 +307,8 @@ test('documento de cobrança Pix: QR, CNPJ abaixo, copia-e-cola, valor/venciment
   ctx.qrDataURL = (t) => 'data:image/png;base64,QR:' + t.slice(0, 6);
   ctx.qrDataURI = () => 'data:image/svg+xml,QR';
   ctx.buscarCli = () => null;
-  const codigo = ['pixCRC16','pixCampo','pixLimpar','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto',
-    'textoCabecalho','chavePixFormatada','identificacaoBoleto','nomeArquivoCobrancaBoleto','docCobrancaBoletoHTML'].map(extrair).join('\n');
+  const codigo = ['pixCRC16','pixCampo','pixLimpar','normalizarChavePix','gerarPixCopiaCola','txidPixBoleto','pixCopiaColaBoleto',
+    'textoCabecalho','chavePixFormatada','identificacaoBoleto','semAcento','pagadorBoleto','nomeArquivoCobrancaBoleto','docCobrancaBoletoHTML'].map(extrair).join('\n');
   runInNewContext(codigo + `
     globalThis.__com = docCobrancaBoletoHTML({id:'b1', cliente:'Condomínio Alphaville', descricao:'Monitoramento mensal',
       valor:1234.56, vencimento:'2026-12-20', emissao:'2026-12-01', nossoNumero:'12345678',
@@ -369,7 +369,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v138'), 'cache v110');
+  assert.ok(sw.includes('suportmax-crm-v139'), 'cache v110');
 });
 
 test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {

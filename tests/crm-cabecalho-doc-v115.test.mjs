@@ -44,7 +44,7 @@ test('PDF: logo maior e sem forçar caixa alta no nome/e-mail', () => {
 });
 
 test('cache v116', () => {
-  assert.ok(sw.includes('suportmax-crm-v138'));
+  assert.ok(sw.includes('suportmax-crm-v139'));
 });
 
 test('v116: letras do cabeçalho centralizadas (tela, mobile, impressão, PDF)', () => {

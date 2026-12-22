@@ -2485,3 +2485,176 @@ body.quadro-tela-cheia .tc-adicionar{flex:0 0 auto}
 @media(hover:none){
   .cat-card:hover,.card-cli:hover,.ff-etapa:hover,.tk-card:hover,.stat:hover{transform:none}
 }
+
+/* ===== v139: cores novas da marca + correções da auditoria =====
+   Paleta do site (azul #0057b8, ciano #00b4e6, laranja #ff7a00,
+   fundo #eef2f7): primário azul Suport Max com gradiente azul→ciano,
+   sidebar em gradiente azul profundo (logo original inteiro na caixa
+   branca), laranja de destaque (contadores, borda do item ativo, foco),
+   cards com sombra suave e topo colorido nos stats, kanban com tinta
+   leve por coluna. Selos mantêm o significado (verde ok, âmbar alerta,
+   vermelho erro) com contraste AA. TUDO em @media screen: impressão e
+   documento do cliente não mudam. */
+@media screen{
+:root{
+  --bg:#eef2f7; --painel:#ffffff; --texto:#12263f; --suave:#4f647e;
+  --borda:#d8e2ee; --prim:#0057b8; --prim-esc:#00448f; --prim-cl:#e1eefb;
+  --ciano:#00b4e6; --laranja:#ff7a00; --laranja-esc:#b85c00;
+  --azul-profundo:#003a75;
+  --ok:#0e9f6e; --alerta:#e8930c; --erro:#d92d20;
+  --sombra:0 1px 3px rgba(0,58,117,.07),0 10px 28px rgba(0,58,117,.09);
+  --radius:16px;
+}
+body{background:linear-gradient(180deg,#e3edf7 0%,#eef2f7 340px,#eef2f7 100%)}
+a{color:var(--prim)}
+/* foco laranja da marca (tom escurecido p/ contraste do indicador) */
+:focus-visible{outline:3px solid #e66a00;outline-offset:2px}
+
+/* --- Sidebar: gradiente azul profundo, logo inteiro na caixa branca --- */
+.sidebar{background:linear-gradient(180deg,#003a75 0%,#0057b8 58%,#004a9e 100%);color:#dbeafe}
+.logo{border-bottom:1px solid rgba(255,255,255,.18);padding:14px 16px}
+.logo-img{width:100%;max-width:192px;height:auto;object-fit:contain;background:#fff;
+  border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,26,54,.35)}
+/* itens mais compactos + fade na base = pista de que a lista rola
+   (agenda/tarefas/compras/catálogo/dados não parecem sumidos) */
+.nav{padding:8px 10px 30px;gap:2px;
+  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent 100%);
+  mask-image:linear-gradient(180deg,#000 calc(100% - 26px),transparent 100%)}
+.nav-label{padding:10px 12px 3px;color:#a8d0f5}
+.nav-item{min-height:37px;padding:5px 10px;gap:9px;color:#d3e6fa;border-radius:10px;font-size:12.9px}
+.nav-item:hover{background:rgba(255,255,255,.13);color:#fff}
+.nav-item.active{background:linear-gradient(90deg,#0057b8 0%,#007fc4 100%);
+  border-color:rgba(255,255,255,.35);color:#fff;font-weight:700;
+  box-shadow:inset 4px 0 var(--laranja),0 6px 16px rgba(0,26,54,.35)}
+.nav-item .ico{width:26px;height:26px;flex:0 0 26px;color:#a8d0f5}
+.nav-item.active .ico{color:#fff}
+/* contadores em laranja com texto escuro (contraste AA) */
+.nav-item .pill{background:var(--laranja);color:#431f00;font-weight:800}
+.sidebar-foot{border-top:1px solid rgba(255,255,255,.18);color:#bcd7f7;padding:11px 18px}
+.btn-hoje-lateral{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.28)}
+.btn-hoje-lateral:hover{background:rgba(255,255,255,.24)}
+.btn-hoje-lateral .cnt-hoje{background:var(--laranja);color:#431f00}
+.sidebar-user .u-mail{color:#bcd7f7}
+
+/* --- Topo: subtítulo não trunca feio; a busca é quem encolhe --- */
+.topbar{background:rgba(255,255,255,.94);border-bottom:1px solid var(--borda)}
+.topbar h1{color:#0a2f5c}
+.topbar .sub{color:var(--suave)}
+@media(min-width:981px){
+  .topbar>div:not(.topbar-actions){flex:0 1 auto;max-width:340px;min-width:150px}
+  .topbar .sub{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+  .topbar-actions{flex:1 1 auto;min-width:0;justify-content:flex-end;margin-left:0;flex-wrap:wrap}
+  .busca-global{flex:0 1 250px;min-width:110px}
+  .busca-global input{width:100%;min-width:0}
+}
+
+/* --- Botões e abas: gradiente azul→ciano --- */
+.btn.primary{background:linear-gradient(135deg,#0057b8 0%,#0088cc 100%);color:#fff;
+  box-shadow:0 6px 16px rgba(0,87,184,.30)}
+.btn.primary:hover{background:linear-gradient(135deg,#004a9e 0%,#0072b8 100%)}
+body:not(.tema-escuro) .btn.ghost{background:#fff;border-color:#c3d6ec;color:#0a3a6e}
+body:not(.tema-escuro) .btn.ghost:hover{background:var(--prim-cl);border-color:#9fc6ee}
+.aba-btn.on{background:linear-gradient(135deg,#0057b8,#0088cc);border-color:var(--prim);color:#fff}
+.link-btn{color:var(--prim)}
+
+/* --- Cards e stats: sombra suave, topo colorido sutil --- */
+.card,.stat,.tabela-wrap,.toolbar,.painel-acoes,.mobile-record-card{
+  border-color:var(--borda);box-shadow:var(--sombra)}
+.card-h{background:linear-gradient(180deg,#eef5fc,rgba(238,245,252,0))}
+.card-h h2,.card-h h3{color:#0a2f5c}
+.stat{border-top:3px solid var(--prim)}
+.grid-stats .stat:nth-child(4n+2),.dashboard-kpis .stat:nth-child(4n+2){border-top-color:var(--ciano)}
+.grid-stats .stat:nth-child(4n+3),.dashboard-kpis .stat:nth-child(4n+3){border-top-color:var(--laranja)}
+.grid-stats .stat:nth-child(4n+4),.dashboard-kpis .stat:nth-child(4n+4){border-top-color:var(--ok)}
+.stat.aviso{border-top-color:var(--erro)}
+.stat .ico{background:var(--prim-cl);color:var(--prim-esc)}
+.stat .val{color:#0a2f5c}
+.stat.aviso .val{color:var(--erro)}
+.avatar{background:linear-gradient(135deg,#dbeafe,#c7e8fa);color:#00448f}
+th{background:#eaf2fb;color:#3d5a7a}
+tbody tr:hover,.linha-lista:hover{background:#eef5fc}
+.banner-festas{background:linear-gradient(120deg,#007fc4,#0057b8);border-color:#0057b8}
+
+/* --- Campos: foco azul com anel laranja --- */
+body:not(.tema-escuro) .toolbar input,body:not(.tema-escuro) .toolbar select,
+body:not(.tema-escuro) .busca-global input,body:not(.tema-escuro) .campo input,
+body:not(.tema-escuro) .campo select,body:not(.tema-escuro) .campo textarea,
+body:not(.tema-escuro) .prod-pick,body:not(.tema-escuro) .picker-busca,
+body:not(.tema-escuro) .pick-item,body:not(.tema-escuro) .chip{background:#f7fbff;border-color:#c3d6ec}
+.busca input:focus,select.filtro:focus,.campo input:focus,.campo select:focus,
+.campo textarea:focus,.busca-global input:focus{border-color:var(--prim);
+  box-shadow:0 0 0 3px rgba(255,122,0,.28)}
+
+/* --- Kanban: tinta leve por coluna (color-mix sobre o painel
+       funciona no claro e no escuro) --- */
+.kanban .col{border-top:3px solid var(--prim);
+  background:color-mix(in srgb,var(--prim) 7%,var(--painel))}
+.kanban .col:nth-child(6n+2){border-top-color:var(--ciano);
+  background:color-mix(in srgb,var(--ciano) 9%,var(--painel))}
+.kanban .col:nth-child(6n+3){border-top-color:var(--laranja);
+  background:color-mix(in srgb,var(--laranja) 9%,var(--painel))}
+.kanban .col:nth-child(6n+4){border-top-color:var(--ok);
+  background:color-mix(in srgb,var(--ok) 9%,var(--painel))}
+.kanban .col:nth-child(6n+5){border-top-color:#7c5cd6;
+  background:color-mix(in srgb,#7c5cd6 9%,var(--painel))}
+.kanban .col:nth-child(6n+6){border-top-color:#64748b;
+  background:color-mix(in srgb,#64748b 10%,var(--painel))}
+.col-h .n{background:var(--painel)}
+.tarefas-quadro .tarefas-coluna{border-top:3px solid var(--prim);
+  background:color-mix(in srgb,var(--prim) 6%,var(--painel))}
+.tarefas-quadro .tarefas-coluna:nth-child(2){border-top-color:var(--laranja);
+  background:color-mix(in srgb,var(--laranja) 8%,var(--painel))}
+.tarefas-quadro .tarefas-coluna:nth-child(3){border-top-color:var(--ok);
+  background:color-mix(in srgb,var(--ok) 8%,var(--painel))}
+.tc-contagem{background:var(--painel)}
+
+/* --- Selos: mesmo significado, contraste AA --- */
+.selo.vencido{background:#fde8e8;color:#b42318;border:1px solid #f5b5b5}
+.selo.vence{background:#fef3c7;color:#92400e;border:1px solid #fcd34d}
+.selo.ok{background:#def7ec;color:#046c4e;border:1px solid #84e1bc}
+.selo.info{background:var(--prim-cl);color:var(--prim-esc);border:1px solid #a9cdf5}
+.prio.alta{background:#fde8e8;color:#b42318}
+.prio.media{background:#fef3c7;color:#92400e}
+.prio.baixa{background:#def7ec;color:#046c4e}
+
+/* --- Toast: entra de baixo, nunca cruza a borda direita nem
+       cobre o título do modal (fica no canto inferior) --- */
+#toast{right:16px;bottom:16px;max-width:min(360px,calc(100vw - 32px))}
+.toast{background:#0a2f5c;max-width:100%;animation:toastEntra .25s ease;
+  border-left:4px solid var(--ciano)}
+.toast.ok{border-left-color:#22c55e}
+.toast.erro{background:#b42318;border-left-color:#fda29b}
+@keyframes toastEntra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media(max-width:760px){
+  #toast{left:12px;right:12px;bottom:calc(62px + env(safe-area-inset-bottom,0px));max-width:none}
+}
+
+/* --- Login e barra inferior na marca --- */
+.login-screen{background:linear-gradient(145deg,#007fc4 0%,#0057b8 52%,#003a75 100%)}
+.login-box{border-top:5px solid var(--laranja)}
+.login-box .btn.primary{justify-content:center}
+.login-logo img{background:#fff;border-radius:12px;padding:10px 14px;object-fit:contain}
+.login-campo input:focus{border-color:var(--prim);box-shadow:0 0 0 3px rgba(255,122,0,.28)}
+.mobile-bottom-nav-item.active{color:var(--prim-esc);background:var(--prim-cl);
+  box-shadow:inset 0 3px var(--laranja)}
+
+/* --- Tema escuro coerente com a marca --- */
+body.tema-escuro{--bg:#0a1524;--painel:#101f36;--texto:#e6f0fc;--suave:#9db4d0;
+  --borda:#22395c;--prim:#4aa8ec;--prim-esc:#8fc9f7;--prim-cl:#16305a;
+  --sombra:0 1px 3px rgba(0,0,0,.35),0 10px 28px rgba(0,0,0,.35)}
+body.tema-escuro{background:var(--bg)}
+body.tema-escuro .sidebar{background:linear-gradient(180deg,#021f42 0%,#003a75 58%,#002c5c 100%)}
+body.tema-escuro .topbar{background:rgba(16,31,54,.94)}
+body.tema-escuro .topbar h1,body.tema-escuro .card-h h2,
+body.tema-escuro .card-h h3,body.tema-escuro .stat .val{color:#e6f0fc}
+body.tema-escuro .card-h{background:linear-gradient(180deg,rgba(22,48,90,.7),rgba(16,31,54,0))}
+body.tema-escuro th{background:#0d1d33;color:#9db4d0}
+body.tema-escuro tbody tr:hover,body.tema-escuro .linha-lista:hover{background:#14294a}
+body.tema-escuro .avatar{background:linear-gradient(135deg,#16305a,#0e3a5c);color:#a8d0f5}
+body.tema-escuro .selo.vencido{background:rgba(217,45,32,.16);color:#fca5a5;border-color:rgba(217,45,32,.45)}
+body.tema-escuro .selo.vence{background:rgba(232,147,12,.16);color:#fcd34d;border-color:rgba(232,147,12,.45)}
+body.tema-escuro .selo.ok{background:rgba(14,159,110,.16);color:#6ee7b7;border-color:rgba(14,159,110,.45)}
+body.tema-escuro .selo.info{background:rgba(74,168,236,.16);color:#93c5fd;border-color:rgba(74,168,236,.45)}
+body.tema-escuro .toast{background:#12325c}
+body.tema-escuro .toast.erro{background:#7a271a}
+}
