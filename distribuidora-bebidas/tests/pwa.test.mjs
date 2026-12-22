@@ -104,7 +104,7 @@ teste('login não é apagado por renderização de fundo e Entrar sempre respond
 
 teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono', () => {
   const app = ler('app.js');
-  assert.ok(app.includes('return gateArmado || !usuario'), 'sem sessao do dono, cai na tela de login');
+  assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais)'), 'abertura com funcionario cai na tela de login');
   assert.ok(app.includes('if (temUsuariosLocais() && !(donoLiberado && usuario)) { mostrarTelaLogin(); return; }'),
     'modal de e-mail nunca abre por cima do login');
   assert.ok(app.includes('Isso parece nome de funcionário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
@@ -241,6 +241,16 @@ teste('preços reais de Lauro e estoque zerado: migração ligada no app', () =>
   const fontes = ler('precos-reais-lauro.md');
   assert.ok(fontes.includes('21/12/2026') && fontes.includes('Lauro de Freitas'),
     'fontes e data da pesquisa registradas');
+});
+
+teste('fechamento rapido 1 toque e estoque zerado nao trava a venda (auditoria 22/12)', () => {
+  const app = ler('app.js');
+  assert.ok(app.includes('data-rapido="debito"') && app.includes('data-rapido="pix"'), 'botoes de fechar rapido');
+  assert.ok(!app.includes("confirm('Estoque insuficiente"), 'sem confirm nativo a cada venda com estoque zerado');
+  assert.ok(app.includes('A venda fecha normal e o estoque fica negativo'), 'aviso inline no fechamento');
+  assert.ok(app.includes('abrirContagemEstoque') && app.includes('data-contagem'), 'contagem de estoque de uma vez');
+  const css = ler('styles.css');
+  assert.ok(app.includes('Cadastro criado/sincronizado durante o uso nao tranca'), 'criar funcionario nao tranca o dono na hora');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

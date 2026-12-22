@@ -904,7 +904,10 @@ function precisaGate() {
      o sistema aberto atras do modal de e-mail, com "emily" digitado no
      campo do dono (foto de 21/12 06:59). Ninguem logado = tela de login. */
   if (donoLiberado && usuario) return false;
-  return gateArmado || !usuario;
+  /* Cadastro criado/sincronizado durante o uso nao tranca quem ja esta
+     usando (dono em modo local criando o 1o funcionario): vale na
+     proxima abertura ou no logoff, que armam o gate. */
+  return gateArmado;
 }
 function mostrarTelaLogin() {
   gateArmado = true;
@@ -2290,6 +2293,17 @@ function abrirFechamento(opcoes) {
       <div class="campo" style="margin-top:8px"><label>Desconto (R$)</label>
         <input id="descontoFech" inputmode="decimal" value="${desconto ? (desconto / 100).toFixed(2).replace('.', ',') : ''}" placeholder="0,00"></div>
       <div class="totalLinha final"><span>Total a pagar</span><span>${reais(c.total)}</span></div>
+      ${estado.config.controlarEstoque && L.estoqueInsuficiente(estado.produtos, opcoes.itens).length
+        ? `<p class="alertaEstoqueFaixa">⚠️ Estoque zerado/insuficiente em: ${L.estoqueInsuficiente(estado.produtos, opcoes.itens).map(f => esc(f.nome)).join(', ')}. A venda fecha normal e o estoque fica negativo até contar.</p>` : ''}
+      ${!pagamentos.length && pessoas === 1 && c.total > 0 ? `
+      <h3 style="margin:14px 0 4px;color:#ffc400">⚡ Fechar rápido — 1 toque</h3>
+      <div class="metodos fechamentoRapido">
+        <button data-rapido="debito">💳 Débito<br><strong>${reais(c.total)}</strong></button>
+        <button data-rapido="credito">💳 Crédito<br><strong>${reais(c.total)}</strong></button>
+        <button data-rapido="dinheiro">💵 Dinheiro exato<br><strong>${reais(c.total)}</strong></button>
+        <button data-rapido="pix">💠 Pix<br><strong>${reais(c.total)}</strong></button>
+      </div>
+      <p class="muted">Débito, crédito e dinheiro fecham na hora. Pix mostra o QR e você confirma quando o cliente pagar. Pra dividir ou misturar, use abaixo.</p>` : ''}
 
       <h3 style="margin:16px 0 4px;color:#ffc400">Dividir a conta</h3>
       <div class="linha-flex">
@@ -2336,6 +2350,19 @@ function abrirFechamento(opcoes) {
     document.getElementById('pessoasMenos').onclick = () => { pessoas = Math.max(1, pessoas - 1); desenhar(); };
     document.getElementById('pessoasMais').onclick = () => { pessoas = Math.min(50, pessoas + 1); desenhar(); };
     document.querySelectorAll('[data-metodo]').forEach(btn => btn.onclick = () => { metodoSel = btn.dataset.metodo; desenhar(); });
+    document.querySelectorAll('[data-rapido]').forEach(btn => btn.onclick = () => {
+      const metodo = btn.dataset.rapido;
+      if (metodo === 'pix') {
+        metodoSel = 'pix';
+        if (!pagamentos.length) pagamentos.push({ metodo: 'pix', valor: c.total });
+        desenhar();
+        const qr = document.getElementById('qrPixFech');
+        if (qr) qr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast(estado.config.chavePix ? '💠 Mostre o QR pro cliente e confirme quando pagar.' : '⚠️ Sem chave Pix em Configurações. Confirme só depois de receber.');
+        return;
+      }
+      concluirVenda(opcoes, conta(), [{ metodo, valor: c.total }], 1);
+    });
     const lancarParte = document.getElementById('lancarParte');
     if (lancarParte) lancarParte.onclick = () => {
       const parte = partes[Math.min(pagamentos.length, partes.length - 1)];
@@ -2392,12 +2419,9 @@ function abrirFechamento(opcoes) {
 
 function concluirVenda(opcoes, conta, pagamentos, pessoas) {
   if (!exigir('fechar')) return;
+  /* Estoque zerado (aguardando contagem) nao trava a venda no movimento:
+     o aviso fica na tela de fechamento e o estoque baixa do mesmo jeito. */
   if (estado.config.controlarEstoque) {
-    const faltas = L.estoqueInsuficiente(estado.produtos, opcoes.itens);
-    if (faltas.length) {
-      const nomes = faltas.map(f => `${f.nome} (estoque ${L.formatarNumero(f.estoque)}, precisa ${L.formatarNumero(f.precisa)})`).join('; ');
-      if (!confirm('Estoque insuficiente: ' + nomes + '.\n\nFinalizar mesmo assim, deixando o estoque negativo?')) return;
-    }
     estado.produtos = L.movimentarEstoque(estado.produtos, opcoes.itens, -1);
   }
   const venda = {
@@ -2603,6 +2627,35 @@ function mostrarResumoSincronizarFotos(resumo) {
   toast(`✅ Fotos sincronizadas: ${resumo.atualizados} atualizada(s).`);
 }
 
+/* Contagem rapida: digita a quantidade real de cada produto e salva tudo
+   de uma vez (estoque zerado aguardando a contagem do dono). So muda o
+   campo estoque; preco, foto e o resto ficam como estao. */
+function abrirContagemEstoque() {
+  if (!exigir('produtos')) return;
+  const lista = ordenarProdutos(estado.produtos.filter(p => p.ativo !== false));
+  abrirModal('📋 Contar estoque', `
+    <p class="muted">Digite a quantidade <strong>real</strong> que tem na loja. Campo vazio = não mexe. Destilados/vinhos: quantidade em <strong>garrafas</strong>.</p>
+    ${lista.map(p => `<div class="vendaLinha">
+      <div class="cresce"><strong>${esc(p.nome)}</strong><br><span class="muted">hoje: ${L.formatarEstoque(p)}${L.ehDestilado(p) ? ' (garrafas)' : ''}</span></div>
+      <input class="contagemInput" data-contagem="${esc(p.id)}" inputmode="decimal" placeholder="${L.formatarNumero(p.estoque || 0)}" aria-label="Estoque real de ${esc(p.nome)}">
+    </div>`).join('')}
+    <button class="btn verdeBtn bloco" id="salvarContagem" style="margin-top:12px">✅ Salvar contagem</button>`);
+  document.getElementById('salvarContagem').onclick = () => {
+    let mudados = 0;
+    document.querySelectorAll('[data-contagem]').forEach(inp => {
+      const bruto = inp.value.trim().replace(',', '.');
+      if (!bruto) return;
+      const qtd = Number(bruto);
+      if (!Number.isFinite(qtd) || qtd < 0) return;
+      const produto = estado.produtos.find(p => p.id === inp.dataset.contagem);
+      if (produto && produto.estoque !== qtd) { produto.estoque = qtd; mudados++; }
+    });
+    if (!mudados) { toast('Nenhuma quantidade digitada.'); return; }
+    salvar(); fecharModal(); renderProdutos();
+    toast('📋 Estoque contado: ' + mudados + ' produto(s) atualizado(s).');
+  };
+}
+
 function renderProdutos() {
   const el = document.getElementById('tela-produtos');
   if (!pode('produtos')) { telaSemAcesso(el); return; }
@@ -2624,6 +2677,7 @@ function renderProdutos() {
         <span class="resumoPill">${estado.produtos.filter(p => p.ativo !== false).length} produto(s) ativo(s)</span>
         ${baixos.length ? `<span class="resumoPill laranja">⚠️ ${baixos.length} com estoque baixo ou zerado</span>` : ''}
       </div>
+      ${estado.config.controlarEstoque ? '<button class="btn verdeBtn bloco" id="contarEstoque" style="margin:4px 0 6px">📋 Contar estoque — tudo de uma vez</button>' : ''}
       <button class="btn primario bloco" id="sincronizarFotos" style="margin:4px 0 6px">🔄 Sincronizar fotos dos produtos</button>
       <p class="muted">Confere todos os produtos e põe a foto real da embalagem em quem estiver sem foto ou com foto errada. Foto que você colocou fica como está.</p>
       <p class="muted">Preços e estoque iniciais: ajuste do seu jeito, edite ou apague o que não vende.</p>
@@ -2655,6 +2709,8 @@ function renderProdutos() {
   busca.oninput = () => { buscaProdutos = busca.value; renderProdutos(); const b = document.getElementById('buscaProdutos'); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
   document.getElementById('novoProduto').onclick = () => formularioProduto(null);
   document.getElementById('sincronizarFotos').onclick = abrirSincronizarFotos;
+  const btnContar = document.getElementById('contarEstoque');
+  if (btnContar) btnContar.onclick = abrirContagemEstoque;
   el.querySelectorAll('#chipsProdutos [data-chip]').forEach(btn =>
     btn.onclick = () => { categoriaProdutos = btn.dataset.categoria; renderProdutos(); });
   el.querySelectorAll('[data-editar]').forEach(btn => btn.onclick = () => {
