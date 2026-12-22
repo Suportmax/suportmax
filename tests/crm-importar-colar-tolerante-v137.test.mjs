@@ -69,4 +69,4 @@ test('v137: lixo e código trocado continuam recusados', () => {
   assert.throws(() => api.decodificarCodigoImportOS('SUPORTMAX-OS-v1:' + 'A'.repeat(20001)), /grande demais/);
 });
 
-test('cache v137', () => assert.ok(sw.includes('suportmax-crm-v139')));
+test('cache v137', () => assert.ok(sw.includes('suportmax-crm-v140')));

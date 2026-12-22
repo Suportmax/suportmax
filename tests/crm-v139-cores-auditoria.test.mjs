@@ -34,7 +34,7 @@ function montar() {
   return { api: ctx.__api, db: ctx.db };
 }
 
-test('cache v139', () => assert.ok(sw.includes('suportmax-crm-v139')));
+test('cache v139', () => assert.ok(sw.includes('suportmax-crm-v140')));
 
 /* ---------- 1. XSS ---------- */
 test('XSS: nenhum atributo data-* interpolado cru (id de tarefa compartilhada incluso)', () => {

@@ -99,5 +99,5 @@ test('celular: busca sem zoom do iOS, alvos grandes e cache novo', () => {
   assert.match(css, /\.picker-busca input\{font-size:16px\}/);
   assert.match(css, /\.pick-item\{min-height:56px\}/);
   assert.match(css, /\.picker-rodape \.btn\{min-height:46px\}/);
-  assert.match(sw, /suportmax-crm-v139/);
+  assert.match(sw, /suportmax-crm-v140/);
 });

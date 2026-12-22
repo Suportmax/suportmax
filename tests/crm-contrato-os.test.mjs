@@ -82,9 +82,9 @@ test('vínculo visível: documento mostra a OS, formulário avisa a origem e sal
   // ficha do cliente já lista contratos de serviço
   assert.match(app, /Contratos de serviço', v\.contratosServico/);
   // contratos de serviço não são admin-only hoje; regra mantida (sem novo vazamento)
-  assert.match(app, /const VIEWS_ADMIN = \['dados','catalogo','faturamentos','estoque'\]/);
+  assert.match(app, /const VIEWS_ADMIN = \['dados','catalogo','faturamentos','estoque','bi'\]/);
 });
 
 test('cache v111', () => {
-  assert.ok(sw.includes('suportmax-crm-v139'));
+  assert.ok(sw.includes('suportmax-crm-v140'));
 });

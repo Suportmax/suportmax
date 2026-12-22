@@ -38,7 +38,7 @@ const desloca = (dias) => { const d = new Date(); d.setDate(d.getDate()+dias);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 
 test('faturamentos continua admin-only em todos os pontos', () => {
-  assert.ok(app.includes("const VIEWS_ADMIN = ['dados','catalogo','faturamentos','estoque']"));
+  assert.ok(app.includes("const VIEWS_ADMIN = ['dados','catalogo','faturamentos','estoque','bi']"));
   for (const fn of ['htmlFaturamentos','ligarFaturamentos','formBoleto','formPagarBoleto','cancelarBoleto','excluirBoleto','copiarLinhaBoleto','cobrarBoletoZap','exportarBoletosCSV'])
     assert.ok(extrair(fn).includes('souAdmin()'), `${fn} confere admin`);
 });
@@ -141,7 +141,7 @@ test('cadastro em blocos, duplicidade, repetir mensal e vínculo preservado', ()
 });
 
 test('cache v105 e importação/conciliação intactas', () => {
-  assert.ok(sw.includes('suportmax-crm-v139'));
+  assert.ok(sw.includes('suportmax-crm-v140'));
   for (const fn of ['importarBoletosInter','conciliarExtrato','exportarBoletosCSV','reguaCobrancaZap','mostrarPixBoleto'])
     assert.ok(app.includes(`function ${fn}`), `${fn} continua existindo`);
 });
@@ -369,7 +369,7 @@ test('PDF/imprimir da cobrança: botões, jsPDF com QR e CNPJ, comum bloqueado, 
   assert.ok(zap.includes('me mandar o comprovante que dou baixa'), 'baixa manual pelo comprovante');
   assert.ok(app.includes("btn.dataset.act==='bol-imprimir'") && app.includes("btn.dataset.act==='bol-pdf-zap'"),
     'ações ligadas no dispatch');
-  assert.ok(sw.includes('suportmax-crm-v139'), 'cache v110');
+  assert.ok(sw.includes('suportmax-crm-v140'), 'cache v110');
 });
 
 test('boleto Pix compacto v108: QR menor, ficha em duas colunas, impressão 1 página', () => {

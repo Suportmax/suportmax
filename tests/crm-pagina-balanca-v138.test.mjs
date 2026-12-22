@@ -8,7 +8,7 @@ const css = readFileSync(join(root, 'CRM-basico.css'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 const bloco = css.slice(css.indexOf('v138: página que balança'));
 
-test('cache v138', () => assert.ok(sw.includes('suportmax-crm-v139')));
+test('cache v138', () => assert.ok(sw.includes('suportmax-crm-v140')));
 
 test('Tarefas: filhos do topo encolhem e a fileira de ações rola contida', () => {
   assert.ok(bloco.includes('.tarefa-topo>*{min-width:0;max-width:100%}'));
