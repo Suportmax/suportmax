@@ -574,3 +574,19 @@ teste('migracao sem bebidas_estado: empresa_state data/state/dados (24/12 noite)
     sql.includes("dados = jsonb_set(atual, '{usuariosLocais}', novos)"),
     'gravacao espelha data, state e dados');
 });
+
+teste('botao enviar usuarios visivel e envio automatico admin local (foto 19:59)', () => {
+  const app = ler('app.js');
+  assert.ok(app.includes('id="enviarUsuariosBanco"') &&
+    app.includes('📤 Enviar usuários para o banco'),
+    'botao visivel na tela de usuarios enquanto nao confirmar');
+  assert.ok(app.includes('function precisaEnviarUsuariosParaBanco()') &&
+    app.includes('!usuariosSincronizados() || !usuariosImportadosParaBanco()'),
+    'flag antiga de importados nao esconde o envio');
+  assert.ok(app.includes('precisaEnviarUsuariosParaBanco()') &&
+    app.includes('enviarUsuariosParaBanco(senha)'),
+    'admin local sobe sozinho ao entrar, com a senha digitada');
+  assert.ok(app.includes("classList.contains('ativa')") &&
+    app.includes('envioAutomaticoUsuariosEm'),
+    'abrir Config envia sozinho uma vez, sem loop de prompt');
+});

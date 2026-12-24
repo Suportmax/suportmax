@@ -2310,6 +2310,92 @@ async function bootstrapUsuariosLocaisParaBanco(senhaAdmin) {
   } finally { importandoUsuarios = false; }
 }
 
+/* Foto 19:59 (24/12): Irlan Administrador local, usuários não
+   sincronizados e NENHUM botão de enviar — a flag antiga de
+   "importados" escondia o bloco de verificação. Regra agora:
+   Administrador local com usuários não confirmados sobe sozinho ao
+   entrar (com a senha que acabou de digitar) ou ao abrir
+   Configurações (confirmando a senha uma vez), e o botão
+   "Enviar usuários para o banco" fica visível na tela de usuários
+   enquanto não confirmar. */
+function precisaEnviarUsuariosParaBanco() {
+  if (tokenSenha) return false;
+  if (!(estado.usuariosLocais || []).length) return false;
+  if (sessaoLocal && sessaoLocal.papel !== 'admin') return false;
+  return !usuariosSincronizados() || !usuariosImportadosParaBanco();
+}
+let enviandoUsuariosBanco = false;
+let envioAutomaticoUsuariosEm = 0;
+async function enviarUsuariosParaBanco(senhaAdmin) {
+  if (enviandoUsuariosBanco) return false;
+  if (!supabaseClient || !navigator.onLine) {
+    toast('Sem internet agora. Conecte e toque em Enviar usuários para o banco.');
+    return false;
+  }
+  enviandoUsuariosBanco = true;
+  try {
+    const { error } = await supabaseClient.rpc('bebidas_login_usuario',
+      { p_nome: '__verificar__', p_senha: '__verificar__' });
+    if (error) throw error;
+    loginSenhaDisponivel = true;
+    let imp;
+    if (usuario) {
+      pendenteSync = true; gravarSyncLocal();
+      await sincronizar('verificar');
+      imp = await importarUsuariosLocaisParaBanco();
+    } else {
+      const admin = adminLocalParaBootstrap();
+      if (!admin) throw new Error('Não achei um Administrador ativo com senha neste aparelho.');
+      const senha = senhaAdmin || window.prompt(
+        'Confirme a senha do Administrador (' + admin.nome + ') para enviar os ' +
+        'usuários deste aparelho ao banco. Depois é só entrar com usuário e senha ' +
+        'em qualquer aparelho.');
+      if (!senha) { toast('Envio cancelado. Os usuários continuam salvos neste aparelho.'); return false; }
+      imp = await bootstrapUsuariosLocaisParaBanco(senha);
+      if (imp && imp.ok) {
+        /* Já entra pelo banco e pega o token: sincroniza na hora,
+           sem precisar logoff/login. */
+        try {
+          const { data } = await supabaseClient.rpc('bebidas_login_usuario',
+            { p_nome: admin.nome, p_senha: senha });
+          if (data && data.ok && data.token && data.usuario) {
+            guardarTokenSenha(data.token, data.usuario.id, data.empresaId || data.empresa_id);
+            sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
+            acesso = { modo: 'senha', papel: data.usuario.papel, status: 'ativo',
+              empresaId: data.empresaId || data.empresa_id || null, empresaNome: '' };
+            guardarSessaoLocalPersistida();
+          }
+        } catch (e) { /* logoff/login resolve */ }
+      }
+    }
+    if (!imp || !imp.ok) {
+      throw new Error('Não consegui enviar os usuários (' + ((imp && imp.motivo) || 'erro') +
+        '). Eles continuam salvos neste aparelho.');
+    }
+    marcarUsuariosConfirmados(assinaturaUsuariosAtual());
+    ultimoErroSync = '';
+    toast('✅ ' + (imp.importados || (estado.usuariosLocais || []).length) +
+      ' usuário(s) enviados para o banco. Em outro aparelho já entra direto com usuário e senha.');
+    if (temSincronizacao()) sincronizar('usuarios-enviados');
+    renderizarTudo();
+    return true;
+  } catch (e) {
+    if (erroMigracaoPendente(e)) {
+      loginSenhaDisponivel = false;
+      toast('Falta rodar o código atualizado uma vez no Supabase (projeto distribuidora-bebidas). (' +
+        String((e && (e.message || e.code)) || e).slice(0, 160) + ')');
+    } else if (/Bootstrap já feito|já existem usuários/i.test(String((e && e.message) || e))) {
+      loginSenhaDisponivel = true;
+      marcarUsuariosConfirmados(assinaturaUsuariosAtual());
+      toast('✅ Já existem usuários no banco. Faça logoff e entre com usuário e senha.');
+    } else {
+      toast('Não consegui enviar os usuários agora: ' + ((e && e.message) || e));
+    }
+    renderizarTudo();
+    return false;
+  } finally { enviandoUsuariosBanco = false; }
+}
+
 async function sincronizar(motivo) {
   if (!supabaseClient || !temSincronizacao()) {
     ultimoErroSync = sessaoLocal
@@ -4429,7 +4515,8 @@ function htmlUsuariosLocais() {
     <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
     ${lista.length && !usuariosSincronizados() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
-      ainda não confirmou. Com internet, sincroniza sozinho ao entrar com usuário e senha.</p>` : ''}
+      ainda não confirmou.</p>
+      <button class="btn verdeBtn bloco" id="enviarUsuariosBanco" style="margin-top:8px">📤 Enviar usuários para o banco</button>` : ''}
     ${lista.some(u => L.usuarioLocalPrecisaRedefinir(u)) ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ Tem usuário com senha em formato antigo/incompatível (marcado abaixo). Toque em
       <strong>Redefinir senha</strong> nele uma vez e a pessoa entra normalmente.</p>` : ''}
@@ -4452,6 +4539,11 @@ function htmlUsuariosLocais() {
   </div>`;
 }
 function ligarUsuariosLocais() {
+  const enviarUsuarios = document.getElementById('enviarUsuariosBanco');
+  if (enviarUsuarios) enviarUsuarios.onclick = async () => {
+    enviarUsuarios.disabled = true; enviarUsuarios.textContent = 'Enviando…';
+    await enviarUsuariosParaBanco();
+  };
   const papelSel = document.getElementById('localPapel');
   const papelDescricao = document.getElementById('localPapelDescricao');
   if (papelSel && papelDescricao) {
@@ -4763,6 +4855,14 @@ function atualizarGate() {
       renderizarTudo();
       toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
       if (temSincronizacao()) sincronizar('login');
+      /* Administrador entrou pelo cadastro local e os usuários ainda
+         não estão no banco: sobe agora com a senha que ele acabou de
+         digitar, sem pedir de novo nem mandar procurar botão. */
+      if (!entrouPeloBanco && sessaoLocal.papel === 'admin' &&
+          precisaEnviarUsuariosParaBanco()) {
+        envioAutomaticoUsuariosEm = Date.now();
+        setTimeout(() => enviarUsuariosParaBanco(senha), 400);
+      }
     } catch (e) {
       mostrarErroGate('Não consegui entrar agora: ' + ((e && e.message) || e) +
         ' Toque em Entrar de novo; se continuar, me mostre esta mensagem.');
@@ -4936,71 +5036,7 @@ function ligarUsuarios() {
   const verificarMigracao = document.getElementById('verificarMigracaoSenha');
   if (verificarMigracao) verificarMigracao.onclick = async () => {
     verificarMigracao.disabled = true; verificarMigracao.textContent = 'Verificando…';
-    try {
-      if (!supabaseClient || !navigator.onLine) {
-        throw new Error('Sem internet agora. Conecte e toque em verificar de novo.');
-      }
-      const { error } = await supabaseClient.rpc('bebidas_login_usuario',
-        { p_nome: '__verificar__', p_senha: '__verificar__' });
-      if (error) throw error;
-      loginSenhaDisponivel = true;
-      if (tokenSenha) {
-        pendenteSync = true; gravarSyncLocal();
-        await sincronizar('verificar');
-        toast('✅ Pronto! Sincronização automática funcionando: entre com usuário e senha em qualquer aparelho.');
-      } else if ((estado.usuariosLocais || []).length && usuario) {
-        /* Sobe o estado e importa os usuários deste aparelho para a
-           tabela do login (sem apagar ninguém). */
-        pendenteSync = true; gravarSyncLocal();
-        await sincronizar('verificar');
-        const imp = await importarUsuariosLocaisParaBanco();
-        if (!imp.ok) {
-          throw new Error('Não consegui enviar os usuários deste aparelho (' + imp.motivo +
-            '). Eles continuam salvos aqui; tente de novo com internet.');
-        }
-        toast('✅ ' + (imp.importados || (estado.usuariosLocais || []).length) +
-          ' usuário(s) enviados para o banco. Faça logoff e entre com usuário e senha; ' +
-          'em outro aparelho também já entra direto.');
-      } else if (!(estado.usuariosLocais || []).length) {
-        toast('⚠️ Ainda não há usuário com senha neste aparelho. Cadastre o seu Administrador em Usuários com senha e toque em verificar de novo.');
-      } else {
-        /* Sem a sessão antiga neste aparelho: bootstrap único. O banco
-           só aceita com zero usuários cadastrados lá, conferindo a
-           senha do Administrador; depois fecha para sempre. */
-        const admin = adminLocalParaBootstrap();
-        if (!admin) {
-          throw new Error('Não achei um Administrador ativo com senha neste aparelho. ' +
-            'Os usuários continuam salvos aqui.');
-        }
-        const senhaAdmin = window.prompt(
-          'Confirme a senha do Administrador (' + admin.nome + ') para enviar os ' +
-          'usuários deste aparelho ao banco. Isso só funciona uma vez, com o banco ' +
-          'ainda sem usuários; depois é só entrar com usuário e senha.');
-        if (!senhaAdmin) {
-          throw new Error('Envio cancelado. Os usuários continuam salvos neste aparelho.');
-        }
-        const imp = await bootstrapUsuariosLocaisParaBanco(senhaAdmin);
-        if (!imp.ok) {
-          throw new Error('Não consegui enviar os usuários deste aparelho (' + imp.motivo +
-            '). Eles continuam salvos aqui; tente de novo com internet.');
-        }
-        toast('✅ ' + (imp.importados || (estado.usuariosLocais || []).length) +
-          ' usuário(s) enviados para o banco. Faça logoff e entre com usuário e senha; ' +
-          'em outro aparelho também já entra direto.');
-      }
-    } catch (e) {
-      if (erroMigracaoPendente(e)) {
-        loginSenhaDisponivel = false;
-        toast('Falta rodar o código atualizado uma vez: toque em Copiar código, cole no SQL Editor do projeto distribuidora-bebidas, Run, e volte aqui em verificar. (' +
-          String((e && (e.message || e.code)) || e).slice(0, 160) + ')');
-      } else if (/Bootstrap já feito/i.test(String((e && e.message) || e))) {
-        loginSenhaDisponivel = true;
-        toast('✅ Já existem usuários no banco. Faça logoff e entre com usuário e senha; em outro aparelho também já entra direto.');
-      } else {
-        toast('Não consegui verificar agora: ' + ((e && e.message) || e));
-      }
-    }
-    renderizarTudo();
+    await enviarUsuariosParaBanco();
   };
 }
 
@@ -5047,7 +5083,7 @@ function renderConfig() {
              ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.'
              : !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.'
              : '☁️ Salvando…'}</p>`
-        : loginSenhaDisponivel === false || ((estado.usuariosLocais || []).length && !usuariosImportadosParaBanco())
+        : loginSenhaDisponivel === false || precisaEnviarUsuariosParaBanco()
         ? `<p class="alertaEstoqueFaixa">⚠️ <strong>${loginSenhaDisponivel === false
              ? 'Falta 1 passo único no banco'
              : 'Enviar os usuários deste aparelho para o banco'}</strong> para a
@@ -5175,6 +5211,14 @@ function renderConfig() {
 
   ligarUsuariosLocais();
   ligarUsuarios();
+  /* Abrir Configurações como Administrador local com usuários não
+     confirmados: envia sozinho, confirmando a senha uma vez. */
+  if (precisaEnviarUsuariosParaBanco() &&
+      document.getElementById('tela-config').classList.contains('ativa') &&
+      Date.now() - envioAutomaticoUsuariosEm > 60000) {
+    envioAutomaticoUsuariosEm = Date.now();
+    setTimeout(() => { if (precisaEnviarUsuariosParaBanco()) enviarUsuariosParaBanco(); }, 400);
+  }
   const btnTrocarConfig = document.getElementById('trocarUsuarioConfig');
   if (btnTrocarConfig) btnTrocarConfig.onclick = fazerLogoff;
   const btnTrocarMinhaSenha = document.getElementById('trocarMinhaSenha');
