@@ -14,6 +14,14 @@
 -- SHA-256 (nunca texto puro). Token fica guardado só como hash.
 -- Os usuários que já existem (usuariosLocais do estado da empresa) são
 -- importados com o mesmo sal/hash: ninguém precisa trocar de senha.
+-- Se o estado da empresa ainda estiver vazio, o Administrador logado
+-- envia os usuários do aparelho dele ao tocar em Verificar no app
+-- (bebidas_importar_usuarios_senha, sem apagar ninguém).
+--
+-- pgcrypto no Supabase fica no schema "extensions": TODA função que usa
+-- digest() precisa de search_path = public, extensions, senão quebra
+-- quando chamada pela API (achado de 24/12/2026, já corrigido no banco;
+-- aqui fica igual para rodar de novo não regredir).
 
 create extension if not exists pgcrypto;
 
@@ -59,7 +67,7 @@ revoke all on table public.bebidas_login_tentativas from public, anon, authentic
 -- Nome normalizado igual ao app: minúsculas, sem acento, espaço único.
 create or replace function public.bebidas_nome_norm(p_nome text)
 returns text
-language sql immutable as $$
+language sql immutable set search_path = public, extensions as $$
   select trim(regexp_replace(
     translate(lower(coalesce(p_nome, '')),
       'áàâãäéèêëíìîïóòôõöúùûüçñ',
@@ -103,7 +111,7 @@ on conflict (empresa_id, id) do update
 create or replace function public.bebidas_senha_confere(
   p_sal text, p_hash text, p_senha text)
 returns boolean
-language sql immutable as $$
+language sql immutable set search_path = public, extensions as $$
   select coalesce(p_sal, '') <> '' and (
     'sha256:' || encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
       = lower(coalesce(p_hash, ''))
@@ -116,7 +124,7 @@ $$;
 -- 5 senhas erradas seguidas bloqueiam o nome por 5 minutos.
 create or replace function public.bebidas_login_usuario(p_nome text, p_senha text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_norm text := public.bebidas_nome_norm(p_nome);
   u public.bebidas_usuarios_senha;
@@ -173,7 +181,7 @@ $$;
 -- Quem é o dono do token (sessão válida e usuário ativo), ou null.
 create or replace function public.bebidas_usuario_do_token(p_token text)
 returns public.bebidas_usuarios_senha
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, extensions as $$
   select u.* from public.bebidas_sessoes_senha s
   join public.bebidas_usuarios_senha u
     on u.empresa_id = s.empresa_id and u.id = s.usuario_id
@@ -184,7 +192,7 @@ $$;
 
 create or replace function public.bebidas_ler_estado_token(p_token text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   s public.bebidas_empresa_state;
@@ -212,7 +220,7 @@ $$;
 --             em todos os aparelhos)
 create or replace function public.bebidas_gravar_estado_token(p_token text, p_data jsonb)
 returns timestamptz
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   atual jsonb;
@@ -297,7 +305,7 @@ $$;
 create or replace function public.bebidas_trocar_minha_senha(
   p_token text, p_senha_atual text, p_sal text, p_hash text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   atual jsonb;
@@ -333,10 +341,109 @@ $$;
 
 create or replace function public.bebidas_sair_usuario(p_token text)
 returns boolean
-language sql security definer set search_path = public as $$
+language sql security definer set search_path = public, extensions as $$
   delete from public.bebidas_sessoes_senha
   where token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
   returning true;
+$$;
+
+-- Bootstrap/importação: o Administrador (sessão antiga do dono ainda
+-- ativa neste aparelho) envia os usuários com senha cadastrados no
+-- aparelho dele. Só sobe/atualiza (upsert por id ou nome), NUNCA apaga
+-- ninguém do banco. Exige membro Administrador ativo da empresa:
+-- aparelho novo sem login não consegue importar nem se apropriar.
+create or replace function public.bebidas_importar_usuarios_senha(p_usuarios jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  m public.bebidas_membros;
+  item jsonb;
+  validos jsonb;
+  atuais jsonb;
+  mesclados jsonb;
+  importados integer := 0;
+  ignorados integer := 0;
+  total integer;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador envia os usuários com senha para o banco.';
+  end if;
+  if jsonb_typeof(p_usuarios) <> 'array'
+     or jsonb_array_length(p_usuarios) = 0
+     or jsonb_array_length(p_usuarios) > 200 then
+    raise exception 'Lista de usuários inválida.';
+  end if;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into validos
+  from jsonb_array_elements(p_usuarios) u
+  where coalesce(u->>'id', '') <> ''
+    and coalesce(trim(u->>'nome'), '') <> ''
+    and coalesce(u->>'sal', '') <> ''
+    and lower(coalesce(u->>'hash', '')) ~ '^(sha256:)?[0-9a-f]{64}$';
+  ignorados := jsonb_array_length(p_usuarios) - jsonb_array_length(validos);
+  if not exists (
+    select 1 from jsonb_array_elements(validos) u
+    where u->>'papel' = 'admin'
+      and coalesce((u->>'ativo')::boolean, true)
+  ) then
+    raise exception 'A lista precisa ter pelo menos um Administrador ativo com senha.';
+  end if;
+  for item in select * from jsonb_array_elements(validos) loop
+    update public.bebidas_usuarios_senha
+      set nome = trim(item->>'nome'),
+          nome_norm = public.bebidas_nome_norm(item->>'nome'),
+          papel = case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+                       then item->>'papel' else 'garcom' end,
+          ativo = coalesce((item->>'ativo')::boolean, true),
+          sal = item->>'sal', hash = lower(item->>'hash'),
+          atualizado_em = now()
+      where empresa_id = m.empresa_id and id = item->>'id';
+    if not found then
+      update public.bebidas_usuarios_senha
+        set nome = trim(item->>'nome'),
+            papel = case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+                         then item->>'papel' else 'garcom' end,
+            ativo = coalesce((item->>'ativo')::boolean, true),
+            sal = item->>'sal', hash = lower(item->>'hash'),
+            atualizado_em = now()
+        where empresa_id = m.empresa_id
+          and nome_norm = public.bebidas_nome_norm(item->>'nome');
+    end if;
+    if not found then
+      insert into public.bebidas_usuarios_senha
+        (empresa_id, id, nome, nome_norm, papel, ativo, sal, hash, atualizado_em)
+      values (m.empresa_id, item->>'id', trim(item->>'nome'),
+        public.bebidas_nome_norm(item->>'nome'),
+        case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+             then item->>'papel' else 'garcom' end,
+        coalesce((item->>'ativo')::boolean, true),
+        item->>'sal', lower(item->>'hash'), now());
+    end if;
+    importados := importados + 1;
+  end loop;
+  -- Espelha no estado da empresa sem apagar quem já estava lá, para o
+  -- aparelho novo já baixar o cadastro ao entrar com usuário e senha.
+  select coalesce(data->'usuariosLocais', '[]'::jsonb) into atuais
+  from public.bebidas_empresa_state where empresa_id = m.empresa_id;
+  atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
+  from jsonb_array_elements(atuais) u
+  where not exists (
+    select 1 from jsonb_array_elements(validos) v
+    where v->>'id' = u->>'id'
+       or public.bebidas_nome_norm(v->>'nome') = public.bebidas_nome_norm(u->>'nome'));
+  mesclados := mesclados || validos;
+  insert into public.bebidas_empresa_state (empresa_id, data, updated_at)
+  values (m.empresa_id, jsonb_build_object('usuariosLocais', mesclados), now())
+  on conflict (empresa_id) do update
+    set data = jsonb_set(coalesce(public.bebidas_empresa_state.data, '{}'::jsonb),
+                         '{usuariosLocais}', mesclados),
+        updated_at = now();
+  select count(*) into total from public.bebidas_usuarios_senha
+  where empresa_id = m.empresa_id;
+  return jsonb_build_object('ok', true, 'importados', importados,
+    'ignorados', ignorados, 'total', total);
+end;
 $$;
 
 revoke all on function public.bebidas_nome_norm(text) from public, anon, authenticated;
@@ -347,10 +454,12 @@ revoke all on function public.bebidas_ler_estado_token(text) from public;
 revoke all on function public.bebidas_gravar_estado_token(text, jsonb) from public;
 revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text) from public;
 revoke all on function public.bebidas_sair_usuario(text) from public;
+revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
 grant execute on function public.bebidas_trocar_minha_senha(text, text, text, text) to anon, authenticated;
 grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
+grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
 
 notify pgrst, 'reload schema';

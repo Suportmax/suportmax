@@ -281,3 +281,30 @@ teste('venda avulsa (levar) e unidade+caixa do mesmo produto (24/12)', () => {
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
 
+teste('pgcrypto em extensions e importacao de usuarios pelo Administrador (24/12)', () => {
+  const app = ler('app.js');
+  const mig = ler('migracao-login-usuario-senha.sql');
+  const sup = ler('supabase.sql');
+  for (const sql of [mig, sup]) {
+    assert.ok(sql.includes('bebidas_importar_usuarios_senha'), 'funcao de importar usuarios no SQL');
+    assert.ok(!sql.includes('set search_path = public as'),
+      'nenhuma funcao so com public: digest() quebra pela API');
+    assert.ok((sql.match(/public, extensions/g) || []).length >= 8,
+      'search_path public, extensions nas funcoes do login');
+  }
+  const emb = app.slice(app.indexOf('const SQL_MIGRACAO_SENHA = `') + 28,
+    app.indexOf('`;', app.indexOf('const SQL_MIGRACAO_SENHA = `')));
+  assert.equal(emb.trim(), mig.trim(), 'SQL embutido identico ao arquivo da migracao');
+  const fn = mig.slice(mig.indexOf('bebidas_importar_usuarios_senha(p_usuarios'),
+    mig.indexOf('revoke all on function public.bebidas_nome_norm'));
+  assert.ok(fn.includes("m.papel <> 'admin'"), 'so Administrador importa');
+  assert.ok(!/delete from public\.bebidas_usuarios_senha/i.test(fn),
+    'importacao nunca apaga usuario do banco');
+  assert.ok(app.includes("rpc('bebidas_importar_usuarios_senha'"),
+    'app chama a importacao');
+  assert.ok(app.includes('importarUsuariosLocaisParaBanco()') &&
+    app.includes("sincronizar('verificar')"),
+    'Verificar sobe estado e usuarios deste aparelho');
+  assert.ok(app.includes('usuariosImportadosParaBanco'),
+    'sincronizar forca envio enquanto usuarios nao estao no banco');
+});

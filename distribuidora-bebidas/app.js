@@ -753,6 +753,14 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 -- SHA-256 (nunca texto puro). Token fica guardado só como hash.
 -- Os usuários que já existem (usuariosLocais do estado da empresa) são
 -- importados com o mesmo sal/hash: ninguém precisa trocar de senha.
+-- Se o estado da empresa ainda estiver vazio, o Administrador logado
+-- envia os usuários do aparelho dele ao tocar em Verificar no app
+-- (bebidas_importar_usuarios_senha, sem apagar ninguém).
+--
+-- pgcrypto no Supabase fica no schema "extensions": TODA função que usa
+-- digest() precisa de search_path = public, extensions, senão quebra
+-- quando chamada pela API (achado de 24/12/2026, já corrigido no banco;
+-- aqui fica igual para rodar de novo não regredir).
 
 create extension if not exists pgcrypto;
 
@@ -798,7 +806,7 @@ revoke all on table public.bebidas_login_tentativas from public, anon, authentic
 -- Nome normalizado igual ao app: minúsculas, sem acento, espaço único.
 create or replace function public.bebidas_nome_norm(p_nome text)
 returns text
-language sql immutable as $$
+language sql immutable set search_path = public, extensions as $$
   select trim(regexp_replace(
     translate(lower(coalesce(p_nome, '')),
       'áàâãäéèêëíìîïóòôõöúùûüçñ',
@@ -842,7 +850,7 @@ on conflict (empresa_id, id) do update
 create or replace function public.bebidas_senha_confere(
   p_sal text, p_hash text, p_senha text)
 returns boolean
-language sql immutable as $$
+language sql immutable set search_path = public, extensions as $$
   select coalesce(p_sal, '') <> '' and (
     'sha256:' || encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
       = lower(coalesce(p_hash, ''))
@@ -855,7 +863,7 @@ $$;
 -- 5 senhas erradas seguidas bloqueiam o nome por 5 minutos.
 create or replace function public.bebidas_login_usuario(p_nome text, p_senha text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_norm text := public.bebidas_nome_norm(p_nome);
   u public.bebidas_usuarios_senha;
@@ -912,7 +920,7 @@ $$;
 -- Quem é o dono do token (sessão válida e usuário ativo), ou null.
 create or replace function public.bebidas_usuario_do_token(p_token text)
 returns public.bebidas_usuarios_senha
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, extensions as $$
   select u.* from public.bebidas_sessoes_senha s
   join public.bebidas_usuarios_senha u
     on u.empresa_id = s.empresa_id and u.id = s.usuario_id
@@ -923,7 +931,7 @@ $$;
 
 create or replace function public.bebidas_ler_estado_token(p_token text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   s public.bebidas_empresa_state;
@@ -951,7 +959,7 @@ $$;
 --             em todos os aparelhos)
 create or replace function public.bebidas_gravar_estado_token(p_token text, p_data jsonb)
 returns timestamptz
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   atual jsonb;
@@ -1036,7 +1044,7 @@ $$;
 create or replace function public.bebidas_trocar_minha_senha(
   p_token text, p_senha_atual text, p_sal text, p_hash text)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   u public.bebidas_usuarios_senha;
   atual jsonb;
@@ -1072,10 +1080,109 @@ $$;
 
 create or replace function public.bebidas_sair_usuario(p_token text)
 returns boolean
-language sql security definer set search_path = public as $$
+language sql security definer set search_path = public, extensions as $$
   delete from public.bebidas_sessoes_senha
   where token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
   returning true;
+$$;
+
+-- Bootstrap/importação: o Administrador (sessão antiga do dono ainda
+-- ativa neste aparelho) envia os usuários com senha cadastrados no
+-- aparelho dele. Só sobe/atualiza (upsert por id ou nome), NUNCA apaga
+-- ninguém do banco. Exige membro Administrador ativo da empresa:
+-- aparelho novo sem login não consegue importar nem se apropriar.
+create or replace function public.bebidas_importar_usuarios_senha(p_usuarios jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  m public.bebidas_membros;
+  item jsonb;
+  validos jsonb;
+  atuais jsonb;
+  mesclados jsonb;
+  importados integer := 0;
+  ignorados integer := 0;
+  total integer;
+begin
+  m := public.bebidas_meu_membro();
+  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
+    raise exception 'Só o Administrador envia os usuários com senha para o banco.';
+  end if;
+  if jsonb_typeof(p_usuarios) <> 'array'
+     or jsonb_array_length(p_usuarios) = 0
+     or jsonb_array_length(p_usuarios) > 200 then
+    raise exception 'Lista de usuários inválida.';
+  end if;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into validos
+  from jsonb_array_elements(p_usuarios) u
+  where coalesce(u->>'id', '') <> ''
+    and coalesce(trim(u->>'nome'), '') <> ''
+    and coalesce(u->>'sal', '') <> ''
+    and lower(coalesce(u->>'hash', '')) ~ '^(sha256:)?[0-9a-f]{64}$';
+  ignorados := jsonb_array_length(p_usuarios) - jsonb_array_length(validos);
+  if not exists (
+    select 1 from jsonb_array_elements(validos) u
+    where u->>'papel' = 'admin'
+      and coalesce((u->>'ativo')::boolean, true)
+  ) then
+    raise exception 'A lista precisa ter pelo menos um Administrador ativo com senha.';
+  end if;
+  for item in select * from jsonb_array_elements(validos) loop
+    update public.bebidas_usuarios_senha
+      set nome = trim(item->>'nome'),
+          nome_norm = public.bebidas_nome_norm(item->>'nome'),
+          papel = case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+                       then item->>'papel' else 'garcom' end,
+          ativo = coalesce((item->>'ativo')::boolean, true),
+          sal = item->>'sal', hash = lower(item->>'hash'),
+          atualizado_em = now()
+      where empresa_id = m.empresa_id and id = item->>'id';
+    if not found then
+      update public.bebidas_usuarios_senha
+        set nome = trim(item->>'nome'),
+            papel = case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+                         then item->>'papel' else 'garcom' end,
+            ativo = coalesce((item->>'ativo')::boolean, true),
+            sal = item->>'sal', hash = lower(item->>'hash'),
+            atualizado_em = now()
+        where empresa_id = m.empresa_id
+          and nome_norm = public.bebidas_nome_norm(item->>'nome');
+    end if;
+    if not found then
+      insert into public.bebidas_usuarios_senha
+        (empresa_id, id, nome, nome_norm, papel, ativo, sal, hash, atualizado_em)
+      values (m.empresa_id, item->>'id', trim(item->>'nome'),
+        public.bebidas_nome_norm(item->>'nome'),
+        case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+             then item->>'papel' else 'garcom' end,
+        coalesce((item->>'ativo')::boolean, true),
+        item->>'sal', lower(item->>'hash'), now());
+    end if;
+    importados := importados + 1;
+  end loop;
+  -- Espelha no estado da empresa sem apagar quem já estava lá, para o
+  -- aparelho novo já baixar o cadastro ao entrar com usuário e senha.
+  select coalesce(data->'usuariosLocais', '[]'::jsonb) into atuais
+  from public.bebidas_empresa_state where empresa_id = m.empresa_id;
+  atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
+  from jsonb_array_elements(atuais) u
+  where not exists (
+    select 1 from jsonb_array_elements(validos) v
+    where v->>'id' = u->>'id'
+       or public.bebidas_nome_norm(v->>'nome') = public.bebidas_nome_norm(u->>'nome'));
+  mesclados := mesclados || validos;
+  insert into public.bebidas_empresa_state (empresa_id, data, updated_at)
+  values (m.empresa_id, jsonb_build_object('usuariosLocais', mesclados), now())
+  on conflict (empresa_id) do update
+    set data = jsonb_set(coalesce(public.bebidas_empresa_state.data, '{}'::jsonb),
+                         '{usuariosLocais}', mesclados),
+        updated_at = now();
+  select count(*) into total from public.bebidas_usuarios_senha
+  where empresa_id = m.empresa_id;
+  return jsonb_build_object('ok', true, 'importados', importados,
+    'ignorados', ignorados, 'total', total);
+end;
 $$;
 
 revoke all on function public.bebidas_nome_norm(text) from public, anon, authenticated;
@@ -1086,14 +1193,15 @@ revoke all on function public.bebidas_ler_estado_token(text) from public;
 revoke all on function public.bebidas_gravar_estado_token(text, jsonb) from public;
 revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text) from public;
 revoke all on function public.bebidas_sair_usuario(text) from public;
+revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
 grant execute on function public.bebidas_trocar_minha_senha(text, text, text, text) to anon, authenticated;
 grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
+grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
 
-notify pgrst, 'reload schema';
-`;
+notify pgrst, 'reload schema';`;
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -1636,18 +1744,57 @@ async function gravarRemoto() {
   if (error) throw error;
 }
 
+
+/* Bootstrap dos usuários com senha (24/12/2026): a migração rodou com
+   a tabela de usuários vazia porque o estado sincronizado ainda não
+   tinha a lista. Quem tem os usuários é o aparelho do Administrador;
+   com a sessão antiga do dono ainda ativa aqui, ele sobe o cadastro
+   (sal/hash/papel) para o banco ao verificar/sincronizar, sem apagar
+   ninguém. Depois disso, aparelho novo entra só com usuário e senha. */
+const CHAVE_USUARIOS_IMPORTADOS = 'distribuidora-bebidas-usuarios-importados-v1';
+function usuariosImportadosParaBanco() {
+  if (!(estado.usuariosLocais || []).length) return true;
+  try { return localStorage.getItem(CHAVE_USUARIOS_IMPORTADOS) === assinaturaUsuariosAtual(); }
+  catch (e) { return false; }
+}
+let importandoUsuarios = false;
+async function importarUsuariosLocaisParaBanco() {
+  if (!supabaseClient || !usuario || tokenSenha) return { ok: false, motivo: 'sem-sessao-admin' };
+  if (sessaoLocal && sessaoLocal.papel !== 'admin') return { ok: false, motivo: 'sem-sessao-admin' };
+  if (acesso.modo === 'equipe' && (acesso.papel !== 'admin' || acesso.status !== 'ativo')) {
+    return { ok: false, motivo: 'sem-sessao-admin' };
+  }
+  const lista = (estado.usuariosLocais || []).filter(u =>
+    u && u.id && String(u.nome || '').trim() && u.sal && u.hash);
+  if (!lista.length) return { ok: false, motivo: 'sem-usuarios' };
+  if (importandoUsuarios) return { ok: false, motivo: 'em-andamento' };
+  importandoUsuarios = true;
+  try {
+    const { data, error } = await supabaseClient.rpc('bebidas_importar_usuarios_senha',
+      { p_usuarios: lista });
+    if (error) throw error;
+    loginSenhaDisponivel = true;
+    try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
+    return { ok: true, ...(data || {}) };
+  } finally { importandoUsuarios = false; }
+}
+
 async function sincronizar(motivo) {
-  if (!supabaseClient || !temSincronizacao()) { atualizarTopo(); return; }
-  if (!tokenSenha && acesso.modo === 'sem-empresa') { atualizarTopo(); return; }
-  if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
-  if (sincronizandoAgora) { syncDeNovo = true; return; }
-  if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return; }
+  if (!supabaseClient || !temSincronizacao()) { atualizarTopo(); return false; }
+  if (!tokenSenha && acesso.modo === 'sem-empresa') { atualizarTopo(); return false; }
+  if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
+  if (sincronizandoAgora) { syncDeNovo = true; return false; }
+  if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return false; }
+  /* Usuários deste aparelho ainda não estão no banco: força o envio
+     neste ciclo (login, volta, periódico ou Verificar). */
+  if (!tokenSenha && usuario && (estado.usuariosLocais || []).length &&
+      !usuariosImportadosParaBanco()) pendenteSync = true;
   sincronizandoAgora = true;
   syncStatus = 'sincronizando'; atualizarTopo();
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
     if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta')) await carregarAcessoLeve();
-    if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
+    if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
     const remoto = await lerRemoto();
     let mudouLocal = false;
     const assinaturaRemota = remoto
@@ -1694,6 +1841,18 @@ async function sincronizar(motivo) {
       await gravarRemoto();
       pendenteSync = false;
       gravouAgora = true;
+      /* Estado subiu; agora o cadastro de usuários vai para a tabela
+         do login usuário+senha (upsert, sem apagar ninguém). Se a
+         função ainda não existe no banco, o erro aparece e a tela de
+         Configurações mostra o código atualizado para rodar uma vez. */
+      if (!tokenSenha && usuario && (estado.usuariosLocais || []).length &&
+          !usuariosImportadosParaBanco()) {
+        const imp = await importarUsuariosLocaisParaBanco();
+        if (!imp.ok && imp.motivo !== 'em-andamento') {
+          throw new Error('Os usuários com senha ainda não subiram para o banco (' +
+            imp.motivo + '). Eles continuam salvos neste aparelho.');
+        }
+      }
     }
     /* Confirma relendo a nuvem: só marca usuários como sincronizados
        se a seção gravada for exatamente a deste aparelho. */
@@ -1725,22 +1884,25 @@ async function sincronizar(motivo) {
         ' usuário(s) com senha valendo neste aparelho.');
     }
     if (mudouLocal) renderizarTudo();
+    return true;
   } catch (e) {
     if (tokenSenha && /sessão inválida|sessao invalida/i.test(String((e && e.message) || ''))) {
       guardarTokenSenha(null);
       syncStatus = 'erro';
       toast('⚠️ Sua sessão venceu. Faça logoff e entre de novo com usuário e senha para sincronizar.');
       atualizarTopo();
-      return;
+      return false;
     }
+    if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
     syncStatus = !navigator.onLine ? 'offline' : 'erro';
     pendenteSync = true; gravarSyncLocal();
     const msg = String((e && e.message) || '');
     if (motivo !== 'periodico' &&
         (/não pode alterar|só de consulta|Sem acesso/i.test(msg) ||
-         !usuariosSincronizados())) {
+         !usuariosSincronizados() || !usuariosImportadosParaBanco())) {
       toast('⚠️ ' + (msg || 'Não sincronizou. Salvo neste aparelho; confira a internet e tente de novo.'));
     }
+    return false;
   } finally {
     sincronizandoAgora = false;
     atualizarTopo();
@@ -4099,15 +4261,39 @@ function ligarUsuarios() {
   if (verificarMigracao) verificarMigracao.onclick = async () => {
     verificarMigracao.disabled = true; verificarMigracao.textContent = 'Verificando…';
     try {
+      if (!supabaseClient || !navigator.onLine) {
+        throw new Error('Sem internet agora. Conecte e toque em verificar de novo.');
+      }
       const { error } = await supabaseClient.rpc('bebidas_login_usuario',
         { p_nome: '__verificar__', p_senha: '__verificar__' });
       if (error) throw error;
       loginSenhaDisponivel = true;
-      toast('✅ Pronto! Agora é só entrar com usuário e senha em qualquer aparelho: sincroniza sozinho.');
+      if (tokenSenha) {
+        pendenteSync = true; gravarSyncLocal();
+        await sincronizar('verificar');
+        toast('✅ Pronto! Sincronização automática funcionando: entre com usuário e senha em qualquer aparelho.');
+      } else if ((estado.usuariosLocais || []).length && usuario) {
+        /* Sobe o estado e importa os usuários deste aparelho para a
+           tabela do login (sem apagar ninguém). */
+        pendenteSync = true; gravarSyncLocal();
+        await sincronizar('verificar');
+        const imp = await importarUsuariosLocaisParaBanco();
+        if (!imp.ok) {
+          throw new Error('Não consegui enviar os usuários deste aparelho (' + imp.motivo +
+            '). Eles continuam salvos aqui; tente de novo com internet.');
+        }
+        toast('✅ ' + (imp.importados || (estado.usuariosLocais || []).length) +
+          ' usuário(s) enviados para o banco. Faça logoff e entre com usuário e senha; ' +
+          'em outro aparelho também já entra direto.');
+      } else if (!(estado.usuariosLocais || []).length) {
+        toast('⚠️ Ainda não há usuário com senha neste aparelho. Cadastre o seu Administrador em Usuários com senha e toque em verificar de novo.');
+      } else {
+        toast('⚠️ O login novo existe no banco, mas neste aparelho não achei a sessão antiga do Administrador para enviar os usuários. Os usuários continuam salvos aqui.');
+      }
     } catch (e) {
       if (erroMigracaoPendente(e)) {
         loginSenhaDisponivel = false;
-        toast('Ainda não encontrei o login novo no banco. Confira se rodou o código no projeto distribuidora-bebidas.');
+        toast('Falta rodar o código atualizado uma vez: toque em Copiar código, cole no SQL Editor do projeto distribuidora-bebidas, Run, e volte aqui em verificar.');
       } else {
         toast('Não consegui verificar agora: ' + ((e && e.message) || e));
       }
@@ -4157,15 +4343,19 @@ function renderConfig() {
              ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.'
              : !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.'
              : '☁️ Salvando…'}</p>`
-        : loginSenhaDisponivel === false
-        ? `<p class="alertaEstoqueFaixa">⚠️ <strong>Falta 1 passo único no banco</strong> para a
-           sincronização automática valer em aparelho novo. Enquanto isso, o sistema continua
-           funcionando como estava neste aparelho, sem perder nada.</p>
+        : loginSenhaDisponivel === false || ((estado.usuariosLocais || []).length && !usuariosImportadosParaBanco())
+        ? `<p class="alertaEstoqueFaixa">⚠️ <strong>${loginSenhaDisponivel === false
+             ? 'Falta 1 passo único no banco'
+             : 'Enviar os usuários deste aparelho para o banco'}</strong> para a
+           sincronização automática valer em aparelho novo. Toque em <strong>verificar</strong>:
+           os usuários cadastrados aqui sobem para o banco, sem apagar ninguém. Se ele pedir o
+           código, copie, rode uma vez no Supabase e volte em verificar. Enquanto isso, o sistema
+           continua funcionando como estava neste aparelho, sem perder nada.</p>
            <ol class="passosEquipe">
              <li>Toque em <strong>Copiar código</strong> abaixo.</li>
              <li>Abra o Supabase, projeto <strong>distribuidora-bebidas</strong> (o separado do CRM).</li>
              <li>Menu <strong>SQL Editor → New query</strong>, cole o código e toque em <strong>Run</strong>.</li>
-             <li>Volte aqui e toque em <strong>Já rodei, verificar</strong>. Depois é só entrar com
+             <li>Volte aqui e toque em <strong>Já rodei, verificar</strong> (isso também envia os usuários deste aparelho). Depois é só entrar com
              usuário e senha em qualquer aparelho.</li>
            </ol>
            <div class="linha-flex">
