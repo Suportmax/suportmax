@@ -277,6 +277,10 @@ teste('venda avulsa (levar) e unidade+caixa do mesmo produto (24/12)', () => {
     'card tem + Unidade e + Caixa separados');
   assert.ok(html.includes('data-aba="avulsa">Venda avulsa</button>'), 'aba Venda avulsa no topo, nome inteiro');
   assert.ok(!html.includes('>Avulsa</button>'), 'sem aba só Avulsa');
+  assert.ok(app.includes('limparAvulsaBarra') && app.includes('🧹 Limpar venda avulsa'),
+    'botão Limpar grande na barra fixa e na conta da venda avulsa');
+  assert.ok(app.includes("confirmar('Limpar venda avulsa?'"),
+    'limpar pede confirmação e só apaga a venda em andamento');
 });
 
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');

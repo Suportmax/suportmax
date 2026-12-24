@@ -2483,12 +2483,13 @@ function trocarNomeConta(conta, rotulo, aoMudar) {
 
 /* Barra fixa de fechamento (celular): total + itens + botão, sempre visível.
    Tocar no total abre a conta em modal, sem perder o lugar na grade. */
-function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo, rotuloConta) {
+function htmlBarraConta(total, qtdItens, rotuloBotao, idBotao, idResumo, rotuloConta, idLimpar) {
   const fecha = pode('fechar');
   return `<div class="barraFinalizar">
     <button class="barraTotal" id="${idResumo}" aria-label="Ver a conta lançada">
       <small>${rotuloConta ? esc(rotuloConta) + ' · ' : ''}${qtdItens} item(ns) · ver conta ›</small><strong>${reais(total)}</strong>
     </button>
+    ${idLimpar ? `<button class="btn perigo barraLimpar" id="${idLimpar}" ${qtdItens ? '' : 'disabled'}>🧹 Limpar</button>` : ''}
     <button class="btn verdeBtn" id="${idBotao}" ${qtdItens && fecha ? '' : 'disabled'}>${fecha ? rotuloBotao : '🧾 Chamar o caixa'}</button>
   </div>`;
 }
@@ -2765,10 +2766,10 @@ function renderAvulsa() {
         <div id="itensAvulsa">${htmlItens(itens, 'avulsa')}</div>
         <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
         <button class="btn verdeBtn bloco" id="finalizarAvulsa" ${itens.length ? '' : 'disabled'}>💰 Fechar venda avulsa</button>
-        ${itens.length ? '<button class="btn perigo bloco" id="limparAvulsa" style="margin-top:8px">🧹 Limpar itens</button>' : ''}
+        <button class="btn perigo bloco" id="limparAvulsa" style="margin-top:8px" ${itens.length ? '' : 'disabled'}>🧹 Limpar venda avulsa</button>
       </div>
     </div>
-    ${htmlBarraConta(conta.total, qtdItens, '💰 Fechar venda avulsa', 'finalizarAvulsaBarra', 'resumoAvulsaBarra', 'Venda avulsa (levar)')}`;
+    ${htmlBarraConta(conta.total, qtdItens, '💰 Fechar venda avulsa', 'finalizarAvulsaBarra', 'resumoAvulsaBarra', 'Venda avulsa (levar)', 'limparAvulsaBarra')}`;
   const busca = document.getElementById('buscaAvulsa');
   const atualizarGrade = () => {
     document.getElementById('gradeAvulsa').innerHTML = htmlGradeProdutos(buscaAvulsa, 'avulsa', categoriaAvulsa, itensAvulsa);
@@ -2796,12 +2797,16 @@ function renderAvulsa() {
     const box = document.getElementById('contaAvulsaBox');
     if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  const limpar = document.getElementById('limparAvulsa');
-  if (limpar) limpar.onclick = async () => {
-    if (await confirmar('Limpar venda avulsa?', 'Tirar todos os itens lançados nesta venda avulsa? Nenhuma venda foi registrada ainda.', 'Limpar itens')) {
+  const limparVendaAvulsa = async () => {
+    if (!itensAvulsa.length) return;
+    if (await confirmar('Limpar venda avulsa?', 'Apagar todos os itens lançados nesta venda avulsa? Venda já fechada, mesa e balcão não são tocados.', 'Limpar venda avulsa')) {
       itensAvulsa = []; guardarItensAvulsa(); renderAvulsa();
     }
   };
+  const limpar = document.getElementById('limparAvulsa');
+  if (limpar) limpar.onclick = limparVendaAvulsa;
+  const limparBarra = document.getElementById('limparAvulsaBarra');
+  if (limparBarra) limparBarra.onclick = limparVendaAvulsa;
   ligarAlternarVisao(el, atualizarGrade);
 }
 
