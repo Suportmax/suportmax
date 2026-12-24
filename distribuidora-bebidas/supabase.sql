@@ -759,9 +759,49 @@ notify pgrst, 'reload schema';
 -- para sempre depois do primeiro cadastro.
 -- pgcrypto fica em "extensions": função com digest() usa
 -- search_path = public, extensions.
+-- Erro real seguinte: relation public.bebidas_estado does not exist
+-- dentro de bebidas_usuarios_estado (funcao legada no banco). A tabela
+-- real e bebidas_empresa_state (data/state, variante com dados): ela e
+-- criada se faltar, data/state/dados sao espelhados e toda funcao
+-- legada que referencia bebidas_estado cai antes de qualquer conversao.
 
 create extension if not exists pgcrypto;
 set search_path = public, extensions;
+
+-- 0) Tabela real do estado, criada se faltar (nunca bebidas_estado).
+create table if not exists public.bebidas_empresa_state (
+  empresa_id uuid,
+  data jsonb default '{}'::jsonb,
+  state jsonb default '{}'::jsonb,
+  dados jsonb default '{}'::jsonb,
+  rev bigint default 0,
+  updated_at timestamptz default now(),
+  atualizado_em timestamptz default now(),
+  updated_by uuid,
+  atualizado_por uuid
+);
+
+-- Funcoes legadas que leem/gravam na tabela inexistente bebidas_estado
+-- (ex.: bebidas_usuarios_estado) caem ja: nao sao chamadas pelo app e
+-- quebram a migracao ao serem validadas/recriadas. So funcoes caem.
+do $drop_legado_estado$
+declare f record;
+begin
+  for f in select p.oid::regprocedure as assinatura,
+                  pg_get_functiondef(p.oid) as definicao
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.prokind = 'f'
+  loop
+    if f.assinatura::text like 'bebidas_usuarios_estado(%'
+       or f.definicao ~* '(from|join|into|update)[[:space:]]+(public\.)?bebidas_estado([^_a-z]|$)'
+       or f.definicao ~* 'public\.bebidas_estado([^_a-z]|$)' then
+      begin
+        execute 'drop function if exists ' || f.assinatura || ' cascade';
+      exception when others then null;
+      end;
+    end if;
+  end loop;
+end $drop_legado_estado$;
 
 -- 1) Derruba TODAS as FKs antigas de QUALQUER tabela bebidas_* de
 -- login/state (conrelid OU confrelid) ANTES de converter tipos.
@@ -885,9 +925,12 @@ create table if not exists public.bebidas_empresa_state (
   empresa_id uuid,
   data jsonb default '{}'::jsonb,
   state jsonb default '{}'::jsonb,
+  dados jsonb default '{}'::jsonb,
   rev bigint default 0,
   updated_at timestamptz default now(),
-  atualizado_em timestamptz default now()
+  atualizado_em timestamptz default now(),
+  updated_by uuid,
+  atualizado_por uuid
 );
 
 -- Normaliza TODAS as variantes já vistas no banco (24/12): tabela
@@ -935,7 +978,10 @@ declare
     ['bebidas_empresa_state','state','jsonb default ''{}''::jsonb'],
     ['bebidas_empresa_state','rev','bigint default 0'],
     ['bebidas_empresa_state','updated_at','timestamptz default now()'],
-    ['bebidas_empresa_state','atualizado_em','timestamptz default now()']
+    ['bebidas_empresa_state','atualizado_em','timestamptz default now()'],
+    ['bebidas_empresa_state','dados','jsonb default ''{}''::jsonb'],
+    ['bebidas_empresa_state','updated_by','uuid'],
+    ['bebidas_empresa_state','atualizado_por','uuid']
   ];
   i integer;
 begin
@@ -977,6 +1023,16 @@ begin
     end if;
   end loop;
 end $variantes$;
+
+-- Espelha data/state/dados: variante antiga gravava so numa das tres;
+-- '{}' nao pode esconder o conteudo real das outras.
+update public.bebidas_empresa_state set
+  data = coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb),
+                  nullif(dados, '{}'::jsonb), '{}'::jsonb),
+  state = coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb),
+                   nullif(dados, '{}'::jsonb), '{}'::jsonb),
+  dados = coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb),
+                   nullif(dados, '{}'::jsonb), '{}'::jsonb);
 
 alter table public.bebidas_usuarios_senha enable row level security;
 alter table public.bebidas_sessoes_senha enable row level security;
@@ -1091,8 +1147,8 @@ select distinct on (public.bebidas_uuid_seguro(s.empresa_id::text),
        coalesce(u->>'sal', ''), coalesce(u->>'hash', ''), now()
 from public.bebidas_empresa_state s
 cross join lateral jsonb_array_elements(
-  case when jsonb_typeof(coalesce(s.data, s.state)->'usuariosLocais') = 'array'
-       then coalesce(s.data, s.state)->'usuariosLocais' else '[]'::jsonb end) u
+  case when jsonb_typeof(coalesce(nullif(s.data, '{}'::jsonb), nullif(s.state, '{}'::jsonb), nullif(s.dados, '{}'::jsonb), '{}'::jsonb)->'usuariosLocais') = 'array'
+       then coalesce(nullif(s.data, '{}'::jsonb), nullif(s.state, '{}'::jsonb), nullif(s.dados, '{}'::jsonb), '{}'::jsonb)->'usuariosLocais' else '[]'::jsonb end) u
 where coalesce(trim(u->>'nome'), '') <> ''
   and coalesce(u->>'sal', '') <> '' and coalesce(u->>'hash', '') <> ''
   and public.bebidas_uuid_seguro(s.empresa_id::text) is not null
@@ -1213,7 +1269,7 @@ begin
    where token_hash = encode(digest(coalesce(p_token,''), 'sha256'), 'hex');
   select * into s from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   return jsonb_build_object(
-    'data', coalesce(s.data, s.state, '{}'::jsonb),
+    'data', coalesce(nullif(s.data, '{}'::jsonb), nullif(s.state, '{}'::jsonb), nullif(s.dados, '{}'::jsonb), '{}'::jsonb),
     'updated_at', coalesce(s.updated_at, s.atualizado_em),
     'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
 end;
@@ -1234,7 +1290,7 @@ begin
   if u.papel = 'consulta' then
     raise exception 'Seu acesso é só de consulta (relatório).';
   end if;
-  select coalesce(data, state) into atual
+  select coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb)) into atual
     from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   atual := coalesce(atual, '{}'::jsonb);
   if u.papel <> 'admin' and atual <> '{}'::jsonb then
@@ -1268,10 +1324,10 @@ begin
     end loop;
   end if;
   insert into public.bebidas_empresa_state
-    (empresa_id, data, state, updated_at, atualizado_em, rev)
-  values (public.bebidas_uuid_seguro(u.empresa_id::text), p_data, p_data, agora, agora, 1)
+    (empresa_id, data, state, dados, updated_at, atualizado_em, rev)
+  values (public.bebidas_uuid_seguro(u.empresa_id::text), p_data, p_data, p_data, agora, agora, 1)
   on conflict (empresa_id) do update
-    set data = excluded.data, state = excluded.state,
+    set data = excluded.data, state = excluded.state, dados = excluded.dados,
         updated_at = agora, atualizado_em = agora,
         rev = coalesce(public.bebidas_empresa_state.rev, 0) + 1;
   -- Cadastro acompanha o Admin (por nome_norm; id uuid fica o do banco).
@@ -1324,7 +1380,7 @@ begin
   update public.bebidas_usuarios_senha
     set senha_sal = p_sal, senha_hash = p_hash, atualizado_em = now()
     where id::text = u.id::text;
-  select coalesce(data, state) into atual
+  select coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb)) into atual
     from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   if atual is not null and jsonb_typeof(atual->'usuariosLocais') = 'array' then
     select coalesce(jsonb_agg(
@@ -1336,6 +1392,7 @@ begin
     update public.bebidas_empresa_state
       set data = jsonb_set(atual, '{usuariosLocais}', novos),
           state = jsonb_set(atual, '{usuariosLocais}', novos),
+          dados = jsonb_set(atual, '{usuariosLocais}', novos),
           updated_at = now(), atualizado_em = now()
       where empresa_id::text = u.empresa_id::text;
   end if;
@@ -1399,7 +1456,7 @@ begin
           atualizado_em = now();
     importados := importados + 1;
   end loop;
-  select coalesce(coalesce(data, state)->'usuariosLocais', '[]'::jsonb) into atuais
+  select coalesce(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb)->'usuariosLocais', '[]'::jsonb) into atuais
   from public.bebidas_empresa_state where empresa_id::text = m.empresa_id::text;
   atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
   select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
@@ -1409,8 +1466,9 @@ begin
         = public.bebidas_nome_norm(u->>'nome'));
   mesclados := mesclados || validos;
   update public.bebidas_empresa_state
-    set data = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
-        state = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
+    set data = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
+        state = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
+        dados = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
     where empresa_id::text = m.empresa_id::text;
   select count(*) into total from public.bebidas_usuarios_senha
@@ -1483,7 +1541,7 @@ begin
       item->>'sal', lower(item->>'hash'), now());
     importados := importados + 1;
   end loop;
-  select coalesce(coalesce(data, state)->'usuariosLocais', '[]'::jsonb) into atuais
+  select coalesce(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb)->'usuariosLocais', '[]'::jsonb) into atuais
   from public.bebidas_empresa_state where empresa_id::text = v_empresa::text;
   atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
   select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
@@ -1493,8 +1551,9 @@ begin
         = public.bebidas_nome_norm(u->>'nome'));
   mesclados := mesclados || validos;
   update public.bebidas_empresa_state
-    set data = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
-        state = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
+    set data = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
+        state = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
+        dados = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
     where empresa_id::text = v_empresa::text;
   return jsonb_build_object('ok', true, 'bootstrap', true,

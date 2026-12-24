@@ -552,3 +552,25 @@ teste('migracao derruba FK antiga antes de converter uuid->text (24/12 noite)', 
   assert.ok(sql.includes("['bebidas_empresa_state','empresa_id','uuid']"),
     'state fica uuid: caminho do dono compara uuid com uuid');
 });
+
+teste('migracao sem bebidas_estado: empresa_state data/state/dados (24/12 noite)', () => {
+  const sql = ler('migracao-login-usuario-senha.sql');
+  // Erro real: relation public.bebidas_estado does not exist em
+  // bebidas_usuarios_estado (funcao legada no banco).
+  assert.ok(sql.includes('create table if not exists public.bebidas_empresa_state'),
+    'empresa_state criada se faltar, antes de qualquer funcao');
+  assert.ok(sql.indexOf('create table if not exists public.bebidas_empresa_state') <
+    sql.indexOf('do $fk_antigas$'), 'empresa_state existe desde o inicio');
+  assert.ok(sql.includes('bebidas_usuarios_estado(') &&
+    sql.includes('drop_legado_estado'),
+    'funcao legada que referencia bebidas_estado cai na migracao');
+  assert.ok(!/(from|join|into|update)\s+(public\.)?bebidas_estado([^_a-z]|$)/m
+    .test(sql.split('\n').filter(l => !l.includes('definicao')).join('\n')),
+    'nenhuma referencia direta a tabela bebidas_estado');
+  assert.ok(sql.includes("['bebidas_empresa_state','dados'") &&
+    sql.includes("nullif(dados, '{}'::jsonb)"),
+    'variante com dados tolerada e espelhada em data/state');
+  assert.ok(sql.includes('dados = excluded.dados') &&
+    sql.includes("dados = jsonb_set(atual, '{usuariosLocais}', novos)"),
+    'gravacao espelha data, state e dados');
+});
