@@ -542,6 +542,13 @@ teste('migracao derruba FK antiga antes de converter uuid->text (24/12 noite)', 
     sql.includes("['bebidas_sessoes_senha','usuario_id']") &&
     sql.includes("data_type='uuid'"),
     'converte empresa_id/id/usuario_id que ainda forem uuid');
+
+  assert.ok(sql.includes("rel.relname like 'bebidas!_%' escape '!'") &&
+    sql.includes("ref.relname like 'bebidas!_%' escape '!'") &&
+    sql.includes('con.conrelid') && sql.includes('con.confrelid'),
+    'TODAS FKs bebidas_* dos dois lados caem, sem lista fechada');
+  assert.ok(sql.includes('bebidas_sessoes_senha_usuario_id_fkey'),
+    'regressao da FK que travou a conversao');
   assert.ok(sql.includes("['bebidas_empresa_state','empresa_id','uuid']"),
     'state fica uuid: caminho do dono compara uuid com uuid');
 });

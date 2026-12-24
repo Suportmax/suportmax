@@ -769,9 +769,9 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 -- inventada: é descoberta do bebidas_empresa_state existente.
 -- Variante antiga com usuario_id/empresa_id em text: comparacoes e
 -- retornos usam ::text e bebidas_uuid_seguro (nullif/uuid valido).
--- FK antiga (bebidas_usuarios_senha_empresa_id_fkey) travava a
--- conversao empresa_id uuid->text: as FKs das tabelas de login sao
--- derrubadas ANTES de converter (so constraints, nenhum dado apagado),
+-- FKs antigas (empresa_id_fkey, sessoes_senha_usuario_id_fkey)
+-- travavam a conversao uuid->text: TODAS as FKs de qualquer tabela
+-- bebidas_* (conrelid ou confrelid) caem ANTES de converter,
 -- empresa_id/id/usuario_id viram text e FK nao e recriada.
 -- Bootstrap: só com tabela de usuários vazia, uma única empresa no
 -- state, Administrador ativo na lista e senha dele conferindo; fecha
@@ -782,33 +782,30 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 create extension if not exists pgcrypto;
 set search_path = public, extensions;
 
--- 1) Derruba FKs antigas das tabelas de login envolvidas (e de quem
--- referencia elas) ANTES de converter tipos: a FK
--- bebidas_usuarios_senha_empresa_id_fkey e incompativel com
--- empresa_id uuid->text. So constraints caem, nenhum dado e apagado,
--- e nenhuma FK e recriada depois (nao travar de novo).
+-- 1) Derruba TODAS as FKs antigas de QUALQUER tabela bebidas_* de
+-- login/state (conrelid OU confrelid) ANTES de converter tipos.
+-- Erros reais: bebidas_usuarios_senha_empresa_id_fkey e
+-- bebidas_sessoes_senha_usuario_id_fkey referenciando
+-- bebidas_usuarios_senha(usuario_id) travaram a conversao uuid->text.
+-- Lista fechada nao basta: variante antiga pode ter FK em tabela
+-- bebidas_* fora da lista. So constraints caem, nenhum dado e
+-- apagado, e nenhuma FK e recriada depois (nao travar de novo).
 do $fk_antigas$
 declare c record;
 begin
   for c in
-    select con.conname, rel.relname as tabela
+    select con.conname, rel.relname as tabela, ns.nspname as esquema
     from pg_constraint con
     join pg_class rel on rel.oid = con.conrelid
     join pg_namespace ns on ns.oid = rel.relnamespace
-    where ns.nspname = 'public'
-      and con.contype = 'f'
-      and (rel.relname in ('bebidas_usuarios_senha','bebidas_sessoes_senha',
-                           'bebidas_sessoes','bebidas_login_tentativas')
-           or exists (select 1 from pg_class ref
-                      join pg_namespace rns on rns.oid = ref.relnamespace
-                      where ref.oid = con.confrelid
-                        and rns.nspname = 'public'
-                        and ref.relname in ('bebidas_usuarios_senha',
-                          'bebidas_sessoes_senha','bebidas_sessoes',
-                          'bebidas_login_tentativas')))
+    left join pg_class ref on ref.oid = con.confrelid
+    left join pg_namespace rns on rns.oid = ref.relnamespace
+    where con.contype = 'f'
+      and ((ns.nspname = 'public' and rel.relname like 'bebidas!_%' escape '!')
+           or (rns.nspname = 'public' and ref.relname like 'bebidas!_%' escape '!'))
   loop
-    execute format('alter table public.%I drop constraint if exists %I',
-                   c.tabela, c.conname);
+    execute format('alter table %I.%I drop constraint if exists %I',
+                   c.esquema, c.tabela, c.conname);
   end loop;
 end $fk_antigas$;
 
