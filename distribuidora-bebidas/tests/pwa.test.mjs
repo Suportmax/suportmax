@@ -503,3 +503,24 @@ teste('migracao tolera bebidas_sessoes antiga com token sem token_hash', () => {
   assert.ok(sql.includes('set search_path = public, extensions;'),
     'digest do pgcrypto em extensions nao quebra a normalizacao');
 });
+
+teste('migracao tolera usuario_id/empresa_id text vs uuid (sessao_valida)', () => {
+  const sql = ler('migracao-login-usuario-senha.sql');
+  assert.ok(sql.includes('bebidas_uuid_seguro') &&
+    sql.includes("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}"),
+    'cast seguro text->uuid, invalido vira null');
+  assert.ok(sql.includes("'bebidas_sessao_valida'") &&
+    sql.includes('drop function if exists'),
+    'remove sobrecargas antigas com retorno divergente');
+  assert.ok(sql.includes('returns table (usuario_id text, empresa_id text'),
+    'sessao_valida retorna text, casa uuid ou text');
+  assert.ok(sql.includes('u.id::text = s.usuario_id::text') &&
+    sql.includes('empresa_id::text = u.empresa_id::text') &&
+    sql.includes('empresa_id::text = v_empresa::text'),
+    'comparacoes de id sempre ::text dos dois lados');
+  assert.ok(!/empresa_id = (u\.|m\.|v_empresa)/.test(sql) &&
+    !/u\.id = s\.usuario_id/.test(sql),
+    'nenhuma comparacao uuid = text sobrando');
+  assert.ok(sql.includes('length(token) > 0'),
+    'update token_hash sem aspas quebradas');
+});

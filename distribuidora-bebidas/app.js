@@ -767,6 +767,8 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 -- é uuid gerado pelo banco e o casamento é por nome_norm (coluna nova);
 -- sal/hash do app vão para senha_sal/senha_hash. A empresa NÃO é
 -- inventada: é descoberta do bebidas_empresa_state existente.
+-- Variante antiga com usuario_id/empresa_id em text: comparacoes e
+-- retornos usam ::text e bebidas_uuid_seguro (nullif/uuid valido).
 -- Bootstrap: só com tabela de usuários vazia, uma única empresa no
 -- state, Administrador ativo na lista e senha dele conferindo; fecha
 -- para sempre depois do primeiro cadastro.
@@ -899,7 +901,7 @@ begin
                where table_schema='public' and table_name=t and column_name='token_hash') then
       execute format(
         'update public.%I set token_hash = encode(digest(token, ''sha256''), ''hex'') '
-        'where token_hash is null and coalesce(token, ) <> ', t);
+        'where token_hash is null and token is not null and length(token) > 0', t);
     end if;
   end loop;
 end $variantes$;
@@ -958,14 +960,47 @@ begin
   end;
 end $idx$;
 
+-- Cast seguro text->uuid: variante antiga guarda id em text; valor que
+-- nao e uuid valido vira null em vez de quebrar a migracao inteira
+-- (return type mismatch / operator does not exist: uuid = text).
+create or replace function public.bebidas_uuid_seguro(p_valor text)
+returns uuid language sql immutable set search_path = public, extensions as $$
+  select case when trim(coalesce(p_valor, '')) ~
+      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    then trim(p_valor)::uuid else null end;
+$$;
+
+-- Remove TODAS as sobrecargas antigas das funcoes recriadas abaixo
+-- (incl. bebidas_sessao_valida da variante com usuario_id/empresa_id
+-- text retornando uuid): create or replace falha se o tipo de retorno
+-- mudou. So funcoes sao removidas, nenhum dado e apagado.
+do $drop_antigas$
+declare f record;
+begin
+  for f in select p.oid::regprocedure as assinatura
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public'
+             and p.proname in ('bebidas_sessao_valida','bebidas_empresa_unica',
+               'bebidas_usuario_do_token','bebidas_ler_estado_token',
+               'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
+               'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
+               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario')
+  loop
+    execute 'drop function if exists ' || f.assinatura || ' cascade';
+  end loop;
+end $drop_antigas$;
+
 -- Empresa real: descoberta do state existente, nunca inventada.
 create or replace function public.bebidas_empresa_unica()
 returns uuid language plpgsql stable security definer
 set search_path = public, extensions as $$
 declare v uuid; n integer;
 begin
-  select count(distinct empresa_id), (array_agg(distinct empresa_id))[1]
-    into n, v from public.bebidas_empresa_state where empresa_id is not null;
+  select count(distinct nullif(trim(empresa_id::text), '')),
+         public.bebidas_uuid_seguro(
+           (array_agg(distinct nullif(trim(empresa_id::text), '')))[1])
+    into n, v from public.bebidas_empresa_state
+    where nullif(trim(empresa_id::text), '') is not null;
   if n <> 1 then return null; end if;
   return v;
 end;
@@ -975,8 +1010,9 @@ $$;
 -- casando por nome_norm; id uuid é gerado pelo banco.
 insert into public.bebidas_usuarios_senha
   (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-select distinct on (s.empresa_id, public.bebidas_nome_norm(u->>'nome'))
-       s.empresa_id, trim(u->>'nome'), public.bebidas_nome_norm(u->>'nome'),
+select distinct on (public.bebidas_uuid_seguro(s.empresa_id::text),
+                    public.bebidas_nome_norm(u->>'nome'))
+       public.bebidas_uuid_seguro(s.empresa_id::text), trim(u->>'nome'), public.bebidas_nome_norm(u->>'nome'),
        case when u->>'papel' in ('admin','caixa','garcom','estoque','consulta')
             then u->>'papel' else 'garcom' end,
        coalesce((u->>'ativo')::boolean, true),
@@ -987,7 +1023,8 @@ cross join lateral jsonb_array_elements(
        then coalesce(s.data, s.state)->'usuariosLocais' else '[]'::jsonb end) u
 where coalesce(trim(u->>'nome'), '') <> ''
   and coalesce(u->>'sal', '') <> '' and coalesce(u->>'hash', '') <> ''
-order by s.empresa_id, public.bebidas_nome_norm(u->>'nome'),
+  and public.bebidas_uuid_seguro(s.empresa_id::text) is not null
+order by public.bebidas_uuid_seguro(s.empresa_id::text), public.bebidas_nome_norm(u->>'nome'),
          coalesce(u->>'atualizadoEm', '') desc
 on conflict (empresa_id, nome_norm) do update
   set nome = excluded.nome, papel = excluded.papel, ativo = excluded.ativo,
@@ -1056,7 +1093,8 @@ begin
   v_token := encode(gen_random_bytes(32), 'hex');
   insert into public.bebidas_sessoes_senha
     (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
-  values (u.empresa_id, u.id,
+  values (public.bebidas_uuid_seguro(u.empresa_id::text),
+          public.bebidas_uuid_seguro(u.id::text),
           encode(digest(v_token, 'sha256'), 'hex'),
           now() + interval '30 days', now());
   return jsonb_build_object('ok', true, 'token', v_token,
@@ -1070,7 +1108,21 @@ create or replace function public.bebidas_usuario_do_token(p_token text)
 returns public.bebidas_usuarios_senha
 language sql stable security definer set search_path = public, extensions as $$
   select u.* from public.bebidas_sessoes_senha s
-  join public.bebidas_usuarios_senha u on u.id = s.usuario_id
+  join public.bebidas_usuarios_senha u on u.id::text = s.usuario_id::text
+  where s.token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
+    and s.expira_em > now() and s.revogada_em is null
+    and coalesce(u.ativo, true)
+  limit 1;
+$$;
+
+-- Sessao valida com retornos em text: casa com coluna uuid OU text da
+-- variante antiga, sem return type mismatch.
+create or replace function public.bebidas_sessao_valida(p_token text)
+returns table (usuario_id text, empresa_id text, nome text, papel text)
+language sql stable security definer set search_path = public, extensions as $$
+  select u.id::text, u.empresa_id::text, u.nome, u.papel
+  from public.bebidas_sessoes_senha s
+  join public.bebidas_usuarios_senha u on u.id::text = s.usuario_id::text
   where s.token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
     and s.expira_em > now() and s.revogada_em is null
     and coalesce(u.ativo, true)
@@ -1087,7 +1139,7 @@ begin
   if u is null then raise exception 'Sessão inválida. Entre com usuário e senha de novo.'; end if;
   update public.bebidas_sessoes_senha set ultimo_uso_em = now()
    where token_hash = encode(digest(coalesce(p_token,''), 'sha256'), 'hex');
-  select * into s from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+  select * into s from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   return jsonb_build_object(
     'data', coalesce(s.data, s.state, '{}'::jsonb),
     'updated_at', coalesce(s.updated_at, s.atualizado_em),
@@ -1111,7 +1163,7 @@ begin
     raise exception 'Seu acesso é só de consulta (relatório).';
   end if;
   select coalesce(data, state) into atual
-    from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+    from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   atual := coalesce(atual, '{}'::jsonb);
   if u.papel <> 'admin' and atual <> '{}'::jsonb then
     permitidas := case u.papel
@@ -1145,7 +1197,7 @@ begin
   end if;
   insert into public.bebidas_empresa_state
     (empresa_id, data, state, updated_at, atualizado_em, rev)
-  values (u.empresa_id, p_data, p_data, agora, agora, 1)
+  values (public.bebidas_uuid_seguro(u.empresa_id::text), p_data, p_data, agora, agora, 1)
   on conflict (empresa_id) do update
     set data = excluded.data, state = excluded.state,
         updated_at = agora, atualizado_em = agora,
@@ -1160,7 +1212,7 @@ begin
          and coalesce(item->>'sal','') <> '' and coalesce(item->>'hash','') <> '' then
         insert into public.bebidas_usuarios_senha
           (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-        values (u.empresa_id, trim(item->>'nome'),
+        values (public.bebidas_uuid_seguro(u.empresa_id::text), trim(item->>'nome'),
           public.bebidas_nome_norm(item->>'nome'),
           case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
                then item->>'papel' else 'garcom' end,
@@ -1173,7 +1225,7 @@ begin
       end if;
     end loop;
     delete from public.bebidas_usuarios_senha x
-    where x.empresa_id = u.empresa_id
+    where x.empresa_id::text = u.empresa_id::text
       and not exists (
         select 1 from jsonb_array_elements(p_data->'usuariosLocais') y
         where public.bebidas_nome_norm(y->>'nome') = x.nome_norm);
@@ -1199,9 +1251,9 @@ begin
   end if;
   update public.bebidas_usuarios_senha
     set senha_sal = p_sal, senha_hash = p_hash, atualizado_em = now()
-    where id = u.id;
+    where id::text = u.id::text;
   select coalesce(data, state) into atual
-    from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+    from public.bebidas_empresa_state where empresa_id::text = u.empresa_id::text;
   if atual is not null and jsonb_typeof(atual->'usuariosLocais') = 'array' then
     select coalesce(jsonb_agg(
       case when public.bebidas_nome_norm(item->>'nome') = u.nome_norm
@@ -1213,7 +1265,7 @@ begin
       set data = jsonb_set(atual, '{usuariosLocais}', novos),
           state = jsonb_set(atual, '{usuariosLocais}', novos),
           updated_at = now(), atualizado_em = now()
-      where empresa_id = u.empresa_id;
+      where empresa_id::text = u.empresa_id::text;
   end if;
   return jsonb_build_object('ok', true);
 end;
@@ -1263,7 +1315,7 @@ begin
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
       (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-    values (m.empresa_id, trim(item->>'nome'),
+    values (public.bebidas_uuid_seguro(m.empresa_id::text), trim(item->>'nome'),
       public.bebidas_nome_norm(item->>'nome'),
       case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
            then item->>'papel' else 'garcom' end,
@@ -1276,7 +1328,7 @@ begin
     importados := importados + 1;
   end loop;
   select coalesce(coalesce(data, state)->'usuariosLocais', '[]'::jsonb) into atuais
-  from public.bebidas_empresa_state where empresa_id = m.empresa_id;
+  from public.bebidas_empresa_state where empresa_id::text = m.empresa_id::text;
   atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
   select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
   from jsonb_array_elements(atuais) u
@@ -1288,9 +1340,9 @@ begin
     set data = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
         state = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
-    where empresa_id = m.empresa_id;
+    where empresa_id::text = m.empresa_id::text;
   select count(*) into total from public.bebidas_usuarios_senha
-  where empresa_id = m.empresa_id;
+  where empresa_id::text = m.empresa_id::text;
   return jsonb_build_object('ok', true, 'importados', importados,
     'ignorados', ignorados, 'total', total);
 end;
@@ -1314,8 +1366,9 @@ begin
   if exists (select 1 from public.bebidas_usuarios_senha) then
     raise exception 'Bootstrap já feito: já existem usuários no banco. Entre com usuário e senha.';
   end if;
-  select count(distinct empresa_id) into v_empresas
-    from public.bebidas_empresa_state where empresa_id is not null;
+  select count(distinct nullif(trim(empresa_id::text), '')) into v_empresas
+    from public.bebidas_empresa_state
+    where nullif(trim(empresa_id::text), '') is not null;
   if v_empresas <> 1 then
     raise exception 'Bootstrap recusado: esperava uma única empresa no banco.';
   end if;
@@ -1352,14 +1405,14 @@ begin
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
       (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-    values (v_empresa, trim(item->>'nome'),
+    values (public.bebidas_uuid_seguro(v_empresa::text), trim(item->>'nome'),
       public.bebidas_nome_norm(item->>'nome'), item->>'papel',
       coalesce((item->>'ativo')::boolean, true),
       item->>'sal', lower(item->>'hash'), now());
     importados := importados + 1;
   end loop;
   select coalesce(coalesce(data, state)->'usuariosLocais', '[]'::jsonb) into atuais
-  from public.bebidas_empresa_state where empresa_id = v_empresa;
+  from public.bebidas_empresa_state where empresa_id::text = v_empresa::text;
   atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
   select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
   from jsonb_array_elements(atuais) u
@@ -1371,7 +1424,7 @@ begin
     set data = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
         state = jsonb_set(coalesce(data, state, '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
-    where empresa_id = v_empresa;
+    where empresa_id::text = v_empresa::text;
   return jsonb_build_object('ok', true, 'bootstrap', true,
     'importados', importados, 'total', importados);
 end;
@@ -1380,6 +1433,8 @@ $$;
 revoke all on function public.bebidas_nome_norm(text) from public, anon, authenticated;
 revoke all on function public.bebidas_senha_confere(text, text, text) from public, anon, authenticated;
 revoke all on function public.bebidas_usuario_do_token(text) from public, anon, authenticated;
+revoke all on function public.bebidas_uuid_seguro(text) from public, anon, authenticated;
+revoke all on function public.bebidas_sessao_valida(text) from public, anon, authenticated;
 revoke all on function public.bebidas_empresa_unica() from public, anon, authenticated;
 revoke all on function public.bebidas_login_usuario(text, text) from public;
 revoke all on function public.bebidas_ler_estado_token(text) from public;
