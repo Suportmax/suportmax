@@ -747,8 +747,9 @@ notify pgrst, 'reload schema';`;
    Enquanto o Administrador não rodar no painel, o sistema continua
    funcionando como estava (sessão antiga deste aparelho, se houver). */
 const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e senha, sincronização automática
--- Rodar UMA VEZ no SQL Editor do projeto Supabase "distribuidora-bebidas"
--- (o projeto separado do CRM). Idempotente: pode rodar de novo sem apagar nada.
+-- Rodar no SQL Editor do projeto Supabase "distribuidora-bebidas"
+-- (o projeto separado do CRM). Idempotente: pode rodar de novo, inclusive
+-- sobre variantes de rodadas anteriores (hash/senha_hash), sem apagar nada.
 --
 -- O que muda: acabou a "ativação de sincronização neste aparelho" e o
 -- e-mail do dono no uso diário. Cada usuário cadastrado pelo Administrador
@@ -828,6 +829,80 @@ language sql immutable set search_path = public, extensions as $$
     '\s+', ' ', 'g'));
 $$;
 
+-- Normaliza variantes de rodadas anteriores (24/12/2026): a tabela pode
+-- ja existir com senha_hash em vez de hash, sem alguma coluna nova, ou
+-- com coluna antiga NOT NULL. NUNCA existe coluna "senha" (texto puro):
+-- senha so como sal + hash. Este bloco alinha sem apagar ninguem e
+-- pode rodar quantas vezes for.
+alter table public.bebidas_usuarios_senha
+  add column if not exists empresa_id uuid,
+  add column if not exists id text,
+  add column if not exists nome text,
+  add column if not exists nome_norm text,
+  add column if not exists papel text default 'garcom',
+  add column if not exists ativo boolean default true,
+  add column if not exists sal text default '',
+  add column if not exists hash text default '',
+  add column if not exists atualizado_em timestamptz default now();
+alter table public.bebidas_sessoes_senha
+  add column if not exists token_hash text,
+  add column if not exists empresa_id uuid,
+  add column if not exists usuario_id text,
+  add column if not exists expira_em timestamptz,
+  add column if not exists criado_em timestamptz default now();
+alter table public.bebidas_login_tentativas
+  add column if not exists nome_norm text,
+  add column if not exists falhas integer default 0,
+  add column if not exists bloqueado_ate timestamptz,
+  add column if not exists atualizado_em timestamptz default now();
+do $norm$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public'
+               and table_name = 'bebidas_usuarios_senha'
+               and column_name = 'senha_hash') then
+    execute 'update public.bebidas_usuarios_senha
+                set hash = senha_hash
+              where coalesce(hash, '''') = ''''
+                and coalesce(senha_hash, '''') <> ''''';
+    execute 'alter table public.bebidas_usuarios_senha
+               alter column senha_hash drop not null,
+               alter column senha_hash set default ''''';
+  end if;
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public'
+               and table_name = 'bebidas_usuarios_senha'
+               and column_name = 'senha') then
+    execute 'alter table public.bebidas_usuarios_senha
+               alter column senha drop not null,
+               alter column senha set default ''''';
+  end if;
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public'
+               and table_name = 'bebidas_sessoes_senha'
+               and column_name = 'token') then
+    execute 'alter table public.bebidas_sessoes_senha
+               alter column token drop not null,
+               alter column token set default ''''';
+  end if;
+end $norm$;
+update public.bebidas_usuarios_senha set
+  nome_norm = coalesce(nullif(nome_norm, ''), public.bebidas_nome_norm(nome)),
+  papel = case when papel in ('admin','caixa','garcom','estoque','consulta')
+               then papel else 'garcom' end,
+  ativo = coalesce(ativo, true),
+  sal = coalesce(sal, ''),
+  hash = coalesce(hash, ''),
+  atualizado_em = coalesce(atualizado_em, now());
+create unique index if not exists bebidas_usuarios_senha_empresa_id_uidx
+  on public.bebidas_usuarios_senha (empresa_id, id);
+create unique index if not exists bebidas_usuarios_senha_empresa_nome_uidx
+  on public.bebidas_usuarios_senha (empresa_id, nome_norm);
+create unique index if not exists bebidas_sessoes_senha_token_hash_uidx
+  on public.bebidas_sessoes_senha (token_hash);
+create unique index if not exists bebidas_login_tentativas_nome_uidx
+  on public.bebidas_login_tentativas (nome_norm);
+
 -- Importa os usuários que já existem no estado sincronizado da empresa
 -- (mesmo id, sal e hash). Rodar de novo só atualiza quem mudou.
 insert into public.bebidas_usuarios_senha
@@ -875,6 +950,7 @@ $$;
 
 -- Login usuário + senha. Devolve token de sessão (30 dias) e o usuário.
 -- 5 senhas erradas seguidas bloqueiam o nome por 5 minutos.
+drop function if exists public.bebidas_login_usuario(text, text);
 create or replace function public.bebidas_login_usuario(p_nome text, p_senha text)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -940,6 +1016,7 @@ end;
 $$;
 
 -- Quem é o dono do token (sessão válida e usuário ativo), ou null.
+drop function if exists public.bebidas_usuario_do_token(text);
 create or replace function public.bebidas_usuario_do_token(p_token text)
 returns public.bebidas_usuarios_senha
 language sql stable security definer set search_path = public, extensions as $$
@@ -951,6 +1028,7 @@ language sql stable security definer set search_path = public, extensions as $$
   limit 1;
 $$;
 
+drop function if exists public.bebidas_ler_estado_token(text);
 create or replace function public.bebidas_ler_estado_token(p_token text)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -979,6 +1057,7 @@ $$;
 --   admin:    tudo; e a tabela de usuários acompanha o cadastro
 --             (criar/trocar senha/papel/desativar/excluir vale na hora
 --             em todos os aparelhos)
+drop function if exists public.bebidas_gravar_estado_token(text, jsonb);
 create or replace function public.bebidas_gravar_estado_token(p_token text, p_data jsonb)
 returns timestamptz
 language plpgsql security definer set search_path = public, extensions as $$
@@ -1072,6 +1151,7 @@ $$;
 
 -- Trocar a própria senha (qualquer papel): confere a atual no banco,
 -- guarda só sal+hash novo e atualiza o cadastro no estado da empresa.
+drop function if exists public.bebidas_trocar_minha_senha(text, text, text, text);
 create or replace function public.bebidas_trocar_minha_senha(
   p_token text, p_senha_atual text, p_sal text, p_hash text)
 returns jsonb
@@ -1109,6 +1189,7 @@ begin
 end;
 $$;
 
+drop function if exists public.bebidas_sair_usuario(text);
 create or replace function public.bebidas_sair_usuario(p_token text)
 returns boolean
 language sql security definer set search_path = public, extensions as $$
@@ -1122,6 +1203,7 @@ $$;
 -- aparelho dele. Só sobe/atualiza (upsert por id ou nome), NUNCA apaga
 -- ninguém do banco. Exige membro Administrador ativo da empresa:
 -- aparelho novo sem login não consegue importar nem se apropriar.
+drop function if exists public.bebidas_importar_usuarios_senha(jsonb);
 create or replace function public.bebidas_importar_usuarios_senha(p_usuarios jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -1239,6 +1321,7 @@ $$;
 -- O drop abaixo remove a assinatura antiga de 3 argumentos, se existir,
 -- para nunca sobrar overload ambíguo.
 drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb, text, text);
+drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb);
 create or replace function public.bebidas_bootstrap_usuarios_senha(p_payload jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$

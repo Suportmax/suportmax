@@ -1,2 +1,2 @@
 /* Versão do sistema — gerado por tools/gerar-versao.mjs, não edite na mão. */
-window.BEBIDAS_VERSAO = '2026.12.24-aa6b9ff7';
+window.BEBIDAS_VERSAO = '2026.12.24-c20ae2d8';
