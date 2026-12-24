@@ -353,3 +353,21 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
   assert.ok(!app.includes('não achei a sessão antiga do Administrador para enviar'),
     'sem o beco sem saida da sessao antiga');
 });
+
+teste('sincronizacao rapida entre aparelhos (24/12)', () => {
+  const app = ler('app.js');
+  assert.ok(!app.includes('}, 25000)'), 'sem polling fixo de 25s');
+  assert.ok(app.includes('const intervalo = emUso ? 4000 : 15000'),
+    'polling adaptativo 4s em uso, 15s ocioso');
+  assert.ok(app.includes("sincronizar('alteracao'), 250"),
+    'envio 250ms depois de lancar/fechar');
+  assert.ok(app.includes("'bebidas-aviso-' + empresaId"),
+    'canal de aviso instantaneo por empresa');
+  assert.ok(app.includes("event: 'mudou'") && app.includes('avisarOutrosAparelhos()'),
+    'quem grava avisa os outros aparelhos na hora');
+  assert.ok(app.includes("sincronizar('aviso')"), 'quem recebe o aviso sincroniza');
+  assert.ok(app.includes('guardarTokenSenha(data.token, data.usuario.id, data.empresaId)'),
+    'token guarda a empresa para assinar o aviso ao reabrir');
+  assert.ok(app.includes('if (gravouAgora && !usuariosSincronizados())'),
+    'sem reler a nuvem inteira quando usuarios ja confirmados');
+});

@@ -1504,8 +1504,8 @@ let tokenSenha = null;         // { token, usuarioId }
 try { tokenSenha = JSON.parse(localStorage.getItem(CHAVE_TOKEN_SENHA) || 'null'); } catch (e) {}
 if (!tokenSenha || !tokenSenha.token) tokenSenha = null;
 let loginSenhaDisponivel = null; // null = ainda não sei; false = falta rodar a migração no banco
-function guardarTokenSenha(token, usuarioId) {
-  tokenSenha = token ? { token, usuarioId } : null;
+function guardarTokenSenha(token, usuarioId, empresaId) {
+  tokenSenha = token ? { token, usuarioId, empresaId: empresaId || (tokenSenha && tokenSenha.empresaId) || null } : null;
   try {
     if (tokenSenha) localStorage.setItem(CHAVE_TOKEN_SENHA, JSON.stringify(tokenSenha));
     else localStorage.removeItem(CHAVE_TOKEN_SENHA);
@@ -1648,6 +1648,13 @@ try {
 let sincronizandoAgora = false;
 let syncDeNovo = false;
 let canalRealtime = null;
+let canalAviso = null;      // broadcast: avisa os outros aparelhos na hora
+let nomeCanalAvisoAtual = '';
+let ultimoAvisoRecebidoEm = 0;
+let timerAviso = null;
+let ultimoCicloSyncEm = 0;
+let ultimaAtividadeEm = Date.now();
+let ultimoAcessoLeveEm = 0;
 let snapshotSalvo = null;
 
 function gravarSyncLocal() {
@@ -1742,7 +1749,7 @@ function salvar(agendarSync = true) {
   pendenteSync = true; gravarSyncLocal();
   if (agendarSync && temSincronizacao()) {
     clearTimeout(timerSync);
-    timerSync = setTimeout(() => sincronizar('alteracao'), 900);
+    timerSync = setTimeout(() => sincronizar('alteracao'), 250);
   }
   atualizarTopo();
 }
@@ -1773,9 +1780,23 @@ function iniciarSupabase() {
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar('volta'); });
   window.addEventListener('focus', () => sincronizar('foco'));
-  window.addEventListener('online', () => { atualizarTopo(); sincronizar('online'); });
+  window.addEventListener('online', () => { atualizarTopo(); assinarAvisoSync(); sincronizar('online'); });
   window.addEventListener('offline', atualizarTopo);
-  setInterval(() => { if (!document.hidden) sincronizar('periodico'); }, 25000);
+  document.addEventListener('pointerdown', () => { ultimaAtividadeEm = Date.now(); }, true);
+  document.addEventListener('keydown', () => { ultimaAtividadeEm = Date.now(); }, true);
+  /* Polling curto de reserva (o aviso instantâneo é o caminho normal):
+     4s com a tela em uso ou conta aberta, 15s ocioso, nada escondido.
+     Antes era 25s fixo e quem entrava com usuário e senha não tinha
+     realtime nenhum: mesa/balcão demorava demais pra aparecer. */
+  setInterval(() => {
+    if (document.hidden || !temSincronizacao()) return;
+    const contaAberta = [...Object.values(estado.mesas || {}),
+      ...Object.values(estado.balcoes || {})].some(c => c && (c.itens || []).length);
+    const emUso = pendenteSync || contaAberta || Date.now() - ultimaAtividadeEm < 120000;
+    const intervalo = emUso ? 4000 : 15000;
+    if (Date.now() - ultimoCicloSyncEm >= intervalo) sincronizar('periodico');
+  }, 1000);
+  assinarAvisoSync();
 }
 
 /* Descobre o papel de quem entrou. Se o banco ainda não tem as funções
@@ -1828,8 +1849,41 @@ async function carregarAcesso() {
   }
   try { localStorage.setItem('bebidasAcesso', JSON.stringify(acesso)); } catch (e) {}
   assinarRealtime();
+  assinarAvisoSync();
   aplicarAcessoNasAbas();
   renderizarTudo();
+}
+
+/* Aviso instantâneo entre aparelhos (24/12/2026): quem grava na nuvem
+   manda um broadcast leve e os outros aparelhos sincronizam na hora,
+   em vez de esperar o polling. Não carrega dado nenhum (só "mudou"),
+   o canal leva o id da empresa e quem recebe relê pela função com
+   token/papel de sempre. Sem SQL novo: broadcast não precisa de
+   tabela nem de publicação realtime. */
+function assinarAvisoSync() {
+  if (!supabaseClient || !temSincronizacao()) return;
+  const empresaId = (tokenSenha && tokenSenha.empresaId) || acesso.empresaId;
+  if (!empresaId) return;
+  const nome = 'bebidas-aviso-' + empresaId;
+  if (canalAviso && nome === nomeCanalAvisoAtual) return;
+  if (canalAviso) { try { supabaseClient.removeChannel(canalAviso); } catch (e) {} }
+  nomeCanalAvisoAtual = nome;
+  try {
+    canalAviso = supabaseClient.channel(nome, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'mudou' }, () => {
+        const agora = Date.now();
+        if (agora - ultimoAvisoRecebidoEm < 600) return; // junta rajada
+        ultimoAvisoRecebidoEm = agora;
+        clearTimeout(timerAviso);
+        timerAviso = setTimeout(() => sincronizar('aviso'), 120);
+      })
+      .subscribe();
+  } catch (e) { canalAviso = null; nomeCanalAvisoAtual = ''; /* polling cobre */ }
+}
+function avisarOutrosAparelhos() {
+  try {
+    if (canalAviso) canalAviso.send({ type: 'broadcast', event: 'mudou', payload: { em: Date.now() } });
+  } catch (e) { /* polling de reserva cobre */ }
 }
 
 function assinarRealtime() {
@@ -1976,11 +2030,17 @@ async function sincronizar(motivo) {
   if (!tokenSenha && usuario && (estado.usuariosLocais || []).length &&
       !usuariosImportadosParaBanco()) pendenteSync = true;
   sincronizandoAgora = true;
+  ultimoCicloSyncEm = Date.now();
+  assinarAvisoSync();
   syncStatus = 'sincronizando'; atualizarTopo();
   let mudouLocal = false;
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
-    if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta')) await carregarAcessoLeve();
+    if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta') &&
+        Date.now() - ultimoAcessoLeveEm > 60000) {
+      ultimoAcessoLeveEm = Date.now();
+      await carregarAcessoLeve();
+    }
     if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
     const remoto = await lerRemoto();
     const assinaturaRemota = remoto
@@ -2027,6 +2087,7 @@ async function sincronizar(motivo) {
       await gravarRemoto(fresco);
       pendenteSync = false;
       gravouAgora = true;
+      avisarOutrosAparelhos();
       /* Estado subiu; agora o cadastro de usuários vai para a tabela
          do login usuário+senha (upsert, sem apagar ninguém). Se a
          função ainda não existe no banco, o erro aparece e a tela de
@@ -2043,7 +2104,7 @@ async function sincronizar(motivo) {
     /* Confirma relendo a nuvem: só marca usuários como sincronizados
        se a seção gravada for exatamente a deste aparelho. */
     const assinaturaLocal = assinaturaUsuariosAtual();
-    if (gravouAgora) {
+    if (gravouAgora && !usuariosSincronizados()) {
       const conferencia = await lerRemoto();
       const assinaturaConferida = conferencia
         ? L.assinaturaUsuariosLocais(conferencia.usuariosLocais || [],
@@ -4238,7 +4299,7 @@ function atualizarGate() {
           if (error) throw error;
           loginSenhaDisponivel = true;
           if (data && data.ok && data.token && data.usuario) {
-            guardarTokenSenha(data.token, data.usuario.id);
+            guardarTokenSenha(data.token, data.usuario.id, data.empresaId);
             sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
             acesso = { modo: 'senha', papel: data.usuario.papel, status: 'ativo',
               empresaId: data.empresaId || null, empresaNome: data.empresaNome || '' };
