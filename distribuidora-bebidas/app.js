@@ -4930,6 +4930,48 @@ let recarregandoAtualizacao = false;
 let eventoInstalarApp = null;
 const tinhaControladorSW = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
 
+/* Anti-repetição do aviso (reclamação 24/12: "APARECE ATUALIZAR UM
+   MONTE DE VEZES"). Causas: muitas publicações seguidas no mesmo dia
+   (cada versão nova de verdade bloqueia uma vez, é a regra dele) e
+   falso positivo do CDN do GitHub Pages, que durante a propagação
+   entrega versao.js de uma versão e app.js de outra — o aparelho já
+   atualizado via "versão diferente" e bloqueava de novo.
+   Defesas, sem tirar a atualização obrigatória de verdade:
+   1. Versões já vistas neste aparelho ficam guardadas: se a versão
+      "publicada" for uma que este aparelho já rodou, é CDN atrasado,
+      nunca bloqueia (não é atualização, é retrocesso de cache).
+   2. Versão nova só bloqueia depois de duas leituras seguidas iguais
+      (CDN oscilando entre velha e nova não bloqueia).
+   3. Checagem silenciosa no máximo 1x por minuto, sem duplicar
+      chamadas simultâneas (updatefound + controllerchange + voltar
+      pra aba + online disparavam juntos).
+   4. Logo depois de tocar em Atualizar, carência de 2 minutos antes
+      de bloquear de novo pela mesma versão (propagação do CDN).
+   5. Bloqueio mostrado uma vez por versão nova; na mesma versão,
+      nunca repete. */
+const CHAVE_VERSOES_VISTAS = 'bebidasVersoesVistas';
+let ultimaChecagemVersaoEm = 0;
+let checagemVersaoEmAndamento = null;
+let versaoBloqueioMostrada = '';
+
+function versoesVistas() {
+  try {
+    const lista = JSON.parse(localStorage.getItem(CHAVE_VERSOES_VISTAS) || '[]');
+    return Array.isArray(lista) ? lista.filter(v => typeof v === 'string') : [];
+  } catch (e) { return []; }
+}
+function registrarVersaoVista(versao) {
+  if (!versao || versao === 'dev') return;
+  try {
+    const lista = versoesVistas().filter(v => v !== versao);
+    lista.push(versao);
+    localStorage.setItem(CHAVE_VERSOES_VISTAS, JSON.stringify(lista.slice(-10)));
+  } catch (e) {}
+}
+function versaoJaVista(versao) {
+  return !!versao && versoesVistas().includes(versao);
+}
+
 function appInstalado() {
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
@@ -4941,19 +4983,34 @@ function textoStatusApp() {
 }
 /* Bloqueio de atualização: tela cheia por cima de tudo, sem fechar.
    Versão igual à atual nunca bloqueia (sem loop depois de atualizar). */
+function esconderBloqueioAtualizacao() {
+  atualizacaoPendente = false;
+  versaoNovaPendente = '';
+  const aviso = document.getElementById('avisoAtualizacao');
+  if (aviso) aviso.hidden = true;
+  document.body.style.overflow = '';
+}
 function mostrarBloqueioAtualizacao(versaoNova) {
-  if (versaoNova && versaoNova === VERSAO_SISTEMA) {
-    atualizacaoPendente = false;
-    const avisoIgual = document.getElementById('avisoAtualizacao');
-    if (avisoIgual) avisoIgual.hidden = true;
-    document.body.style.overflow = '';
+  /* Mesma versão rodando, ou versão que este aparelho já rodou
+     (CDN atrasado servindo versao.js velho): nunca bloqueia. */
+  if (!versaoNova || versaoNova === VERSAO_SISTEMA || versaoJaVista(versaoNova)) {
+    esconderBloqueioAtualizacao();
     return;
   }
   if (recarregandoAtualizacao) return;
+  /* Carência logo depois de atualizar pra esta versão: o CDN ainda
+     pode estar propagando. Não bloqueia de novo na mesma versão;
+     a checagem periódica volta a conferir depois da carência. */
+  try {
+    const alvo = sessionStorage.getItem('bebidasVersaoAlvoAtualizacao') || '';
+    const quando = Number(sessionStorage.getItem('bebidasRecarregouAtualizacao') || 0);
+    if (alvo === versaoNova && quando && Date.now() - quando < 2 * 60 * 1000) return;
+  } catch (e) {}
   atualizacaoPendente = true;
-  if (versaoNova) versaoNovaPendente = versaoNova;
+  versaoNovaPendente = versaoNova;
   const aviso = document.getElementById('avisoAtualizacao');
-  if (aviso.hidden) {
+  if (aviso.hidden || versaoBloqueioMostrada !== versaoNova) {
+    versaoBloqueioMostrada = versaoNova;
     aviso.hidden = false;
     document.body.style.overflow = 'hidden';
     const btn = document.getElementById('btnAtualizarAgora');
@@ -5020,26 +5077,63 @@ document.addEventListener('keydown', evento => {
   if (evento.key === 'Escape') { evento.preventDefault(); evento.stopPropagation(); }
 }, true);
 
+async function lerVersaoPublicada() {
+  const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
+  if (!resposta.ok) throw new Error('versao.js ' + resposta.status);
+  const texto = await resposta.text();
+  const achada = texto.match(/BEBIDAS_VERSAO\s*=\s*'([^']+)'/);
+  return achada ? achada[1] : '';
+}
+
 async function verificarAtualizacaoAgora(silencioso) {
   if (!navigator.onLine) { if (!silencioso) toast('📴 Sem internet: não dá para verificar agora. O sistema continua do cache.'); return; }
+  /* Uma checagem por vez e, silenciosa, no máximo 1x por minuto:
+     updatefound, controllerchange, voltar pra aba, online e o ciclo
+     de 5 minutos não podem empilhar avisos. */
+  if (checagemVersaoEmAndamento) return checagemVersaoEmAndamento;
+  if (silencioso && Date.now() - ultimaChecagemVersaoEm < 60 * 1000) return;
+  ultimaChecagemVersaoEm = Date.now();
   if (!silencioso) toast('🔄 Verificando atualização…');
-  try {
-    if (registroSW) await registroSW.update().catch(() => {});
-    const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
-    if (!resposta.ok) throw new Error('versao.js ' + resposta.status);
-    const texto = await resposta.text();
-    const achada = texto.match(/BEBIDAS_VERSAO\s*=\s*'([^']+)'/);
-    if (achada && achada[1] !== VERSAO_SISTEMA) {
-      mostrarBloqueioAtualizacao(achada[1]);
-      return;
+  checagemVersaoEmAndamento = (async () => {
+    try {
+      if (registroSW) await registroSW.update().catch(() => {});
+      const publicada = await lerVersaoPublicada();
+      if (!publicada || publicada === VERSAO_SISTEMA || versaoJaVista(publicada)) {
+        /* Igual à rodando, ou versão velha que este aparelho já rodou
+           (CDN atrasado): não é atualização, não bloqueia. */
+        esconderBloqueioAtualizacao();
+        if (!silencioso) toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
+        return;
+      }
+      /* Confirmação dupla: durante a propagação no GitHub Pages o
+         versao.js oscila entre a versão velha e a nova. Só bloqueia
+         se a segunda leitura, instantes depois, disser a mesma
+         versão nova. Se oscilar, a próxima checagem resolve. */
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      const confirmada = await lerVersaoPublicada();
+      if (confirmada !== publicada) return;
+      mostrarBloqueioAtualizacao(publicada);
+    } catch (e) {
+      if (!silencioso) toast('Não consegui verificar agora. Tente de novo com internet.');
+    } finally {
+      checagemVersaoEmAndamento = null;
     }
-    if (!silencioso) toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
-  } catch (e) {
-    if (!silencioso) toast('Não consegui verificar agora. Tente de novo com internet.');
-  }
+  })();
+  return checagemVersaoEmAndamento;
 }
 
 function iniciarAppCache() {
+  /* Esta versão está rodando de verdade neste aparelho: entra pra
+     lista de vistas, pra um versao.js velho do CDN nunca bloquear
+     como se fosse atualização. Se era o alvo do toque em Atualizar,
+     a atualização chegou: limpa o alvo e a carência. */
+  registrarVersaoVista(VERSAO_SISTEMA);
+  try {
+    if ((sessionStorage.getItem('bebidasVersaoAlvoAtualizacao') || '') === VERSAO_SISTEMA) {
+      sessionStorage.removeItem('bebidasVersaoAlvoAtualizacao');
+      sessionStorage.removeItem('bebidasRecarregouAtualizacao');
+    }
+  } catch (e) {}
   try {
     const urlAtual = new URL(window.location.href);
     if (urlAtual.searchParams.has('atualizado')) {

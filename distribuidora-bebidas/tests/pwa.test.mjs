@@ -427,3 +427,30 @@ teste('atualizar agora nao entra em loop e mesas/balcao de 2 em 2s (24/12 noite)
   assert.ok(app.includes('renderBalcao(); renderAvulsa(); renderMesas();'),
     'ciclo de 2s redesenha balcao e mesas');
 });
+
+teste('aviso de atualizacao nao repete na mesma versao (24/12 noite)', () => {
+  const app = ler('app.js'); const sw = ler('sw.js');
+  // Defeito real: "APARECE ATUALIZAR UM MONTE DE VEZES".
+  assert.ok(app.includes('CHAVE_VERSOES_VISTAS') && app.includes('versaoJaVista(publicada)'),
+    'versao que o aparelho ja rodou (CDN atrasado) nunca bloqueia');
+  assert.ok(app.includes('registrarVersaoVista(VERSAO_SISTEMA)'),
+    'versao rodando entra pra lista de vistas ao abrir');
+  assert.ok(app.includes('const confirmada = await lerVersaoPublicada()') &&
+    app.includes('if (confirmada !== publicada) return;'),
+    'versao nova so bloqueia com duas leituras seguidas iguais');
+  assert.ok(app.includes('checagemVersaoEmAndamento') &&
+    app.includes('Date.now() - ultimaChecagemVersaoEm < 60 * 1000'),
+    'checagem silenciosa uma por vez, no maximo 1x por minuto');
+  assert.ok(app.includes('versaoBloqueioMostrada'),
+    'bloqueio mostrado uma vez por versao nova');
+  assert.ok(app.includes("alvo === versaoNova && quando && Date.now() - quando < 2 * 60 * 1000"),
+    'carencia depois de tocar em Atualizar, sem bloquear de novo na mesma versao');
+  assert.ok(!/await self\.skipWaiting\(\);\s*\}\)\(\)\);\s*\}\);\s*\n\s*self\.addEventListener\('activate'/.test(sw),
+    'service worker novo nao assume sozinho no install');
+  assert.ok(sw.includes("evento.data.tipo === 'pular-espera'"),
+    'so assume quando a pessoa toca em Atualizar');
+  assert.ok(sw.includes("url.pathname.endsWith('/versao.js') && url.searchParams.has('t')"),
+    'checagem de versao so pela rede, nunca versao.js velho do cache');
+  assert.ok(app.includes('mostrarBloqueioAtualizacao(publicada)'),
+    'atualizacao obrigatoria de verdade continua bloqueando');
+});

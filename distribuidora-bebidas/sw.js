@@ -7,7 +7,7 @@
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.24-64f330ef';
+const VERSAO_APP = '2026.12.24-0e76b51c';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
 const ESCOPO = new URL(self.registration.scope).pathname;
 
@@ -34,7 +34,11 @@ self.addEventListener('install', evento => {
       const resposta = await fetch(url.href, { cache: 'reload' });
       if (resposta.ok) await cache.put(caminho, resposta);
     }));
-    await self.skipWaiting();
+    /* Sem skipWaiting automático: a versão nova só assume quando a
+       pessoa toca em Atualizar (mensagem 'pular-espera'). Assumir
+       sozinho fazia o aviso de atualização aparecer repetido e o
+       cache trocar por baixo de quem estava usando. Primeira
+       instalação não tem versão anterior, ativa sozinha igual. */
   })());
 });
 
@@ -68,6 +72,15 @@ self.addEventListener('fetch', evento => {
   /* Fora desta pasta (CRM, site) e qualquer outra origem (Supabase,
      autenticação, vendas): não intercepta, vai direto para a rede. */
   if (url.origin !== self.location.origin || !url.pathname.startsWith(ESCOPO)) return;
+
+  /* versao.js é a régua da checagem de atualização: só rede, nunca
+     cache. Servir um versao.js velho guardado fazia o aparelho já
+     atualizado achar que tinha atualização nova e bloquear de novo.
+     Sem rede, a checagem falha e não bloqueia ninguém. */
+  if (url.pathname.endsWith('/versao.js') && url.searchParams.has('t')) {
+    evento.respondWith(fetch(pedido.url, { cache: 'no-store', credentials: 'same-origin' }));
+    return;
+  }
 
   const navegacao = pedido.mode === 'navigate';
   if (navegacao || ehCodigo(url)) {
