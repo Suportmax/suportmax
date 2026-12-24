@@ -49,12 +49,25 @@ teste('página liga manifest, versão e faixa de atualização', () => {
   assert.ok(html.includes('id="btnAtualizarAgora"'));
 });
 
-teste('app registra o service worker e recarrega uma vez, sem loop', () => {
+teste('atualizacao obrigatoria bloqueia a tela ate tocar em Atualizar (pedido 24/12)', () => {
   const app = ler('app.js');
   assert.ok(app.includes("serviceWorker.register('sw.js'"));
   assert.ok(app.includes('updateViaCache'));
   assert.ok(app.includes('bebidasRecarregouAtualizacao'), 'trava anti-loop');
-  assert.ok(app.includes('telaCritica'), 'não recarrega no meio do fechamento');
+  assert.ok(app.includes('mostrarBloqueioAtualizacao'), 'versao nova mostra bloqueio em tela cheia');
+  assert.ok(app.includes("document.getElementById('btnAtualizarAgora').addEventListener('click', aplicarAtualizacao)"),
+    'so o toque em Atualizar recarrega');
+  assert.ok(!app.includes('mostrarFaixaAtualizacao'), 'sem faixa dispensavel de atualizacao');
+  assert.ok(app.includes('updatefound') && app.includes('visibilitychange'),
+    'detecta pelo service worker, ao voltar pra aba e periodicamente');
+  const css = ler('styles.css');
+  assert.ok(css.includes('#avisoAtualizacao') && css.includes('inset: 0') && css.includes('z-index: 990'),
+    'bloqueio cobre tudo, acima do login');
+  const html = ler('index.html');
+  assert.ok(html.includes('Tem uma atualização nova') && html.includes('enquanto não atualizar, o sistema fica bloqueado') === false || html.includes('Enquanto não atualizar, o sistema fica bloqueado'),
+    'texto simples do bloqueio');
+  assert.ok(!html.includes('id="btnFecharAtualizacao"') && !html.includes('Ignorar'),
+    'sem fechar nem ignorar a atualizacao');
   assert.ok(app.includes('verificarAtualizacaoAgora'));
   assert.ok(app.includes('VERSAO_SISTEMA'));
 });
@@ -132,8 +145,8 @@ teste('modal de e-mail aberto nao sobrevive sem login (foto 21/12 06:59)', () =>
     'nome de funcionario no e-mail do dono oferece Entrar como');
   assert.ok(app.includes('gateUsuarioPrefill = cadastro.nome'),
     'botao leva ao login com o nome preenchido');
-  assert.ok(app.includes('if (precisaGate()) return false; // modal de e-mail nao segura atualizacao'),
-    'atualizacao nao fica presa atras do modal sem login');
+  assert.ok(app.includes('mostrarBloqueioAtualizacao'),
+    'bloqueio de atualizacao cobre o modal e o login');
 });
 
 
@@ -181,7 +194,7 @@ teste('usuarios com senha espelhados no aparelho e icone sempre pede login (foto
   assert.ok(app.includes('if (precisaGate()) { aviso.hidden = true;'),
     'faixa Modo local/Criar conta nao aparece atras do login');
   assert.ok(app.includes('verificarAtualizacaoAgora(true)'),
-    'abrir confere versao nova e recarrega para ela');
+    'abrir confere versao nova e bloqueia ate atualizar');
 });
 
 teste('usuarios com senha sincronizam com confirmacao, sem falha silenciosa (foto 21/12 Irlan)', () => {

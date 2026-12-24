@@ -1485,7 +1485,6 @@ function fecharModal() {
   /* Fechar modal (X, fora, Esc) nunca devolve o sistema aberto quando
      ninguem esta logado: volta para a tela de login. */
   if (precisaGate()) atualizarGate();
-  if (atualizacaoPendente) setTimeout(aplicarAtualizacao, 350);
 }
 document.getElementById('modalFechar').addEventListener('click', fecharModal);
 document.getElementById('modalFundo').addEventListener('click', e => { if (e.target.id === 'modalFundo') fecharModal(); });
@@ -3994,7 +3993,7 @@ function renderConfig() {
     ${htmlUsuarios()}
 
     <div class="cartao"><h3>📱 Aplicativo e atualizações</h3>
-      <p class="muted">Versão do sistema: <strong>${esc(VERSAO_SISTEMA)}</strong>. O sistema fica guardado no cache do aparelho, abre rápido e até sem internet, e a cada atualização publicada ele baixa e recarrega sozinho — sem apagar vendas, mesas nem comandas.</p>
+      <p class="muted">Versão do sistema: <strong>${esc(VERSAO_SISTEMA)}</strong>. O sistema fica guardado no cache do aparelho, abre rápido e até sem internet, quando houver atualização publicada, aparece um aviso em tela cheia e o sistema só libera depois de tocar em Atualizar — sem apagar vendas, mesas nem comandas.</p>
       <p class="muted" id="statusApp">${esc(textoStatusApp())}</p>
       <div class="linha-flex">
         <button class="btn claro cresce" id="verificarAtualizacao">🔄 Verificar atualização agora</button>
@@ -4162,15 +4161,19 @@ document.addEventListener('keydown', e => {
   }
 });
 
-/* ---------------- Aplicativo no cache e atualização automática ----------------
-   O sistema fica guardado no aparelho (service worker só desta pasta):
-   abre rápido e sem internet. A cada atualização publicada, baixa a
-   versão nova e recarrega sozinho uma vez, preservando dados locais,
-   conta aberta e sessão. No meio de fechamento/formulário, mostra a
-   faixa "Nova versão pronta" em vez de recarregar por cima. */
+/* ---------------- Aplicativo no cache e atualização obrigatória ----------------
+   Pedido do Cláudio (24/12): quando houver versão nova publicada, quem
+   estiver logado (Administrador, Caixa, qualquer papel) vê um aviso em
+   tela cheia com botão Atualizar, e enquanto não tocar, o sistema NÃO
+   libera o uso. Sem botão de fechar/ignorar. Ao tocar, salva tudo neste
+   aparelho (conta aberta incluída), recarrega para a versão nova e libera.
+   Detecção: service worker novo (updatefound/waiting/controllerchange/
+   mensagem), checagem da versão publicada ao abrir, a cada 5 minutos,
+   ao voltar para a aba e ao voltar a internet. */
 const VERSAO_SISTEMA = window.BEBIDAS_VERSAO || 'dev';
 let registroSW = null;
 let atualizacaoPendente = false;
+let versaoNovaPendente = '';
 let recarregandoAtualizacao = false;
 let eventoInstalarApp = null;
 const tinhaControladorSW = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
@@ -4181,61 +4184,64 @@ function appInstalado() {
 function textoStatusApp() {
   if (!('serviceWorker' in navigator)) return 'Este navegador não guarda o app em cache; o sistema funciona normalmente online.';
   if (!navigator.onLine) return '📴 Sem internet: o sistema abriu do cache do aparelho e continua vendendo; sincroniza quando a internet voltar.';
-  if (navigator.serviceWorker.controller) return '✅ App guardado neste aparelho: abre rápido e sem internet, e se atualiza sozinho.';
+  if (navigator.serviceWorker.controller) return '✅ App guardado neste aparelho: abre rápido e sem internet; atualização nova pede toque em Atualizar e bloqueia até atualizar.';
   return 'Guardando o app neste aparelho para abrir rápido e sem internet…';
 }
-function telaCritica() {
-  if (precisaGate()) return false; // modal de e-mail nao segura atualizacao sem login
-  if (!document.getElementById('modalFundo').hidden) return true;
-  const ativo = document.activeElement;
-  return !!(ativo && (ativo.tagName === 'TEXTAREA' ||
-    (ativo.tagName === 'INPUT' && ativo.type !== 'search' && ativo.value)));
-}
-function mostrarFaixaAtualizacao() {
-  atualizacaoPendente = true;
-  document.getElementById('avisoAtualizacao').hidden = false;
-}
-function aplicarAtualizacao(forcar) {
+/* Bloqueio de atualização: tela cheia por cima de tudo, sem fechar.
+   Versão igual à atual nunca bloqueia (sem loop depois de atualizar). */
+function mostrarBloqueioAtualizacao(versaoNova) {
+  if (versaoNova && versaoNova === VERSAO_SISTEMA) return;
   if (recarregandoAtualizacao) return;
-  if (!forcar && telaCritica()) { mostrarFaixaAtualizacao(); return; }
-  let ultima = 0;
-  try { ultima = Number(sessionStorage.getItem('bebidasRecarregouAtualizacao') || 0); } catch (e) {}
-  if (Date.now() - ultima < 60000) { mostrarFaixaAtualizacao(); return; } // nunca entra em loop
+  atualizacaoPendente = true;
+  if (versaoNova) versaoNovaPendente = versaoNova;
+  const aviso = document.getElementById('avisoAtualizacao');
+  if (aviso.hidden) {
+    aviso.hidden = false;
+    document.body.style.overflow = 'hidden';
+    const btn = document.getElementById('btnAtualizarAgora');
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Atualizar agora'; btn.focus(); }
+  }
+}
+function aplicarAtualizacao() {
+  /* Só o toque no botão Atualizar chega aqui. */
+  if (recarregandoAtualizacao) return;
   recarregandoAtualizacao = true;
+  const btn = document.getElementById('btnAtualizarAgora');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Atualizando…'; }
   try {
+    /* Preserva lançamento/conta aberta e a sessão de quem está logado
+       antes de recarregar: nada se perde na atualização. */
+    salvar(false);
     sessionStorage.setItem('bebidasRecarregouAtualizacao', String(Date.now()));
+    sessionStorage.setItem('bebidasVersaoAlvoAtualizacao', versaoNovaPendente || '');
     sessionStorage.setItem('bebidasSessaoRetomada', JSON.stringify(
       { quando: Date.now(), sessaoLocal, donoLiberado }));
     localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado));
     gravarEspelhoUsuarios();
   } catch (e) {}
-  toast('✨ Atualizando o sistema…');
+  /* Se houver service worker novo esperando, manda ele assumir. */
+  try {
+    if (registroSW && registroSW.waiting) registroSW.waiting.postMessage({ tipo: 'pular-espera' });
+  } catch (e) {}
   setTimeout(() => window.location.reload(), 400);
 }
-document.getElementById('btnAtualizarAgora').addEventListener('click', () => {
-  document.getElementById('avisoAtualizacao').hidden = true;
-  atualizacaoPendente = false;
-  recarregandoAtualizacao = false;
-  try { sessionStorage.removeItem('bebidasRecarregouAtualizacao'); } catch (e) {}
-  aplicarAtualizacao(true); // ele tocou: atualiza mesmo com a tela aberta
-});
-window.addEventListener('beforeinstallprompt', evento => {
-  evento.preventDefault();
-  eventoInstalarApp = evento;
-  if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
-});
+document.getElementById('btnAtualizarAgora').addEventListener('click', aplicarAtualizacao);
+/* Teclado não fura o bloqueio: Esc/Enter fora do botão não fecha nada. */
+document.addEventListener('keydown', evento => {
+  if (!atualizacaoPendente) return;
+  if (evento.key === 'Escape') { evento.preventDefault(); evento.stopPropagation(); }
+}, true);
 
 async function verificarAtualizacaoAgora(silencioso) {
   if (!navigator.onLine) { if (!silencioso) toast('📴 Sem internet: não dá para verificar agora. O sistema continua do cache.'); return; }
   if (!silencioso) toast('🔄 Verificando atualização…');
   try {
-    if (registroSW) await registroSW.update();
+    if (registroSW) await registroSW.update().catch(() => {});
     const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
     const texto = await resposta.text();
-    const achada = texto.match(/BEBIDAS_VERSAO = '([^']+)'/);
+    const achada = texto.match(/BEBIDAS_VERSAO\s*=\s*'([^']+)'/);
     if (achada && achada[1] !== VERSAO_SISTEMA) {
-      if (!silencioso) toast('✨ Versão nova encontrada: ' + achada[1]);
-      aplicarAtualizacao();
+      mostrarBloqueioAtualizacao(achada[1]);
       return;
     }
     if (!silencioso) toast('✅ Você já está na versão mais nova (' + VERSAO_SISTEMA + ').');
@@ -4245,32 +4251,55 @@ async function verificarAtualizacaoAgora(silencioso) {
 }
 
 function iniciarAppCache() {
-  if (!('serviceWorker' in navigator)) return;
+  /* Sem service worker (navegador antigo), a checagem de versão ainda
+     bloqueia e o botão recarrega para a versão nova. */
+  const conferir = () => { if (navigator.onLine) verificarAtualizacaoAgora(true); };
+  setInterval(() => { if (!document.hidden) conferir(); }, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
+  window.addEventListener('online', conferir);
+  if (!('serviceWorker' in navigator)) { verificarAtualizacaoAgora(true); return; }
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!tinhaControladorSW) {
       toast('📱 App guardado neste aparelho: abre rápido e sem internet.');
       return;
     }
-    aplicarAtualizacao();
+    /* Versão nova assumiu o cache: bloqueia até tocar em Atualizar. */
+    verificarAtualizacaoAgora(true);
+    mostrarBloqueioAtualizacao('');
   });
   navigator.serviceWorker.addEventListener('message', evento => {
     if (evento.data && evento.data.tipo === 'nova-versao' &&
         evento.data.versao && evento.data.versao !== VERSAO_SISTEMA) {
-      aplicarAtualizacao();
+      mostrarBloqueioAtualizacao(evento.data.versao);
     }
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
     .then(registro => {
       registroSW = registro;
-      const conferir = () => { if (navigator.onLine) registro.update().catch(() => {}); };
-      conferir();
-      verificarAtualizacaoAgora(true); // abrir ja confere versao nova e recarrega para ela
-      setInterval(conferir, 5 * 60 * 1000);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
-      window.addEventListener('online', conferir);
+      if (registro.waiting && navigator.serviceWorker.controller) mostrarBloqueioAtualizacao('');
+      registro.addEventListener('updatefound', () => {
+        const novo = registro.installing;
+        if (!novo) return;
+        novo.addEventListener('statechange', () => {
+          /* Primeira instalação neste aparelho não é atualização:
+             só bloqueia se já havia versão rodando (controlador). */
+          if ((novo.state === 'installed' || novo.state === 'activated') &&
+              tinhaControladorSW && navigator.serviceWorker.controller) {
+            verificarAtualizacaoAgora(true);
+            mostrarBloqueioAtualizacao('');
+          }
+        });
+      });
+      conferir(); // abrir já confere versão nova e bloqueia se houver
     })
-    .catch(() => { /* sem cache o sistema continua funcionando online */ });
+    .catch(() => { verificarAtualizacaoAgora(true); });
 }
+
+window.addEventListener('beforeinstallprompt', evento => {
+  evento.preventDefault();
+  eventoInstalarApp = evento;
+  if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
+});
 
 /* ---------------- Início ---------------- */
 aplicarAcessoNasAbas();

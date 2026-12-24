@@ -28,9 +28,14 @@
 </header>
 
 <div id="avisoLocal" hidden></div>
-<div id="avisoAtualizacao" hidden>
-  <span>✨ Nova versão pronta.</span>
-  <button id="btnAtualizarAgora" type="button">Atualizar agora</button>
+<div id="avisoAtualizacao" hidden role="alertdialog" aria-modal="true" aria-labelledby="tituloAtualizacao">
+  <div class="caixaAtualizacao">
+    <div class="iconeAtualizacao">✨</div>
+    <h2 id="tituloAtualizacao">Tem uma atualização nova</h2>
+    <p>Para continuar usando o sistema, toque em <strong>Atualizar</strong>. Enquanto não atualizar, o sistema fica bloqueado nesta tela.</p>
+    <p class="mutedAtualizacao">Suas vendas e contas abertas estão salvas neste aparelho e não se perdem.</p>
+    <button id="btnAtualizarAgora" type="button">🔄 Atualizar agora</button>
+  </div>
 </div>
 
 <nav id="abas" aria-label="Telas do sistema">

@@ -1,12 +1,13 @@
 /* Império das Bebidas — service worker do app (só desta pasta).
    Guarda o sistema no cache do aparelho para abrir rápido e sem internet,
    e a cada atualização publicada baixa a versão nova e avisa a página,
-   que recarrega sozinha uma vez (sem apagar dados nem conta aberta).
+   que mostra o bloqueio de atualização: só libera depois de tocar em
+   Atualizar (sem apagar dados nem conta aberta).
    A versão abaixo é gerada por tools/gerar-versao.mjs a partir dos
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.24-e5feb868';
+const VERSAO_APP = '2026.12.24-8c3ce792';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
 const ESCOPO = new URL(self.registration.scope).pathname;
 
