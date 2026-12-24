@@ -757,6 +757,9 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 --     a Emily nunca pegou token e caiu no modo só neste aparelho).
 --   bebidas_sessoes_senha: id uuid, empresa_id uuid, usuario_id uuid,
 --     token_hash, criado_em, expira_em, ultimo_uso_em, revogada_em.
+--   Variante antiga public.bebidas_sessoes (coluna token, sem
+--     token_hash) também existe no banco: é normalizada abaixo, junto
+--     de qualquer coluna que falte nas outras tabelas variantes.
 --   bebidas_login_tentativas: nome_norm, falhas, bloqueado_ate.
 --   bebidas_empresa_state: empresa_id uuid, state jsonb, data jsonb,
 --     rev bigint, updated_at/atualizado_em.
@@ -771,6 +774,7 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 -- search_path = public, extensions.
 
 create extension if not exists pgcrypto;
+set search_path = public, extensions;
 
 create table if not exists public.bebidas_usuarios_senha (
   empresa_id uuid not null,
@@ -803,35 +807,102 @@ create table if not exists public.bebidas_login_tentativas (
   atualizado_em timestamptz default now()
 );
 
-alter table public.bebidas_usuarios_senha
-  add column if not exists nome_norm text,
-  add column if not exists senha_hash text,
-  add column if not exists senha_sal text,
-  add column if not exists pin_hash text,
-  add column if not exists pin_sal text,
-  add column if not exists criado_em timestamptz default now(),
-  add column if not exists atualizado_em timestamptz default now();
-alter table public.bebidas_sessoes_senha
-  add column if not exists token_hash text,
-  add column if not exists expira_em timestamptz,
-  add column if not exists ultimo_uso_em timestamptz,
-  add column if not exists revogada_em timestamptz;
-alter table public.bebidas_login_tentativas
-  add column if not exists falhas integer default 0,
-  add column if not exists bloqueado_ate timestamptz,
-  add column if not exists atualizado_em timestamptz default now();
--- Colunas de variantes antigas não podem travar insert novo.
-do $norm$
-declare c text;
+create table if not exists public.bebidas_empresa_state (
+  empresa_id uuid,
+  data jsonb default '{}'::jsonb,
+  state jsonb default '{}'::jsonb,
+  rev bigint default 0,
+  updated_at timestamptz default now(),
+  atualizado_em timestamptz default now()
+);
+
+-- Normaliza TODAS as variantes já vistas no banco (24/12): tabela
+-- antiga pode existir sem as colunas novas (ex.: bebidas_sessoes com
+-- "token" e sem "token_hash" — erro s.token_hash does not exist).
+-- Adiciona o que falta em cada tabela que existir, sem apagar nada.
+do $variantes$
+declare
+  t text; c text; tipo text;
+  colunas text[][] := array[
+    ['bebidas_usuarios_senha','empresa_id','uuid'],
+    ['bebidas_usuarios_senha','id','uuid default gen_random_uuid()'],
+    ['bebidas_usuarios_senha','nome','text'],
+    ['bebidas_usuarios_senha','nome_norm','text'],
+    ['bebidas_usuarios_senha','papel','text'],
+    ['bebidas_usuarios_senha','ativo','boolean default true'],
+    ['bebidas_usuarios_senha','senha_hash','text'],
+    ['bebidas_usuarios_senha','senha_sal','text'],
+    ['bebidas_usuarios_senha','pin_hash','text'],
+    ['bebidas_usuarios_senha','pin_sal','text'],
+    ['bebidas_usuarios_senha','criado_em','timestamptz default now()'],
+    ['bebidas_usuarios_senha','atualizado_em','timestamptz default now()'],
+    ['bebidas_sessoes_senha','id','uuid default gen_random_uuid()'],
+    ['bebidas_sessoes_senha','empresa_id','uuid'],
+    ['bebidas_sessoes_senha','usuario_id','uuid'],
+    ['bebidas_sessoes_senha','token_hash','text'],
+    ['bebidas_sessoes_senha','criado_em','timestamptz default now()'],
+    ['bebidas_sessoes_senha','expira_em','timestamptz'],
+    ['bebidas_sessoes_senha','ultimo_uso_em','timestamptz'],
+    ['bebidas_sessoes_senha','revogada_em','timestamptz'],
+    ['bebidas_sessoes','id','uuid default gen_random_uuid()'],
+    ['bebidas_sessoes','empresa_id','uuid'],
+    ['bebidas_sessoes','usuario_id','uuid'],
+    ['bebidas_sessoes','token_hash','text'],
+    ['bebidas_sessoes','criado_em','timestamptz default now()'],
+    ['bebidas_sessoes','expira_em','timestamptz'],
+    ['bebidas_sessoes','ultimo_uso_em','timestamptz'],
+    ['bebidas_sessoes','revogada_em','timestamptz'],
+    ['bebidas_login_tentativas','nome_norm','text'],
+    ['bebidas_login_tentativas','falhas','integer default 0'],
+    ['bebidas_login_tentativas','bloqueado_ate','timestamptz'],
+    ['bebidas_login_tentativas','atualizado_em','timestamptz default now()'],
+    ['bebidas_empresa_state','empresa_id','uuid'],
+    ['bebidas_empresa_state','data','jsonb default ''{}''::jsonb'],
+    ['bebidas_empresa_state','state','jsonb default ''{}''::jsonb'],
+    ['bebidas_empresa_state','rev','bigint default 0'],
+    ['bebidas_empresa_state','updated_at','timestamptz default now()'],
+    ['bebidas_empresa_state','atualizado_em','timestamptz default now()']
+  ];
+  i integer;
 begin
-  foreach c in array array['pin_hash','pin_sal','senha_hash','senha_sal','nome','papel'] loop
-    if exists (select 1 from information_schema.columns
-               where table_schema='public' and table_name='bebidas_usuarios_senha'
-                 and column_name=c) then
-      execute format('alter table public.bebidas_usuarios_senha alter column %I drop not null', c);
+  for i in 1 .. array_length(colunas, 1) loop
+    t := colunas[i][1]; c := colunas[i][2]; tipo := colunas[i][3];
+    if exists (select 1 from information_schema.tables
+               where table_schema='public' and table_name=t
+                 and table_type='BASE TABLE') then
+      execute format('alter table public.%I add column if not exists %I %s', t, c, tipo);
     end if;
   end loop;
-end $norm$;
+  -- Colunas de variantes antigas não podem travar insert novo.
+  foreach t in array array['bebidas_usuarios_senha','bebidas_sessoes_senha',
+                           'bebidas_sessoes','bebidas_empresa_state'] loop
+    if exists (select 1 from information_schema.tables
+               where table_schema='public' and table_name=t
+                 and table_type='BASE TABLE') then
+      for c in select column_name from information_schema.columns
+               where table_schema='public' and table_name=t
+                 and column_name in ('token','senha','hash','sal','login','tipo',
+                   'pin_hash','pin_sal','senha_hash','senha_sal','nome','papel',
+                   'updated_by','atualizado_por','precisa_trocar_senha') loop
+        execute format('alter table public.%I alter column %I drop not null', t, c);
+      end loop;
+      execute format('alter table public.%I enable row level security', t);
+      execute format('revoke all on table public.%I from public, anon, authenticated', t);
+    end if;
+  end loop;
+  -- Sessão antiga guardava "token": preenche token_hash a partir dele
+  -- (hash do token, igual à conferência do login) onde estiver vazio.
+  foreach t in array array['bebidas_sessoes_senha','bebidas_sessoes'] loop
+    if exists (select 1 from information_schema.columns
+               where table_schema='public' and table_name=t and column_name='token')
+       and exists (select 1 from information_schema.columns
+               where table_schema='public' and table_name=t and column_name='token_hash') then
+      execute format(
+        'update public.%I set token_hash = encode(digest(token, ''sha256''), ''hex'') '
+        'where token_hash is null and coalesce(token, ) <> ', t);
+    end if;
+  end loop;
+end $variantes$;
 
 alter table public.bebidas_usuarios_senha enable row level security;
 alter table public.bebidas_sessoes_senha enable row level security;
@@ -859,8 +930,23 @@ update public.bebidas_usuarios_senha set
   atualizado_em = coalesce(atualizado_em, now());
 create unique index if not exists bebidas_usuarios_senha_empresa_nome_uidx
   on public.bebidas_usuarios_senha (empresa_id, nome_norm);
-create unique index if not exists bebidas_sessoes_senha_token_hash_uidx
-  on public.bebidas_sessoes_senha (token_hash);
+do $idx_sessao$
+begin
+  begin
+    create unique index if not exists bebidas_sessoes_senha_token_hash_uidx
+      on public.bebidas_sessoes_senha (token_hash);
+  exception when others then null; -- duplicidade antiga: não trava a migração
+  end;
+  if exists (select 1 from information_schema.tables
+             where table_schema='public' and table_name='bebidas_sessoes'
+               and table_type='BASE TABLE') then
+    begin
+      create unique index if not exists bebidas_sessoes_token_hash_uidx
+        on public.bebidas_sessoes (token_hash);
+    exception when others then null;
+    end;
+  end if;
+end $idx_sessao$;
 create unique index if not exists bebidas_login_tentativas_nome_uidx
   on public.bebidas_login_tentativas (nome_norm);
 do $idx$

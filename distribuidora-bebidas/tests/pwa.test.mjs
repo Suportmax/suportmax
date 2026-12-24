@@ -488,3 +488,18 @@ teste('migracao adaptada ao schema real uuid (24/12 noite)', () => {
     'casamento por nome_norm, id uuid gerado pelo banco');
   assert.ok(sql.includes('revogada_em is null'), 'sessao revogada nao entra');
 });
+
+teste('migracao tolera bebidas_sessoes antiga com token sem token_hash', () => {
+  const sql = ler('migracao-login-usuario-senha.sql');
+  assert.ok(sql.includes("['bebidas_sessoes','token_hash','text']"),
+    'adiciona token_hash na tabela de sessao antiga');
+  assert.ok(sql.includes("['bebidas_sessoes_senha','token_hash','text']") &&
+    sql.includes("['bebidas_sessoes_senha','usuario_id','uuid']") &&
+    sql.includes("['bebidas_usuarios_senha','empresa_id','uuid']") &&
+    sql.includes("['bebidas_empresa_state','data'"),
+    'normaliza colunas que faltam em todas as variantes');
+  assert.ok(sql.includes("set token_hash = encode(digest(token, ''sha256''), ''hex'')"),
+    'preenche token_hash a partir do token antigo');
+  assert.ok(sql.includes('set search_path = public, extensions;'),
+    'digest do pgcrypto em extensions nao quebra a normalizacao');
+});
