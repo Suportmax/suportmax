@@ -252,9 +252,18 @@ input::placeholder { color: #8f887a; }
 .faixaAcesso { display: flex; flex-direction: column; gap: 10px; }
 .faixaBotoes { display: flex; gap: 10px; }
 .faixaBotoes .btn { min-height: 54px; font-size: 17px; }
+/* Topo logado: Atualizar mesas + Trocar senha + Logoff lado a lado,
+   cabendo inteiros no celular sem empurrar a tela. */
+.faixaBotoes.tresBotoes { gap: 8px; }
+.faixaBotoes.tresBotoes .btn {
+  flex: 1 1 0; min-width: 0; padding: 8px 4px;
+  font-size: 14.5px; line-height: 1.15; overflow-wrap: anywhere;
+}
 @media (min-width: 700px) {
   .faixaAcesso { flex-direction: row; align-items: center; justify-content: space-between; }
   .faixaBotoes { flex: 0 0 340px; }
+  .faixaBotoes.tresBotoes { flex: 0 1 540px; }
+  .faixaBotoes.tresBotoes .btn { font-size: 16px; padding: 10px 8px; }
 }
 
 /* ---- Melhorias por tela + relatório diário + cupom 80mm ---- */

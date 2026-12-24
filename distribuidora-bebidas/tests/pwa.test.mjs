@@ -376,3 +376,22 @@ teste('sincronizacao rapida entre aparelhos (24/12)', () => {
   assert.ok(app.includes('if (gravouAgora && !usuariosSincronizados())'),
     'sem reler a nuvem inteira quando usuarios ja confirmados');
 });
+
+teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
+  const app = ler('app.js');
+  const css = ler('styles.css');
+  const iMesas = app.indexOf('id="atualizarMesasTopo"');
+  const iSenha = app.indexOf('id="trocarSenhaTopo"');
+  const iLogoff = app.indexOf('id="trocarUsuarioTopo"');
+  assert.ok(iMesas > -1 && iSenha > iMesas && iLogoff > iSenha,
+    'Atualizar mesas ao lado de Trocar senha, Logoff continua visivel');
+  assert.ok(app.includes('🔄 Atualizar mesas'), 'rotulo inteiro do botao');
+  assert.ok(app.includes("sincronizar('manual-mesas')"),
+    'botao forca sincronizacao imediata');
+  assert.ok(app.includes("toast('✅ Mesas atualizadas.')"),
+    'feedback curto de que atualizou');
+  assert.ok(app.includes('bm.onclick = atualizarMesasAgora'),
+    'botao ligado na acao, sem recarregar pagina nem pedir login');
+  assert.ok(css.includes('.faixaBotoes.tresBotoes'),
+    'tres botoes do topo cabem no celular sem empurrar a tela');
+});

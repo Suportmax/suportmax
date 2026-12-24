@@ -1666,6 +1666,7 @@ try {
 } catch (e) {}
 let sincronizandoAgora = false;
 let syncDeNovo = false;
+let atualizandoMesasManual = false;
 let canalRealtime = null;
 let canalAviso = null;      // broadcast: avisa os outros aparelhos na hora
 let nomeCanalAvisoAtual = '';
@@ -2210,6 +2211,31 @@ async function carregarAcessoLeve() {
 async function baixarDaNuvem() { return sincronizar('manual'); }
 async function enviarParaNuvem() { pendenteSync = true; gravarSyncLocal(); return sincronizar('envio'); }
 
+/* Botão "Atualizar mesas" (pedido do Cláudio 24/12): força a
+   sincronização na hora e redesenha mesas/balcão/vendas sem recarregar
+   a página e sem pedir login. A atualização automática de 2s continua;
+   este botão é o atalho manual de quem quer conferir agora. */
+async function atualizarMesasAgora() {
+  if (atualizandoMesasManual) return;
+  atualizandoMesasManual = true;
+  atualizarTopo();
+  try {
+    /* Se um ciclo automático estiver no meio, espera ele terminar e
+       roda um ciclo novo, pra trazer o que chegou depois dele. */
+    for (let i = 0; i < 100 && sincronizandoAgora; i++) {
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const ok = await sincronizar('manual-mesas');
+    renderizarTudo();
+    if (ok) toast('✅ Mesas atualizadas.');
+    else if (!navigator.onLine) toast('📴 Sem internet: mesas como estão neste aparelho.');
+    else toast('⚠️ Não deu para atualizar agora. Tente de novo.');
+  } finally {
+    atualizandoMesasManual = false;
+    atualizarTopo();
+  }
+}
+
 /* ---------------- UI geral ---------------- */
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -2254,13 +2280,18 @@ function atualizarTopo() {
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
-      '<div class="faixaBotoes">' +
+      '<div class="faixaBotoes tresBotoes">' +
+      '<button class="btn claro cresce" id="atualizarMesasTopo"' +
+        (atualizandoMesasManual ? ' disabled' : '') + '>' +
+        (atualizandoMesasManual ? '🔄 Atualizando…' : '🔄 Atualizar mesas') + '</button>' +
       '<button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
       '<button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
     if (bt) bt.onclick = fazerLogoff;
     const bs = document.getElementById('trocarSenhaTopo');
     if (bs) bs.onclick = abrirTrocarMinhaSenha;
+    const bm = document.getElementById('atualizarMesasTopo');
+    if (bm) bm.onclick = atualizarMesasAgora;
   } else if (!usuario && temUsuariosLocais()) {
     definirStatusSync('🔒 Tela de login', '<span style="color:#ffc400;font-weight:800">Entrar com usuário e senha ›</span>', mostrarTelaLogin);
     aviso.hidden = false;
