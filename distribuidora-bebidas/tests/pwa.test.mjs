@@ -471,3 +471,20 @@ teste('login da Emily recusado no banco mostra erro real (24/12 noite)', () => {
   assert.ok(sql.includes("'motivo', 'nao-encontrado'"),
     'banco distingue usuario ausente de senha divergente');
 });
+
+teste('migracao adaptada ao schema real uuid (24/12 noite)', () => {
+  const sql = ler('migracao-login-usuario-senha.sql');
+  // Schema real: id uuid, senha_sal/senha_hash, 0 usuarios, empresa do state.
+  assert.ok(sql.includes('id uuid primary key default gen_random_uuid()'));
+  assert.ok(sql.includes('senha_sal') && sql.includes('senha_hash'));
+  assert.ok(!/\bu\.sal\b|\bu\.hash\b|insert into public\.bebidas_usuarios_senha\n  \(empresa_id, id,/.test(sql),
+    'nada de id texto/sal/hash nas colunas do banco');
+  assert.ok(sql.includes('bebidas_empresa_unica()') &&
+    sql.includes('from public.bebidas_empresa_state'),
+    'empresa descoberta do state, nunca inventada');
+  assert.ok(sql.includes('drop function if exists public.bebidas_login_usuario(text, text, text)'),
+    'remove variante antiga que fazia o app cair no local');
+  assert.ok(sql.includes('on conflict (empresa_id, nome_norm)'),
+    'casamento por nome_norm, id uuid gerado pelo banco');
+  assert.ok(sql.includes('revogada_em is null'), 'sessao revogada nao entra');
+});
