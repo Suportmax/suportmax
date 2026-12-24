@@ -324,7 +324,7 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
     assert.ok(sql.includes('bebidas_senha_confere(\n       admin_item'),
       'bootstrap confere senha do admin contra sal/hash enviado');
     assert.ok(sql.includes(
-      'grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) to anon'),
+      'grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb) to anon'),
       'bootstrap chamavel sem sessao antiga');
     assert.ok(sql.includes(
       'revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon'),
@@ -338,6 +338,14 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
     'Verificar sem sessao antiga usa o bootstrap');
   assert.ok(app.includes('Confirme a senha do Administrador'),
     'bootstrap pede a senha do Administrador');
+  assert.ok(app.includes('p_payload: { usuarios: lista, admin_nome: admin.nome, admin_senha: senhaAdmin }'),
+    'app chama bootstrap com um so argumento jsonb, igual ao banco');
+  for (const sql of [mig, sup]) {
+    assert.ok(sql.includes('bebidas_bootstrap_usuarios_senha(p_payload jsonb)'),
+      'bootstrap no SQL com assinatura unica (jsonb)');
+    assert.ok(sql.includes('drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb, text, text)'),
+      'SQL remove a assinatura antiga de 3 argumentos');
+  }
   assert.ok(!app.includes('não achei a sessão antiga do Administrador para enviar'),
     'sem o beco sem saida da sessao antiga');
 });

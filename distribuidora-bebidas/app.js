@@ -1206,11 +1206,20 @@ $$;
 -- Importação normal continua sendo bebidas_importar_usuarios_senha,
 -- só para Administrador autenticado; esta aqui não atualiza nem apaga
 -- usuário nenhum, porque só existe enquanto não há usuário nenhum.
-create or replace function public.bebidas_bootstrap_usuarios_senha(
-  p_usuarios jsonb, p_admin_nome text, p_admin_senha text)
+-- Assinatura ÚNICA: um só argumento jsonb (p_payload com usuarios,
+-- admin_nome e admin_senha), igual à chamada do app. Em 24/12/2026 o
+-- banco tinha a função como (jsonb) e o app chamava (jsonb, text, text):
+-- o PostgREST respondeu "função não encontrada" mesmo com o código rodado.
+-- O drop abaixo remove a assinatura antiga de 3 argumentos, se existir,
+-- para nunca sobrar overload ambíguo.
+drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb, text, text);
+create or replace function public.bebidas_bootstrap_usuarios_senha(p_payload jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare
+  p_usuarios jsonb := p_payload -> 'usuarios';
+  p_admin_nome text := p_payload ->> 'admin_nome';
+  p_admin_senha text := p_payload ->> 'admin_senha';
   v_empresa uuid;
   v_empresas integer;
   item jsonb;
@@ -1305,7 +1314,7 @@ revoke all on function public.bebidas_gravar_estado_token(text, jsonb) from publ
 revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text) from public;
 revoke all on function public.bebidas_sair_usuario(text) from public;
 revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
-revoke all on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) from public;
+revoke all on function public.bebidas_bootstrap_usuarios_senha(jsonb) from public;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
@@ -1314,7 +1323,7 @@ grant execute on function public.bebidas_sair_usuario(text) to anon, authenticat
 grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
 -- Bootstrap: anon só porque o aparelho perdeu a sessão antiga; a função
 -- se recusa a rodar se já existir qualquer usuário no banco (acima).
-grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) to anon, authenticated;
+grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb) to anon, authenticated;
 
 notify pgrst, 'reload schema';`;
 
@@ -1920,8 +1929,10 @@ async function bootstrapUsuariosLocaisParaBanco(senhaAdmin) {
   if (importandoUsuarios) return { ok: false, motivo: 'em-andamento' };
   importandoUsuarios = true;
   try {
+    /* Um só argumento jsonb, igual à assinatura no banco
+       (bebidas_bootstrap_usuarios_senha(p_payload jsonb)). */
     const { data, error } = await supabaseClient.rpc('bebidas_bootstrap_usuarios_senha',
-      { p_usuarios: lista, p_admin_nome: admin.nome, p_admin_senha: senhaAdmin });
+      { p_payload: { usuarios: lista, admin_nome: admin.nome, admin_senha: senhaAdmin } });
     if (error) throw error;
     loginSenhaDisponivel = true;
     try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
@@ -4465,7 +4476,8 @@ function ligarUsuarios() {
     } catch (e) {
       if (erroMigracaoPendente(e)) {
         loginSenhaDisponivel = false;
-        toast('Falta rodar o código atualizado uma vez: toque em Copiar código, cole no SQL Editor do projeto distribuidora-bebidas, Run, e volte aqui em verificar.');
+        toast('Falta rodar o código atualizado uma vez: toque em Copiar código, cole no SQL Editor do projeto distribuidora-bebidas, Run, e volte aqui em verificar. (' +
+          String((e && (e.message || e.code)) || e).slice(0, 160) + ')');
       } else if (/Bootstrap já feito/i.test(String((e && e.message) || e))) {
         loginSenhaDisponivel = true;
         toast('✅ Já existem usuários no banco. Faça logoff e entre com usuário e senha; em outro aparelho também já entra direto.');
