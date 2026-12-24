@@ -733,6 +733,368 @@ $$;
 -- (foi a suspeita do erro "resposta inesperada" em 2026-12-21).
 notify pgrst, 'reload schema';`;
 
+/* Migração única (24/12/2026): login só usuário+senha sincronizando
+   automático em qualquer aparelho, sem ativação e sem e-mail de dono.
+   Enquanto o Administrador não rodar no painel, o sistema continua
+   funcionando como estava (sessão antiga deste aparelho, se houver). */
+const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e senha, sincronização automática
+-- Rodar UMA VEZ no SQL Editor do projeto Supabase "distribuidora-bebidas"
+-- (o projeto separado do CRM). Idempotente: pode rodar de novo sem apagar nada.
+--
+-- O que muda: acabou a "ativação de sincronização neste aparelho" e o
+-- e-mail do dono no uso diário. Cada usuário cadastrado pelo Administrador
+-- (nome + senha + acesso) entra em qualquer aparelho só com usuário e
+-- senha, recebe um token de sessão do banco e sincroniza produtos,
+-- vendas, contas e usuários automaticamente.
+--
+-- Segurança: as tabelas novas ficam fechadas (RLS ligado, sem policy e
+-- sem grant para anon/authenticated). Só as funções abaixo, que conferem
+-- senha/token/papel, leem e gravam. Senha continua só como sal + hash
+-- SHA-256 (nunca texto puro). Token fica guardado só como hash.
+-- Os usuários que já existem (usuariosLocais do estado da empresa) são
+-- importados com o mesmo sal/hash: ninguém precisa trocar de senha.
+
+create extension if not exists pgcrypto;
+
+create table if not exists public.bebidas_usuarios_senha (
+  empresa_id uuid not null references public.bebidas_empresas(id) on delete cascade,
+  id text not null,
+  nome text not null,
+  nome_norm text not null,
+  papel text not null default 'garcom'
+    check (papel in ('admin','caixa','garcom','estoque','consulta')),
+  ativo boolean not null default true,
+  sal text not null default '',
+  hash text not null default '',
+  atualizado_em timestamptz not null default now(),
+  primary key (empresa_id, id),
+  unique (empresa_id, nome_norm)
+);
+
+create table if not exists public.bebidas_sessoes_senha (
+  token_hash text primary key,
+  empresa_id uuid not null,
+  usuario_id text not null,
+  expira_em timestamptz not null,
+  criado_em timestamptz not null default now(),
+  foreign key (empresa_id, usuario_id)
+    references public.bebidas_usuarios_senha(empresa_id, id) on delete cascade
+);
+
+create table if not exists public.bebidas_login_tentativas (
+  nome_norm text primary key,
+  falhas integer not null default 0,
+  bloqueado_ate timestamptz,
+  atualizado_em timestamptz not null default now()
+);
+
+alter table public.bebidas_usuarios_senha enable row level security;
+alter table public.bebidas_sessoes_senha enable row level security;
+alter table public.bebidas_login_tentativas enable row level security;
+revoke all on table public.bebidas_usuarios_senha from public, anon, authenticated;
+revoke all on table public.bebidas_sessoes_senha from public, anon, authenticated;
+revoke all on table public.bebidas_login_tentativas from public, anon, authenticated;
+
+-- Nome normalizado igual ao app: minúsculas, sem acento, espaço único.
+create or replace function public.bebidas_nome_norm(p_nome text)
+returns text
+language sql immutable as $$
+  select trim(regexp_replace(
+    translate(lower(coalesce(p_nome, '')),
+      'áàâãäéèêëíìîïóòôõöúùûüçñ',
+      'aaaaaeeeeiiiiooooouuuucn'),
+    '\s+', ' ', 'g'));
+$$;
+
+-- Importa os usuários que já existem no estado sincronizado da empresa
+-- (mesmo id, sal e hash). Rodar de novo só atualiza quem mudou.
+insert into public.bebidas_usuarios_senha
+  (empresa_id, id, nome, nome_norm, papel, ativo, sal, hash, atualizado_em)
+select distinct on (s.empresa_id, public.bebidas_nome_norm(u->>'nome'))
+       s.empresa_id,
+       u->>'id',
+       trim(u->>'nome'),
+       public.bebidas_nome_norm(u->>'nome'),
+       case when u->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+            then u->>'papel' else 'garcom' end,
+       coalesce((u->>'ativo')::boolean, true),
+       coalesce(u->>'sal', ''),
+       coalesce(u->>'hash', ''),
+       now()
+from public.bebidas_empresa_state s
+cross join lateral jsonb_array_elements(
+  case when jsonb_typeof(s.data->'usuariosLocais') = 'array'
+       then s.data->'usuariosLocais' else '[]'::jsonb end) u
+where coalesce(u->>'id', '') <> '' and coalesce(trim(u->>'nome'), '') <> ''
+order by s.empresa_id, public.bebidas_nome_norm(u->>'nome'),
+         coalesce(u->>'atualizadoEm', '') desc
+on conflict (empresa_id, id) do update
+  set nome = excluded.nome,
+      nome_norm = excluded.nome_norm,
+      papel = excluded.papel,
+      ativo = excluded.ativo,
+      sal = excluded.sal,
+      hash = excluded.hash,
+      atualizado_em = now();
+
+-- Confere a senha contra o sal+hash guardado (mesma fórmula do app:
+-- sha256 de "sal:senha", com ou sem o prefixo "sha256:").
+create or replace function public.bebidas_senha_confere(
+  p_sal text, p_hash text, p_senha text)
+returns boolean
+language sql immutable as $$
+  select coalesce(p_sal, '') <> '' and (
+    'sha256:' || encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(coalesce(p_hash, ''))
+    or encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(coalesce(p_hash, ''))
+  );
+$$;
+
+-- Login usuário + senha. Devolve token de sessão (30 dias) e o usuário.
+-- 5 senhas erradas seguidas bloqueiam o nome por 5 minutos.
+create or replace function public.bebidas_login_usuario(p_nome text, p_senha text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_norm text := public.bebidas_nome_norm(p_nome);
+  u public.bebidas_usuarios_senha;
+  t public.bebidas_login_tentativas;
+  v_token text;
+  v_empresa_nome text;
+begin
+  if v_norm = '' or coalesce(p_senha, '') = '' then
+    return jsonb_build_object('ok', false, 'motivo', 'senha');
+  end if;
+  select * into t from public.bebidas_login_tentativas where nome_norm = v_norm;
+  if t is not null and t.bloqueado_ate is not null and t.bloqueado_ate > now() then
+    return jsonb_build_object('ok', false, 'motivo', 'bloqueado',
+      'minutos', greatest(1, ceil(extract(epoch from (t.bloqueado_ate - now())) / 60)::int));
+  end if;
+  select * into u from public.bebidas_usuarios_senha
+    where nome_norm = v_norm
+    order by ativo desc, atualizado_em desc
+    limit 1;
+  if u is null or not public.bebidas_senha_confere(u.sal, u.hash, p_senha) then
+    insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
+    values (v_norm, 1, null, now())
+    on conflict (nome_norm) do update
+      set falhas = case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                          and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                        then 1 else public.bebidas_login_tentativas.falhas + 1 end,
+          bloqueado_ate = case
+            when (case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                        and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                       then 1 else public.bebidas_login_tentativas.falhas + 1 end) >= 5
+            then now() + interval '5 minutes' else null end,
+          atualizado_em = now();
+    return jsonb_build_object('ok', false, 'motivo', 'senha');
+  end if;
+  if not u.ativo then
+    return jsonb_build_object('ok', false, 'motivo', 'desativado');
+  end if;
+  delete from public.bebidas_login_tentativas where nome_norm = v_norm;
+  delete from public.bebidas_sessoes_senha where expira_em <= now();
+  v_token := encode(gen_random_bytes(32), 'hex');
+  insert into public.bebidas_sessoes_senha (token_hash, empresa_id, usuario_id, expira_em)
+  values (encode(digest(v_token, 'sha256'), 'hex'), u.empresa_id, u.id,
+          now() + interval '30 days');
+  select nome into v_empresa_nome from public.bebidas_empresas where id = u.empresa_id;
+  return jsonb_build_object(
+    'ok', true,
+    'token', v_token,
+    'empresaId', u.empresa_id,
+    'empresaNome', coalesce(v_empresa_nome, ''),
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
+end;
+$$;
+
+-- Quem é o dono do token (sessão válida e usuário ativo), ou null.
+create or replace function public.bebidas_usuario_do_token(p_token text)
+returns public.bebidas_usuarios_senha
+language sql stable security definer set search_path = public as $$
+  select u.* from public.bebidas_sessoes_senha s
+  join public.bebidas_usuarios_senha u
+    on u.empresa_id = s.empresa_id and u.id = s.usuario_id
+  where s.token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
+    and s.expira_em > now() and u.ativo
+  limit 1;
+$$;
+
+create or replace function public.bebidas_ler_estado_token(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  u public.bebidas_usuarios_senha;
+  s public.bebidas_empresa_state;
+begin
+  u := public.bebidas_usuario_do_token(p_token);
+  if u is null then raise exception 'Sessão inválida. Entre com usuário e senha de novo.'; end if;
+  select * into s from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+  if s is null then
+    return jsonb_build_object('data', '{}'::jsonb, 'updated_at', null,
+      'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
+  end if;
+  return jsonb_build_object('data', s.data, 'updated_at', s.updated_at,
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
+end;
+$$;
+
+-- Grava respeitando o papel de quem entrou com usuário e senha
+-- (mesmas regras da gravação antiga por e-mail):
+--   consulta: não grava nada
+--   garcom:   só mesas e comandas do balcão
+--   estoque:  só produtos
+--   caixa:    mesas, comandas, vendas, caixa do dia e baixa de estoque
+--   admin:    tudo; e a tabela de usuários acompanha o cadastro
+--             (criar/trocar senha/papel/desativar/excluir vale na hora
+--             em todos os aparelhos)
+create or replace function public.bebidas_gravar_estado_token(p_token text, p_data jsonb)
+returns timestamptz
+language plpgsql security definer set search_path = public as $$
+declare
+  u public.bebidas_usuarios_senha;
+  atual jsonb;
+  secao text;
+  permitidas text[];
+  agora timestamptz := now();
+  item jsonb;
+begin
+  u := public.bebidas_usuario_do_token(p_token);
+  if u is null then raise exception 'Sessão inválida. Entre com usuário e senha de novo.'; end if;
+  if u.papel = 'consulta' then
+    raise exception 'Seu acesso é só de consulta (relatório).';
+  end if;
+  select data into atual from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+  atual := coalesce(atual, '{}'::jsonb);
+  if u.papel <> 'admin' and atual <> '{}'::jsonb then
+    permitidas := case u.papel
+      when 'garcom' then array['mesas','balcoes','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao']
+      when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
+      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
+      else array[]::text[]
+    end;
+    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
+      if secao = any(permitidas) then
+        if u.papel = 'caixa' and secao = 'produtos' then
+          if exists (
+            select 1
+            from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) novo
+            full join jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb)) velho
+              on velho->>'id' = novo->>'id'
+            where (novo - 'estoque' - 'updatedAt') is distinct from (velho - 'estoque' - 'updatedAt')
+          ) then
+            raise exception 'Caixa não altera cadastro de produto, só baixa o estoque na venda.';
+          end if;
+        end if;
+        continue;
+      end if;
+      if not public.bebidas_secao_igual(p_data -> secao, atual -> secao) then
+        raise exception 'Seu acesso (%) não pode alterar %.', u.papel, secao;
+      end if;
+    end loop;
+  end if;
+  insert into public.bebidas_empresa_state (empresa_id, data, updated_at)
+  values (u.empresa_id, p_data, agora)
+  on conflict (empresa_id)
+  do update set data = excluded.data, updated_at = agora;
+  -- Só sincroniza o cadastro se ele vier com pelo menos um Administrador
+  -- ativo: estado vazio/atrasado nunca apaga os usuários do banco.
+  if u.papel = 'admin' and jsonb_typeof(p_data->'usuariosLocais') = 'array'
+     and exists (select 1 from jsonb_array_elements(p_data->'usuariosLocais') adm
+                 where adm->>'papel' = 'admin'
+                   and coalesce((adm->>'ativo')::boolean, true)) then
+    for item in select * from jsonb_array_elements(p_data->'usuariosLocais') loop
+      if coalesce(item->>'id', '') <> '' and coalesce(trim(item->>'nome'), '') <> '' then
+        insert into public.bebidas_usuarios_senha
+          (empresa_id, id, nome, nome_norm, papel, ativo, sal, hash, atualizado_em)
+        values (u.empresa_id, item->>'id', trim(item->>'nome'),
+          public.bebidas_nome_norm(item->>'nome'),
+          case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
+               then item->>'papel' else 'garcom' end,
+          coalesce((item->>'ativo')::boolean, true),
+          coalesce(item->>'sal', ''), coalesce(item->>'hash', ''), agora)
+        on conflict (empresa_id, id) do update
+          set nome = excluded.nome, nome_norm = excluded.nome_norm,
+              papel = excluded.papel, ativo = excluded.ativo,
+              sal = excluded.sal, hash = excluded.hash,
+              atualizado_em = agora;
+      end if;
+    end loop;
+    delete from public.bebidas_usuarios_senha x
+    where x.empresa_id = u.empresa_id
+      and not exists (
+        select 1 from jsonb_array_elements(p_data->'usuariosLocais') y
+        where y->>'id' = x.id);
+  end if;
+  return agora;
+end;
+$$;
+
+-- Trocar a própria senha (qualquer papel): confere a atual no banco,
+-- guarda só sal+hash novo e atualiza o cadastro no estado da empresa.
+create or replace function public.bebidas_trocar_minha_senha(
+  p_token text, p_senha_atual text, p_sal text, p_hash text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  u public.bebidas_usuarios_senha;
+  atual jsonb;
+  novos jsonb;
+begin
+  u := public.bebidas_usuario_do_token(p_token);
+  if u is null then raise exception 'Sessão inválida. Entre com usuário e senha de novo.'; end if;
+  if not public.bebidas_senha_confere(u.sal, u.hash, p_senha_atual) then
+    return jsonb_build_object('ok', false, 'motivo', 'senha-atual');
+  end if;
+  if coalesce(p_sal, '') = '' or coalesce(p_hash, '') !~ '^sha256:[0-9a-f]{64}$' then
+    return jsonb_build_object('ok', false, 'motivo', 'formato');
+  end if;
+  update public.bebidas_usuarios_senha
+    set sal = p_sal, hash = p_hash, atualizado_em = now()
+    where empresa_id = u.empresa_id and id = u.id;
+  select data into atual from public.bebidas_empresa_state where empresa_id = u.empresa_id;
+  if atual is not null and jsonb_typeof(atual->'usuariosLocais') = 'array' then
+    select coalesce(jsonb_agg(
+      case when item->>'id' = u.id
+        then item || jsonb_build_object('sal', p_sal, 'hash', p_hash,
+               'atualizadoEm', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+        else item end), '[]'::jsonb)
+      into novos
+      from jsonb_array_elements(atual->'usuariosLocais') item;
+    update public.bebidas_empresa_state
+      set data = jsonb_set(atual, '{usuariosLocais}', novos), updated_at = now()
+      where empresa_id = u.empresa_id;
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.bebidas_sair_usuario(p_token text)
+returns boolean
+language sql security definer set search_path = public as $$
+  delete from public.bebidas_sessoes_senha
+  where token_hash = encode(digest(coalesce(p_token, ''), 'sha256'), 'hex')
+  returning true;
+$$;
+
+revoke all on function public.bebidas_nome_norm(text) from public, anon, authenticated;
+revoke all on function public.bebidas_senha_confere(text, text, text) from public, anon, authenticated;
+revoke all on function public.bebidas_usuario_do_token(text) from public, anon, authenticated;
+revoke all on function public.bebidas_login_usuario(text, text) from public;
+revoke all on function public.bebidas_ler_estado_token(text) from public;
+revoke all on function public.bebidas_gravar_estado_token(text, jsonb) from public;
+revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text) from public;
+revoke all on function public.bebidas_sair_usuario(text) from public;
+grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
+grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
+grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
+grant execute on function public.bebidas_trocar_minha_senha(text, text, text, text) to anon, authenticated;
+grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
+
+notify pgrst, 'reload schema';
+`;
+
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function reais(centavos) { return L.formatarReais(centavos); }
@@ -881,11 +1243,35 @@ let usuariosEmpresa = null;    // lista carregada em Config (admin)
    sem e-mail. A sessão do dono no Supabase continua por trás para
    sincronizar; quem manda nas permissões da tela é o papel local. */
 let sessaoLocal = null;        // { id, nome, papel } de quem entrou com senha local
+/* Login usuário+senha direto no banco (24/12/2026): ao entrar, o banco
+   devolve um token de sessão e este aparelho sincroniza sozinho, sem
+   ativação e sem e-mail de dono. O token fica guardado neste aparelho
+   (só vale para este usuário, expira em 30 dias e o logoff apaga). */
+const CHAVE_TOKEN_SENHA = 'distribuidora-bebidas-token-senha-v1';
+let tokenSenha = null;         // { token, usuarioId }
+try { tokenSenha = JSON.parse(localStorage.getItem(CHAVE_TOKEN_SENHA) || 'null'); } catch (e) {}
+if (!tokenSenha || !tokenSenha.token) tokenSenha = null;
+let loginSenhaDisponivel = null; // null = ainda não sei; false = falta rodar a migração no banco
+function guardarTokenSenha(token, usuarioId) {
+  tokenSenha = token ? { token, usuarioId } : null;
+  try {
+    if (tokenSenha) localStorage.setItem(CHAVE_TOKEN_SENHA, JSON.stringify(tokenSenha));
+    else localStorage.removeItem(CHAVE_TOKEN_SENHA);
+  } catch (e) {}
+}
+function temSincronizacao() { return !!tokenSenha || !!usuario; }
+function erroMigracaoPendente(e) {
+  const msg = String((e && (e.message || e.code)) || e || '');
+  return /pgrst202|could not find the function|function .* does not exist|schema cache/i.test(msg);
+}
 let donoLiberado = false;      // entrou como Administrador (e-mail) nesta abertura
 /* A tela de acesso vale na ABERTURA (e ao trocar de usuário): se o
    cadastro chegar depois pela sincronização, não tranca quem já está
    usando; vale na próxima abertura. */
-let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais) || appInstalado();
+/* Aparelho novo também cai na tela de usuário e senha: é entrando
+   assim que ele sincroniza sozinho, sem conhecer os nomes antes.
+   Quem ainda não tem nenhum usuário usa "Primeira vez" no cartão. */
+let gateArmado = true;
 try {
   const retomada = JSON.parse(sessionStorage.getItem('bebidasSessaoRetomada') || 'null');
   sessionStorage.removeItem('bebidasSessaoRetomada');
@@ -898,20 +1284,10 @@ function temUsuariosLocais() { return L.precisaTelaAcessoLocal(estado.usuariosLo
 let gateUsuarioPrefill = ''; // nome vindo do botão "Entrar como ..." do e-mail do dono
 function precisaGate() {
   if (sessaoLocal) return false;
-  /* Abrir pelo icone (app instalado) sempre cai no cartao de login,
-     igual ao CRM, mesmo se este atalho ainda nao sincronizou os
-     usuarios (armazenamento do atalho e separado do Safari no iPhone):
-     o dono entra pelo e-mail uma vez, a equipe sincroniza e o espelho
-     do aparelho passa a reconhecer os nomes sem sessao. */
-  if (!temUsuariosLocais()) return appInstalado() && gateArmado && !(donoLiberado && usuario);
-  /* donoLiberado so vale com a sessao do dono viva neste aparelho.
-     Liberacao retomada de atualizacao sem sessao (logoff feito) deixava
-     o sistema aberto atras do modal de e-mail, com "emily" digitado no
-     campo do dono (foto de 21/12 06:59). Ninguem logado = tela de login. */
-  if (donoLiberado && usuario && !temUsuariosLocais()) return false;
-  /* Cadastro criado/sincronizado durante o uso nao tranca quem ja esta
-     usando (dono em modo local criando o 1o funcionario): vale na
-     proxima abertura ou no logoff, que armam o gate. */
+  /* Ninguém logado = tela de usuário e senha, em qualquer aparelho.
+     Cadastro criado durante o uso (primeira vez, criando o
+     Administrador) não tranca quem já está usando: vale na próxima
+     abertura ou no logoff, que armam o gate. */
   return gateArmado;
 }
 function mostrarTelaLogin() {
@@ -1112,7 +1488,7 @@ function salvar(agendarSync = true) {
   gravarEspelhoUsuarios();
   snapshotSalvo = cloneEstado(estado);
   pendenteSync = true; gravarSyncLocal();
-  if (agendarSync && usuario) {
+  if (agendarSync && temSincronizacao()) {
     clearTimeout(timerSync);
     timerSync = setTimeout(() => sincronizar('alteracao'), 900);
   }
@@ -1126,6 +1502,7 @@ function iniciarSupabase() {
   supabaseClient.auth.getSession().then(async ({ data }) => {
     usuario = data.session ? data.session.user : null;
     if (usuario) { await carregarAcesso(); sincronizar('abertura'); }
+    else if (tokenSenha && sessaoLocal) sincronizar('abertura');
     else atualizarTopo();
   });
   supabaseClient.auth.onAuthStateChange(async (_evento, sessao) => {
@@ -1220,6 +1597,17 @@ function assinarRealtime() {
 }
 
 async function lerRemoto() {
+  if (tokenSenha) {
+    const { data, error } = await supabaseClient.rpc('bebidas_ler_estado_token',
+      { p_token: tokenSenha.token });
+    if (error) throw error;
+    if (data && data.usuario && sessaoLocal && data.usuario.id === sessaoLocal.id &&
+        (data.usuario.papel !== sessaoLocal.papel || data.usuario.nome !== sessaoLocal.nome)) {
+      sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
+      aplicarAcessoNasAbas();
+    }
+    return data && data.data && Object.keys(data.data).length ? data.data : null;
+  }
   if (acesso.modo === 'equipe') {
     const { data, error } = await supabaseClient.rpc('bebidas_ler_estado');
     if (error) throw error;
@@ -1231,6 +1619,12 @@ async function lerRemoto() {
   return data && data.data && Object.keys(data.data).length ? data.data : null;
 }
 async function gravarRemoto() {
+  if (tokenSenha) {
+    const { error } = await supabaseClient.rpc('bebidas_gravar_estado_token',
+      { p_token: tokenSenha.token, p_data: estado });
+    if (error) throw error;
+    return;
+  }
   if (acesso.modo === 'equipe') {
     const { error } = await supabaseClient.rpc('bebidas_gravar_estado', { p_data: estado });
     if (error) throw error;
@@ -1243,17 +1637,17 @@ async function gravarRemoto() {
 }
 
 async function sincronizar(motivo) {
-  if (!supabaseClient || !usuario) { atualizarTopo(); return; }
-  if (acesso.modo === 'sem-empresa') { atualizarTopo(); return; }
-  if (acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
+  if (!supabaseClient || !temSincronizacao()) { atualizarTopo(); return; }
+  if (!tokenSenha && acesso.modo === 'sem-empresa') { atualizarTopo(); return; }
+  if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
   if (sincronizandoAgora) { syncDeNovo = true; return; }
   if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return; }
   sincronizandoAgora = true;
   syncStatus = 'sincronizando'; atualizarTopo();
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
-    if (motivo === 'periodico' || motivo === 'volta') await carregarAcessoLeve();
-    if (acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
+    if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta')) await carregarAcessoLeve();
+    if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return; }
     const remoto = await lerRemoto();
     let mudouLocal = false;
     const assinaturaRemota = remoto
@@ -1332,6 +1726,13 @@ async function sincronizar(motivo) {
     }
     if (mudouLocal) renderizarTudo();
   } catch (e) {
+    if (tokenSenha && /sessão inválida|sessao invalida/i.test(String((e && e.message) || ''))) {
+      guardarTokenSenha(null);
+      syncStatus = 'erro';
+      toast('⚠️ Sua sessão venceu. Faça logoff e entre de novo com usuário e senha para sincronizar.');
+      atualizarTopo();
+      return;
+    }
     syncStatus = !navigator.onLine ? 'offline' : 'erro';
     pendenteSync = true; gravarSyncLocal();
     const msg = String((e && e.message) || '');
@@ -1403,36 +1804,25 @@ function atualizarTopo() {
   if (precisaGate()) { aviso.hidden = true; aviso.innerHTML = ''; return; }
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (sessaoLocal) {
-    /* Nome+senha sozinho não fala com a nuvem: sem a sessão do dono
-       neste aparelho, produtos/vendas/contas ficam só aqui. Antes o
-       topo mostrava "Salvando…/Sincronizado" e ninguém percebia
-       (24/12/2026). Agora avisa e dá o botão de destravar. */
-    const semSessaoDono = !usuario;
-    const syncTexto = semSessaoDono ? '⚠️ Não está sincronizando'
-      : !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
+    /* Entrou com usuário e senha: sincroniza sozinho entre aparelhos.
+       Sem internet ou sem sessão do banco, salva no aparelho e sobe
+       quando der — sem aviso de ativação nem botão manual. */
+    const syncTexto = !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
       : syncStatus === 'sincronizando' || pendenteSync ? '☁️ Salvando…'
       : syncStatus === 'erro' ? '⚠️ Não sincronizou · salvo no aparelho'
-      : '✅ Sincronizado' + horaSync;
+      : temSincronizacao() ? '✅ Sincronizado' + horaSync
+      : '📱 Salvo neste aparelho';
     definirStatusSync(syncTexto, '👤 ' + esc(sessaoLocal.nome) + ' · ' + esc(L.nomePapel(sessaoLocal.papel)));
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
-      (semSessaoDono
-        ? '<div>⚠️ <strong>Este aparelho não está sincronizando</strong> produtos, vendas e contas com os outros. ' +
-          (sessaoLocal.papel === 'admin'
-            ? 'Toque em Ativar sincronização e faça a ativação única deste aparelho; depois todo mundo entra só com usuário e senha.'
-            : 'Peça ao Administrador para ativar a sincronização neste aparelho uma vez.') + '</div>'
-        : '') +
       '<div class="faixaBotoes">' +
-      (semSessaoDono && sessaoLocal.papel === 'admin' ? '<button class="btn primario cresce" id="donoEntrarTopo">☁️ Ativar sincronização neste aparelho</button>' : '') +
       '<button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
       '<button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
     if (bt) bt.onclick = fazerLogoff;
     const bs = document.getElementById('trocarSenhaTopo');
     if (bs) bs.onclick = abrirTrocarMinhaSenha;
-    const bd = document.getElementById('donoEntrarTopo');
-    if (bd) bd.onclick = () => abrirAcesso('entrar');
   } else if (!usuario && temUsuariosLocais()) {
     definirStatusSync('🔒 Tela de login', '<span style="color:#ffc400;font-weight:800">Entrar com usuário e senha ›</span>', mostrarTelaLogin);
     aviso.hidden = false;
@@ -1443,16 +1833,16 @@ function atualizarTopo() {
   } else if (!usuario) {
     definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Criar usuário e senha ›</span>', () => trocarAba('config'));
     aviso.hidden = false;
-    aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie seu usuário <strong>Administrador com senha</strong> em Configurações e ative a sincronização uma vez neste aparelho; depois a entrada é só usuário e senha pra todo mundo.</div>' +
+    aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie seu usuário <strong>Administrador com senha</strong> em Configurações. Depois, todo mundo entra só com usuário e senha, em qualquer aparelho, e sincroniza sozinho.</div>' +
       '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaCriarUsuario">🔑 Criar usuário e senha</button></div></div>';
     const bc = document.getElementById('faixaCriarUsuario');
     if (bc) bc.onclick = () => trocarAba('config');
   } else if (acesso.modo === 'sem-empresa') {
-    definirStatusSync('👥 Falta ativar a equipe', '<span style="color:#ffc400;font-weight:800">Toque para ver ›</span>', () => trocarAba('config'));
+    definirStatusSync('👥 Usuários e acessos', '<span style="color:#ffc400;font-weight:800">Toque para ver ›</span>', () => trocarAba('config'));
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👥 <strong>Quase lá:</strong> seu banco já tem usuários e papéis. ' +
-      'Se você é o dono, ative a equipe em <strong>Configurações → Usuários</strong> (seus dados sobem sem perder nada). ' +
-      'Funcionário entra com <strong>nome e senha</strong> cadastrados pelo administrador.</div>' +
+      'Cadastre os usuários com <strong>nome e senha</strong> em <strong>Configurações</strong>; ' +
+      'depois todo mundo entra assim, em qualquer aparelho.</div>' +
       '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaEquipe">👥 Ir para Usuários</button></div></div>';
     const fe = document.getElementById('faixaEquipe');
     if (fe) fe.onclick = () => trocarAba('config');
@@ -1492,143 +1882,6 @@ function fecharModal() {
 }
 document.getElementById('modalFechar').addEventListener('click', fecharModal);
 document.getElementById('modalFundo').addEventListener('click', e => { if (e.target.id === 'modalFundo') fecharModal(); });
-
-// Formulário de conta (usado na faixa do topo e em Config)
-function ligarBotoesConta(ids, aoConectar) {
-  const avisoConta = texto => { const el = document.getElementById(ids.aviso); if (el) el.textContent = texto; };
-  const lerLogin = () => ({
-    email: document.getElementById(ids.email).value.trim(),
-    senha: document.getElementById(ids.senha).value,
-  });
-  /* Nome sem @ aqui e funcionario no lugar errado: orienta e nem
-     tenta o Supabase (foi o "emily" no campo E-mail). */
-  /* Nome de funcionario cadastrado digitado aqui ganha saida direta:
-     botao "Entrar como emily" leva a tela de login com o nome pronto. */
-  const oferecerEntrarComoLocal = email => {
-    const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, email);
-    const aviso = document.getElementById(ids.aviso);
-    let btn = document.getElementById(ids.aviso + 'EntrarLocal');
-    if (!cadastro || cadastro.ativo === false || !aviso) { if (btn) btn.remove(); return; }
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = ids.aviso + 'EntrarLocal';
-      btn.className = 'btn verdeBtn bloco';
-      btn.style.marginTop = '8px';
-      aviso.after(btn);
-    }
-    btn.textContent = '👤 Entrar como ' + cadastro.nome;
-    btn.onclick = () => {
-      gateUsuarioPrefill = cadastro.nome;
-      gateErro = '';
-      document.getElementById('modalFundo').hidden = true;
-      mostrarTelaLogin();
-      const campoSenha = document.getElementById('gateSenha');
-      if (campoSenha) campoSenha.focus();
-    };
-  };
-  const campoEmail = document.getElementById(ids.email);
-  if (campoEmail) campoEmail.addEventListener('input', () => oferecerEntrarComoLocal(campoEmail.value.trim()));
-  const emailDonoValido = email => {
-    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return true;
-    const msg = 'Isso parece nome de usuário. Aqui é só a ativação única da sincronização, com o e-mail cadastrado, com @. No dia a dia a entrada é usuário e senha.';
-    avisoConta(msg); toast(msg);
-    oferecerEntrarComoLocal(email);
-    return false;
-  };
-  const entrar = document.getElementById(ids.entrar);
-  if (entrar) entrar.onclick = async (ev) => {
-    if (ev) ev.preventDefault();
-    if (entrar.disabled) return;
-    if (!supabaseClient) { avisoConta('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
-    const { email, senha } = lerLogin();
-    if (!email || !senha) { avisoConta('Informe o e-mail de ativação e a senha.'); toast('Informe o e-mail de ativação e a senha.'); return; }
-    if (!emailDonoValido(email)) return;
-    entrar.disabled = true; entrar.textContent = 'Entrando…';
-    let error = null;
-    try {
-      ({ error } = await supabaseClient.auth.signInWithPassword({ email, password: senha }));
-    } catch (e) { error = e; }
-    if (error) {
-      const msg = /email not confirmed/i.test(error.message)
-        ? 'Falta confirmar o e-mail. Abra o e-mail que chegou, toque no link de confirmação e entre de novo. Se não chegou, use “Reenviar e-mail de confirmação”.'
-        : /invalid login credentials/i.test(error.message)
-        ? 'E-mail ou senha não conferem. Se é a primeira vez, toque em “Criar conta”.'
-        : 'Não consegui entrar: ' + (error.message || error) + '. Confira a internet e tente de novo.';
-      avisoConta(msg); toast(msg);
-      entrar.disabled = false; entrar.textContent = 'Entrar e sincronizar';
-    } else if (aoConectar) aoConectar();
-  };
-  const criar = document.getElementById(ids.criar);
-  if (criar) criar.onclick = async () => {
-    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
-    const { email, senha } = lerLogin();
-    if (!email || !senha) { avisoConta('Informe e-mail e uma senha para criar a conta.'); toast('Informe e-mail e uma senha para criar a conta.'); return; }
-    if (!emailDonoValido(email)) return;
-    if (senha.length < 6) { avisoConta('A senha precisa ter pelo menos 6 caracteres.'); toast('A senha precisa ter pelo menos 6 caracteres.'); return; }
-    criar.disabled = true; criar.textContent = 'Criando conta…';
-    const { data, error } = await supabaseClient.auth.signUp({
-      email, password: senha,
-      options: { emailRedirectTo: window.location.href.split('#')[0] },
-    });
-    criar.disabled = false; criar.textContent = '✉️ Criar conta';
-    if (error) {
-      const msg = /already registered|already exists/i.test(error.message)
-        ? 'Esse e-mail já tem conta. Toque em “Entrar e sincronizar”.'
-        : /password/i.test(error.message)
-        ? 'Senha não aceita: use pelo menos 6 caracteres.'
-        : 'Não consegui criar a conta: ' + error.message;
-      avisoConta(msg); toast(msg); return;
-    }
-    if (data && data.session) { toast('✅ Conta criada e conectada. Sincronizando…'); if (aoConectar) aoConectar(); return; }
-    const msg = '✅ Conta criada! Agora abra seu e-mail (' + email + '), toque no link de confirmação e depois volte aqui e toque em “Entrar e sincronizar”.';
-    avisoConta(msg); toast(msg);
-  };
-  const reenviar = document.getElementById(ids.reenviar);
-  if (reenviar) reenviar.onclick = async () => {
-    if (!supabaseClient) { toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
-    const { email } = lerLogin();
-    if (!email) { avisoConta('Informe o e-mail da conta.'); toast('Informe o e-mail da conta.'); return; }
-    if (!emailDonoValido(email)) return;
-    reenviar.disabled = true; reenviar.textContent = 'Reenviando…';
-    const { error } = await supabaseClient.auth.resend({
-      type: 'signup', email,
-      options: { emailRedirectTo: window.location.href.split('#')[0] },
-    });
-    reenviar.disabled = false; reenviar.textContent = 'Reenviar e-mail de confirmação';
-    const msg = error ? 'Não consegui reenviar: ' + error.message
-      : '✉️ E-mail de confirmação reenviado para ' + email + '. Confira também a caixa de spam.';
-    avisoConta(msg); toast(msg);
-  };
-}
-
-function abrirAcesso(modo) {
-  /* Funcionário logado sem sessão do dono: o dono entra aqui uma vez
-     para destravar a sincronização deste aparelho, sem derrubar quem
-     está atendendo. Fora isso, com equipe cadastrada o e-mail do dono
-     é só pelo link da tela de login. */
-  if (temUsuariosLocais() && !(donoLiberado && usuario) && !sessaoLocal) { mostrarTelaLogin(); return; }
-  abrirModal('☁️ Ativar sincronização neste aparelho', `
-    <p class="muted">Ativação <strong>única neste aparelho</strong>, só para a sincronização entre celular e computador funcionar. No dia a dia ninguém usa e-mail: todo mundo, inclusive o Administrador, entra só com <strong>usuário e senha</strong>.</p>
-    <div class="campo"><label>E-mail de ativação (só desta vez)</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
-    <div class="campo"><label>Senha</label><input id="acessoSenha" type="password" autocomplete="${modo === 'criar' ? 'new-password' : 'current-password'}"></div>
-    <button class="btn primario bloco" id="acessoEntrar">Entrar e sincronizar</button>
-    <button class="btn verdeBtn bloco" id="acessoCriar" style="margin-top:8px">✉️ Criar conta</button>
-    <button class="btn claro bloco" id="acessoReenviar" style="margin-top:8px">Reenviar e-mail de confirmação</button>
-    <p class="muted" id="acessoAviso" style="margin-top:8px"></p>`);
-  ligarBotoesConta(
-    { email: 'acessoEmail', senha: 'acessoSenha', entrar: 'acessoEntrar', criar: 'acessoCriar', reenviar: 'acessoReenviar', aviso: 'acessoAviso' },
-    () => {
-      fecharModal();
-      if (sessaoLocal) {
-        toast('✅ Sincronização ativada neste aparelho: produtos, vendas e contas sincronizando…');
-        sincronizar('login');
-        renderizarTudo();
-      }
-    });
-  const campo = document.getElementById('acessoEmail');
-  if (campo) setTimeout(() => campo.focus(), 50);
-}
 
 function confirmar(titulo, texto, textoBotao) {
   return new Promise(resolve => {
@@ -2192,7 +2445,7 @@ function renderAvulsa() {
         ${itens.length ? '<button class="btn perigo bloco" id="limparAvulsa" style="margin-top:8px">🧹 Limpar itens</button>' : ''}
       </div>
     </div>
-    ${htmlBarraConta(conta.total, qtdItens, '💰 Fechar avulsa', 'finalizarAvulsaBarra', 'resumoAvulsaBarra', 'Venda avulsa (levar)')}`;
+    ${htmlBarraConta(conta.total, qtdItens, '💰 Fechar venda avulsa', 'finalizarAvulsaBarra', 'resumoAvulsaBarra', 'Venda avulsa (levar)')}`;
   const busca = document.getElementById('buscaAvulsa');
   const atualizarGrade = () => {
     document.getElementById('gradeAvulsa').innerHTML = htmlGradeProdutos(buscaAvulsa, 'avulsa', categoriaAvulsa, itensAvulsa);
@@ -2691,7 +2944,7 @@ function abrirSincronizarFotos() {
       <span>Trocar também as fotos que eu coloquei</span></label>
     <div class="linha-flex" style="margin-top:14px">
       <button class="btn claro cresce" id="syncFotosVoltar">Voltar</button>
-      <button class="btn primario cresce" id="syncFotosAgora">Sincronizar agora</button>
+      <button class="btn primario cresce" id="syncFotosAgora">Atualizar fotos agora</button>
     </div>`);
   document.getElementById('syncFotosVoltar').onclick = fecharModal;
   document.getElementById('syncFotosAgora').onclick = async () => {
@@ -3334,12 +3587,12 @@ function opcoesPapelLocal(selecionado) {
 async function salvarUsuariosEConfirmar(mensagemOk) {
   salvar(false);
   renderizarTudo();
-  if (!usuario) {
-    toast('⚠️ Salvo só neste aparelho. Para valer no celular e no PC, ative a sincronização neste aparelho uma vez (Configurações).');
+  if (!temSincronizacao()) {
+    toast('⚠️ Salvo só neste aparelho. Entre com usuário e senha com internet para valer em todos os aparelhos.');
     return false;
   }
-  if (acesso.modo === 'sem-empresa') {
-    toast('⚠️ Salvo só neste aparelho: falta ativar a equipe (Configurações → Usuários e acessos → Ativar equipe) para sincronizar no celular e no PC.');
+  if (!tokenSenha && acesso.modo === 'sem-empresa') {
+    toast('⚠️ Salvo só neste aparelho por enquanto. Assim que a sincronização automática estiver liberada no banco, vale em todos os aparelhos.');
     return false;
   }
   pendenteSync = true; gravarSyncLocal();
@@ -3349,7 +3602,7 @@ async function salvarUsuariosEConfirmar(mensagemOk) {
   await sincronizar('usuarios');
   renderizarTudo();
   if (usuariosSincronizados()) { toast(mensagemOk + ' Sincronizado no celular e no PC. ✅'); return true; }
-  toast('⚠️ Salvo neste aparelho, mas ainda não confirmou na nuvem. Confira a internet e toque em “Sincronizar usuários agora” em Configurações.');
+  toast('⚠️ Salvo neste aparelho, mas ainda não confirmou na nuvem. Confira a internet; ele sincroniza sozinho.');
   return false;
 }
 function htmlUsuariosLocais() {
@@ -3361,9 +3614,9 @@ function htmlUsuariosLocais() {
   return `<div class="cartao destaqueEquipe"><h3>🔑 Usuários com senha (sem e-mail)</h3>
     ${temAdminLocal ? '' : '<p class="alertaEstoqueFaixa">⚠️ <strong>Falta o seu usuário Administrador com senha.</strong> Cadastre abaixo o seu nome, uma senha e acesso <strong>Administrador</strong> — é com ele que você entra, sem e-mail.</p>'}
     <p class="muted">Cadastre o <strong>nome</strong> da pessoa, uma <strong>senha básica</strong> e o
-    <strong>acesso</strong>. Não manda e-mail nem fica atrelado a ninguém: ao abrir o sistema aparece a
-    tela de acesso, a pessoa toca no nome dela, digita a senha e entra. Você, Administrador,
-    continua entrando com seu e-mail e sua senha. Também dá para cadastrar
+    <strong>acesso</strong>. Não manda e-mail nem fica atrelado a ninguém: a pessoa entra em
+    qualquer aparelho só com <strong>usuário e senha</strong> e sincroniza sozinho. Você,
+    Administrador, entra do mesmo jeito. Também dá para cadastrar
     <strong>Administrador</strong> com senha: ele vê e mexe em <strong>tudo</strong>, inclusive
     configurações e usuários — só cadastre quem você confia de verdade.</p>
     <div class="grade2">
@@ -3375,10 +3628,7 @@ function htmlUsuariosLocais() {
     <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
     ${lista.length && !usuariosSincronizados() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
-      ainda não confirmou. ${usuario
-        ? 'Toque no botão abaixo com internet para confirmar.'
-        : 'Ative a <strong>sincronização neste aparelho</strong> uma vez; sem isso, a senha não vale no outro aparelho.'}</p>
-      ${usuario ? '<button class="btn primario bloco" id="sincronizarUsuariosAgora">🔄 Sincronizar usuários agora</button>' : ''}` : ''}
+      ainda não confirmou. Com internet, sincroniza sozinho ao entrar com usuário e senha.</p>` : ''}
     ${lista.some(u => L.usuarioLocalPrecisaRedefinir(u)) ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ Tem usuário com senha em formato antigo/incompatível (marcado abaixo). Toque em
       <strong>Redefinir senha</strong> nele uma vez e a pessoa entra normalmente.</p>` : ''}
@@ -3401,16 +3651,6 @@ function htmlUsuariosLocais() {
   </div>`;
 }
 function ligarUsuariosLocais() {
-  const btnSyncUsuarios = document.getElementById('sincronizarUsuariosAgora');
-  if (btnSyncUsuarios) btnSyncUsuarios.onclick = async () => {
-    btnSyncUsuarios.disabled = true; btnSyncUsuarios.textContent = 'Sincronizando…';
-    pendenteSync = true; gravarSyncLocal();
-    await sincronizar('usuarios');
-    renderizarTudo();
-    toast(usuariosSincronizados()
-      ? '✅ Usuários sincronizados no celular e no PC.'
-      : '⚠️ Ainda não confirmou na nuvem. Confira a internet e tente de novo.');
-  };
   const papelSel = document.getElementById('localPapel');
   const papelDescricao = document.getElementById('localPapelDescricao');
   if (papelSel && papelDescricao) {
@@ -3452,7 +3692,7 @@ function ligarUsuariosLocais() {
       u.nome + ' vai ter acesso TOTAL: vendas, relatório, produtos, configurações e usuários.',
       'Sim, virar Administrador'))) { renderizarTudo(); return; }
     if (protecao.confirmacaoForte && !(await confirmar('⚠️ É o seu próprio usuário',
-      'Você está tirando o seu próprio acesso de Administrador. Depois disso, só o dono por e-mail ou outro Administrador muda de volta. Continuar?',
+      'Você está tirando o seu próprio acesso de Administrador. Depois disso, só outro Administrador muda de volta. Continuar?',
       'Sim, continuar'))) { renderizarTudo(); return; }
     u.papel = sel.value;
     u.atualizadoEm = new Date().toISOString();
@@ -3487,7 +3727,7 @@ function ligarUsuariosLocais() {
       (protecao.confirmacaoForte ? '\n\n⚠️ É o seu próprio usuário: você sai do sistema na hora.' : ''),
       'Desativar'))) return;
     if (protecao.confirmacaoForte && !(await confirmar('⚠️ Tem certeza?',
-      'Você vai desativar o seu próprio acesso e sair agora. Para voltar, só o dono por e-mail ou outro Administrador reativa.',
+      'Você vai desativar o seu próprio acesso e sair agora. Para voltar, só outro Administrador reativa.',
       'Sim, desativar e sair'))) return;
     u.ativo = false;
     u.atualizadoEm = new Date().toISOString();
@@ -3511,7 +3751,7 @@ function ligarUsuariosLocais() {
       (protecao.confirmacaoForte ? '\n\n⚠️ É o seu próprio usuário: você sai do sistema na hora.' : ''),
       'Excluir'))) return;
     if (protecao.confirmacaoForte && !(await confirmar('⚠️ Tem certeza?',
-      'Você vai excluir o seu próprio acesso e sair agora. Para voltar, só o dono por e-mail ou outro Administrador cadastra de novo.',
+      'Você vai excluir o seu próprio acesso e sair agora. Para voltar, só outro Administrador cadastra de novo.',
       'Sim, excluir e sair'))) return;
     estado.usuariosLocais = (estado.usuariosLocais || []).filter(x => x.id !== u.id);
     await salvarUsuariosEConfirmar('🗑️ ' + u.nome + ' excluído.');
@@ -3528,7 +3768,7 @@ function htmlGateAcesso() {
   return `<div class="gateCaixa">
     <div class="gateLogoCaixa"><img class="gateLogo" src="${esc(c.logo || 'img/logo.svg')}" alt="Logo ${esc(c.nomeEmpresa || NOME_PADRAO)}"></div>
     <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
-    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>${ativos.length ? 'Toque no seu nome e digite sua senha para entrar.' : 'Este aparelho ainda não conhece os usuários. O Administrador faz a ativação única abaixo e os nomes aparecem aqui.'}</p>
+    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>${ativos.length ? 'Toque no seu nome e digite sua senha para entrar.' : 'Digite seu usuário e sua senha para entrar. Funciona em qualquer aparelho.'}</p>
     <div class="gateNomes">
       ${ativos.map(u => `<button type="button" class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
@@ -3538,16 +3778,10 @@ function htmlGateAcesso() {
       <p class="gateErro" id="gateErro" ${gateErro ? '' : 'hidden'}>${gateErro ? '⚠️ ' + esc(gateErro) : ''}</p>
       <button type="submit" class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
     </form>
+    ${ativos.length ? '' : '<button type="button" class="btn claro bloco" id="gatePrimeiraVez" style="margin-top:10px">Primeira vez neste sistema? Criar Administrador</button>'}
     <div class="gateRodape">
       <p class="muted" style="margin-top:8px;font-size:12px">Versão ${esc(window.BEBIDAS_VERSAO || '')}</p>
     </div>
-    ${ativos.length ? '' : `<form id="gateAdminForm" novalidate>
-      <p class="muted" style="margin-top:10px"><strong>Ativação única deste aparelho</strong> (só o Administrador, só desta vez). Depois disso, a entrada é só usuário e senha pra todo mundo.</p>
-      <div class="campo"><label>E-mail de ativação</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
-      <div class="campo"><label>Senha</label><input id="gateSenhaAdmin" type="password" autocomplete="current-password"></div>
-      <button type="submit" class="btn primario bloco" id="gateEntrarAdmin">Ativar e sincronizar</button>
-      <p class="muted" id="gateAdminAviso" style="margin-top:8px"></p>
-    </form>`}
   </div>`;
 }
 let gateAssinatura = '';
@@ -3586,13 +3820,10 @@ function atualizarGate() {
      redesenho de fundo com a tela ja aberta. */
   const gateJaAberto = !gate.hidden && !!document.getElementById('gateEntrar');
   const digitado = {};
-  for (const id of ['gateUsuario', 'gateSenha', 'gateEmail', 'gateSenhaAdmin']) {
+  for (const id of ['gateUsuario', 'gateSenha']) {
     const el = document.getElementById(id);
     if (el && gateJaAberto) digitado[id] = el.value;
   }
-  const formAdmin = document.getElementById('gateAdminForm');
-  const adminAberto = (gateJaAberto && !!(formAdmin && !formAdmin.hidden)) || !temUsuariosLocais();
-  const avisoAdmin = (document.getElementById('gateAdminAviso') || {}).textContent || '';
   const focado = document.activeElement && document.activeElement.id;
   gate.hidden = false;
   gate.innerHTML = htmlGateAcesso();
@@ -3605,16 +3836,15 @@ function atualizarGate() {
     const campoUsuario = document.getElementById('gateUsuario');
     if (campoUsuario) campoUsuario.value = gateUsuarioPrefill;
   }
-  if (adminAberto) {
-    const form = document.getElementById('gateAdminForm');
-    if (form) form.hidden = false;
-    const aviso = document.getElementById('gateAdminAviso');
-    if (aviso && avisoAdmin) aviso.textContent = avisoAdmin;
-    ligarBotoesConta(
-      { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
-      () => { donoLiberado = true; sessaoLocal = null; mostrarErroGate(''); renderizarTudo(); });
-  }
   if (focado && document.getElementById(focado)) document.getElementById(focado).focus();
+  const primeiraVez = document.getElementById('gatePrimeiraVez');
+  if (primeiraVez) primeiraVez.onclick = () => {
+    gateArmado = false;
+    gateErro = '';
+    trocarAba('config');
+    renderizarTudo();
+    toast('Crie seu usuário Administrador com senha em Usuários com senha. Depois, todo mundo entra só com usuário e senha.');
+  };
   gate.querySelectorAll('[data-gate-nome]').forEach(btn => btn.onclick = () => {
     document.getElementById('gateUsuario').value = btn.dataset.gateNome;
     mostrarErroGate('');
@@ -3634,29 +3864,67 @@ function atualizarGate() {
         return;
       }
       if (btn) { btn.disabled = true; btn.textContent = 'Entrando…'; }
-      const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, nome);
-      const hash = await conferirSenhaLocal(cadastro, senha);
-      const resultado = L.autenticarUsuarioLocal(estado.usuariosLocais, nome, hash);
-      if (!resultado.ok) {
-        mostrarErroGate(resultado.motivo === 'desativado'
-          ? 'Seu usuário está desativado. Fale com o administrador.'
-          : resultado.motivo === 'nao-encontrado'
-          ? 'Usuário não encontrado neste aparelho. Confira o nome ou peça ao Administrador para ativar a sincronização neste aparelho.'
-          : resultado.motivo === 'redefinir'
-          ? 'A senha deste usuário precisa ser redefinida pelo administrador em Configurações (Redefinir senha).'
-          : 'Usuário ou senha não conferem. Confira e tente de novo.');
-        const campoSenha = document.getElementById('gateSenha');
-        if (campoSenha) { campoSenha.select(); campoSenha.focus(); }
-        return;
+      /* Primeiro tenta entrar direto no banco com usuário e senha:
+         funciona em aparelho novo, sem ativação, e já sincroniza.
+         Sem internet ou com a migração ainda não rodada no banco,
+         entra pelo cadastro deste aparelho, como antes. */
+      let entrouPeloBanco = false;
+      if (supabaseClient && navigator.onLine && loginSenhaDisponivel !== false) {
+        try {
+          const { data, error } = await supabaseClient.rpc('bebidas_login_usuario',
+            { p_nome: nome.trim(), p_senha: senha });
+          if (error) throw error;
+          loginSenhaDisponivel = true;
+          if (data && data.ok && data.token && data.usuario) {
+            guardarTokenSenha(data.token, data.usuario.id);
+            sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
+            acesso = { modo: 'senha', papel: data.usuario.papel, status: 'ativo',
+              empresaId: data.empresaId || null, empresaNome: data.empresaNome || '' };
+            entrouPeloBanco = true;
+          } else if (data && data.motivo === 'bloqueado') {
+            mostrarErroGate('Muitas senhas erradas. Espere ' + (data.minutos || 5) +
+              ' minuto(s) e tente de novo.');
+            return;
+          } else if (data && data.motivo === 'desativado') {
+            mostrarErroGate('Seu usuário está desativado. Fale com o administrador.');
+            return;
+          }
+          /* motivo 'senha': pode ser cadastro novo ainda só neste
+             aparelho; o cadastro local abaixo decide. */
+        } catch (e) {
+          if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
+          /* sem internet/banco fora: cai para o cadastro do aparelho */
+        }
+      }
+      if (!entrouPeloBanco) {
+        const cadastro = L.encontrarUsuarioLocal(estado.usuariosLocais, nome);
+        const hash = await conferirSenhaLocal(cadastro, senha);
+        const resultado = L.autenticarUsuarioLocal(estado.usuariosLocais, nome, hash);
+        if (!resultado.ok) {
+          mostrarErroGate(resultado.motivo === 'desativado'
+            ? 'Seu usuário está desativado. Fale com o administrador.'
+            : resultado.motivo === 'nao-encontrado'
+            ? (loginSenhaDisponivel === false
+              ? 'Usuário não encontrado neste aparelho. Confira o nome; em aparelho novo, o Administrador precisa liberar a sincronização automática uma vez no banco (Configurações).'
+              : 'Usuário ou senha não conferem. Confira e tente de novo.')
+            : resultado.motivo === 'redefinir'
+            ? 'A senha deste usuário precisa ser redefinida pelo administrador em Configurações (Redefinir senha).'
+            : 'Usuário ou senha não conferem. Confira e tente de novo.');
+          const campoSenha = document.getElementById('gateSenha');
+          if (campoSenha) { campoSenha.select(); campoSenha.focus(); }
+          return;
+        }
+        sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
+        if (tokenSenha && tokenSenha.usuarioId !== sessaoLocal.id) guardarTokenSenha(null);
       }
       mostrarErroGate('');
       gateUsuarioPrefill = '';
-      sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
       donoLiberado = false;
       aplicarAcessoNasAbas();
       trocarAba(L.abasDoPapel(papelAtual())[0] || 'config');
       renderizarTudo();
       toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
+      if (temSincronizacao()) sincronizar('login');
     } catch (e) {
       mostrarErroGate('Não consegui entrar agora: ' + ((e && e.message) || e) +
         ' Toque em Entrar de novo; se continuar, me mostre esta mensagem.');
@@ -3686,7 +3954,7 @@ async function fazerLogoff() {
     return;
   }
   const destino = plano.voltaTelaAcesso
-    ? 'O sistema volta para a tela de usuário e senha. A sincronização entre aparelhos continua funcionando.'
+    ? 'O sistema volta para a tela de usuário e senha. Quem entrar sincroniza sozinho neste aparelho.'
     : 'O sistema fica em modo local neste aparelho.';
   const ok = await confirmar('🚪 Fazer logoff?',
     (quem ? 'Sair da conta de ' + quem + '?\n' : 'Sair?\n') + destino +
@@ -3694,6 +3962,10 @@ async function fazerLogoff() {
     'Ninguém entra no seu acesso sem a sua senha.',
     'Sim, sair');
   if (!ok) return;
+  if (tokenSenha && supabaseClient) {
+    try { await supabaseClient.rpc('bebidas_sair_usuario', { p_token: tokenSenha.token }); } catch (e) {}
+  }
+  guardarTokenSenha(null);
   sessaoLocal = null;
   donoLiberado = false;
   gateErro = '';
@@ -3703,7 +3975,7 @@ async function fazerLogoff() {
     acesso = { modo: 'local', papel: 'admin', status: 'ativo', empresaId: null, empresaNome: '' };
     usuariosEmpresa = null;
   }
-  gateArmado = plano.voltaTelaAcesso || appInstalado();
+  gateArmado = true;
   fecharModal();
   aplicarAcessoNasAbas();
   renderizarTudo();
@@ -3735,8 +4007,16 @@ function abrirTrocarMinhaSenha() {
         const hashAtual = await conferirSenhaLocal(cadastro, senhaAtual);
         const confere = L.autenticarUsuarioLocal(estado.usuariosLocais, cadastro.nome, hashAtual);
         if (!confere.ok) { toast('Senha atual não confere. Nada foi trocado.'); return; }
-        cadastro.sal = gerarSal();
-        cadastro.hash = await hashSenhaLocal(cadastro.sal, novaSenha);
+        const novoSal = gerarSal();
+        const novoHash = await hashSenhaLocal(novoSal, novaSenha);
+        if (tokenSenha && supabaseClient && navigator.onLine) {
+          const { data, error } = await supabaseClient.rpc('bebidas_trocar_minha_senha',
+            { p_token: tokenSenha.token, p_senha_atual: senhaAtual, p_sal: novoSal, p_hash: novoHash });
+          if (error && !erroMigracaoPendente(error)) throw new Error(error.message || 'Não consegui trocar a senha.');
+          if (data && !data.ok) { toast('Senha atual não confere. Nada foi trocado.'); return; }
+        }
+        cadastro.sal = novoSal;
+        cadastro.hash = novoHash;
         cadastro.atualizadoEm = new Date().toISOString();
         fecharModal();
         await salvarUsuariosEConfirmar('🔑 Senha trocada! Na próxima entrada use a nova senha.');
@@ -3767,6 +4047,7 @@ function trocarUsuario() { return fazerLogoff(); }
 function validarSessaoLocal() {
   if (!sessaoLocal) return;
   const atual = (estado.usuariosLocais || []).find(u => u.id === sessaoLocal.id);
+  if (!atual && tokenSenha && tokenSenha.usuarioId === sessaoLocal.id) return;
   if (!atual || atual.ativo === false) {
     sessaoLocal = null;
     gateArmado = true;
@@ -3794,207 +4075,45 @@ function htmlUsuarios() {
     return `<div class="cartao"><h3>👥 Meu acesso</h3>
       <p>Você entrou como <strong>${esc(sessaoLocal.nome)}</strong> · ${esc(L.nomePapel(sessaoLocal.papel))}.</p>
       <p class="muted">${esc((L.PAPEIS.find(p => p.id === sessaoLocal.papel) || {}).descricao || '')}</p>
+      <p class="muted">Em qualquer aparelho, a entrada é só <strong>usuário e senha</strong> e a
+      sincronização é automática: produtos, vendas e contas aparecem em todos.</p>
       <button class="btn claro bloco" id="trocarMinhaSenha" style="margin-bottom:8px">🔑 Trocar senha</button>
       <button class="btn perigo bloco" id="trocarUsuarioConfig">🚪 Logoff / Sair</button></div>`;
   }
-  // A seção NUNCA some: cada estado (deslogado, consultando, erro, sem
-  // empresa, pendente, desativado, funcionário, admin) tem seu cartão.
-  const secao = L.estadoSecaoUsuarios({
-    logado: !!usuario, sqlPendente: sqlEquipePendente,
-    carregando: acessoCarregando, erro: acessoErro, acesso,
-  });
-  if (secao === 'login') {
-    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
-      <p class="muted">Entre na sua conta (acima) para cadastrar funcionários e escolher o acesso de cada um:
-      quem só lança, quem fecha conta, quem vê relatório e quem mexe no estoque.</p>
-      ${htmlPapeisExplicacao()}</div>`;
-  }
-  if (secao === 'carregando') {
-    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
-      <p>⏳ Consultando seu acesso na conta <strong>${esc(usuario.email || '')}</strong>…</p>
-      <p class="muted">Um instante: já aparece aqui se você ativa a equipe ou cadastra os funcionários.</p></div>`;
-  }
-  if (secao === 'erro') {
-    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
-      <p>⚠️ ${esc(acessoErro || 'Não consegui consultar seu acesso agora.')}</p>
-      <p class="muted">Conta: ${esc(usuario.email || '')}. Seus produtos, mesas, comandas e vendas
-      continuam salvos — nada se perde.</p>
-      <button class="btn verdeBtn bloco" id="tentarAcessoNovamente">🔄 Tentar de novo</button>
-      ${htmlPapeisExplicacao()}</div>`;
-  }
-  if (secao === 'sql') {
-    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos — falta 1 passo no banco</h3>
-      <p>Para cadastrar funcionários com acesso escolhido por você, falta rodar o código novo
-      <strong>uma vez</strong> no seu Supabase. Enquanto isso, o sistema continua funcionando como hoje,
-      só com a sua conta, sem perder nada.</p>
-      <ol class="passosEquipe">
-        <li>Toque em <strong>Copiar código</strong> abaixo.</li>
-        <li>Abra o Supabase, projeto <strong>distribuidora-bebidas</strong> (o separado do CRM).</li>
-        <li>Menu <strong>SQL Editor → New query</strong>, cole o código e toque em <strong>Run</strong>.</li>
-        <li>Volte aqui e toque em <strong>Já rodei, verificar</strong>.</li>
-      </ol>
-      <div class="linha-flex">
-        <button class="btn primario cresce" id="copiarSqlEquipe">📋 Copiar código</button>
-        <button class="btn verdeBtn cresce" id="verificarEquipe">✅ Já rodei, verificar</button>
-      </div>
-      ${htmlPapeisExplicacao()}</div>`;
-  }
-  if (secao === 'ativar') {
-    return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
-      <p><strong>Você é o dono?</strong> Ative a equipe: você vira Administrador, seus produtos, mesas,
-      comandas e vendas sobem para a empresa sem perder nada, e aí você cadastra os funcionários.</p>
-      <button class="btn verdeBtn bloco" id="ativarEquipe">👑 Ativar equipe (sou o dono)</button>
-      <p class="muted">Funcionário não precisa de e-mail: o administrador cadastra
-      <strong>nome e senha</strong> em <strong>🔑 Usuários com senha</strong> aqui em Configurações.</p>
-      ${htmlPapeisExplicacao()}</div>`;
-  }
-  if (secao === 'pendente' || secao === 'desativado') {
-    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
-      <p>${acesso.status === 'pendente'
-        ? '⏳ <strong>Pedido enviado.</strong> O administrador aprova em Configurações → Usuários no aparelho dele. Quando aprovar, esta tela libera sozinha.'
-        : '🔒 <strong>Seu acesso foi desativado</strong> pelo administrador.'}</p>
-      <p class="muted">Conta: ${esc(usuario.email || '')} · Acesso pedido: ${esc(L.nomePapel(acesso.papel))}</p></div>`;
-  }
-  if (secao === 'meu-acesso') {
-    return `<div class="cartao"><h3>👥 Meu acesso</h3>
-      <p>Você está como <strong>${esc(L.nomePapel(acesso.papel))}</strong> (${esc(usuario.email || '')}).</p>
-      <p class="muted">${esc((L.PAPEIS.find(p => p.id === acesso.papel) || {}).descricao || '')}</p>
-      <p class="muted">Quem cadastra usuários e troca acessos é o Administrador.</p></div>`;
-  }
-  if (secao === 'admin') {
-    const dados = usuariosEmpresa || { membros: [] };
-    const pendentes = dados.membros.filter(m => m.status === 'pendente');
-    return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
-      ${pendentes.length ? `<p class="alertaPendentes">⏳ ${pendentes.length} pessoa(s) esperando aprovação abaixo.</p>` : ''}
-      <p class="muted">Cadastro de funcionário é só com <strong>nome e senha</strong>, na seção
-      <strong>🔑 Usuários com senha</strong> acima. Abaixo ficam só as contas de e-mail que já
-      entraram na empresa (o dono e quem já era membro).</p>
-      <h4 style="color:#ffc400;margin:16px 0 4px">Contas de e-mail da empresa</h4>
-      ${dados.membros.length ? dados.membros.map(m => `<div class="usuarioLinha ${m.status === 'pendente' ? 'pendente' : ''}">
-        <div class="cresce"><strong>${esc(m.nome || m.email || 'Usuário')}</strong>
-          <span class="selo ${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'pendenteSelo' : 'cancelada'}">${m.status === 'ativo' ? 'ativo' : m.status === 'pendente' ? 'aguardando aprovação' : 'desativado'}</span><br>
-          <span class="muted">${esc(m.email)}${m.ultimoAcesso ? ' · último acesso ' + new Date(m.ultimoAcesso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
-        <select data-usuario-papel="${m.userId}" aria-label="Acesso de ${esc(m.nome || m.email)}">${opcoesPapel(m.papel)}</select>
-        ${m.status !== 'ativo'
-          ? `<button class="btn verdeBtn" data-usuario-aprovar="${m.userId}">✅ Aprovar</button>`
-          : `<button class="btn perigo" data-usuario-desativar="${m.userId}">Desativar</button>`}
-      </div>`).join('') : '<p class="muted">Carregando usuários…</p>'}
-      ${htmlPapeisExplicacao()}
-    </div>`;
-  }
-  // Estado inesperado: aviso com tentar de novo, nunca seção vazia.
-  return `<div class="cartao destaqueEquipe"><h3>👥 Usuários e acessos</h3>
-    <p>⚠️ Não consegui identificar seu acesso agora.</p>
-    <button class="btn verdeBtn bloco" id="tentarAcessoNovamente">🔄 Tentar de novo</button></div>`;
-}
-
-async function carregarUsuariosEmpresa() {
-  if (!supabaseClient || acesso.modo !== 'equipe' || acesso.papel !== 'admin') return;
-  try {
-    const { data, error } = await supabaseClient.rpc('bebidas_listar_usuarios');
-    if (error) throw error;
-    usuariosEmpresa = data;
-    if (document.getElementById('tela-config').classList.contains('ativa')) renderConfig();
-  } catch (e) { /* mantém a lista anterior */ }
+  return `<div class="cartao"><h3>👥 Usuários e acessos</h3>
+    <p class="muted">Cadastre cada pessoa com <strong>nome, senha e acesso</strong> na seção
+    <strong>🔑 Usuários com senha</strong> acima. Depois, todo mundo entra em qualquer aparelho
+    só com usuário e senha, sem e-mail e sem ativar nada no aparelho.</p>
+    ${htmlPapeisExplicacao()}</div>`;
 }
 
 function ligarUsuarios() {
-  const tentarNovamente = document.getElementById('tentarAcessoNovamente');
-  if (tentarNovamente) tentarNovamente.onclick = async () => {
-    tentarNovamente.disabled = true; tentarNovamente.textContent = 'Consultando…';
-    acessoErro = '';
-    await carregarAcesso();
-    renderizarTudo();
-    toast(acessoErro ? '⚠️ ' + acessoErro
-      : sqlEquipePendente ? 'Ainda falta rodar o código no banco (passo acima).'
-      : acesso.modo === 'sem-empresa' ? '✅ Pronto: toque em 👑 Ativar equipe (sou o dono).'
-      : '✅ Acesso consultado: ' + L.nomePapel(acesso.papel) + '.');
-  };
-  const copiarSql = document.getElementById('copiarSqlEquipe');
-  if (copiarSql) copiarSql.onclick = async () => {
-    try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 Código copiado. Cole no SQL Editor do projeto distribuidora-bebidas e toque em Run.'); }
-    catch (e) { toast('Não consegui copiar. Use o botão Baixar supabase.sql no fim desta tela.'); }
-  };
-  const verificar = document.getElementById('verificarEquipe');
-  if (verificar) verificar.onclick = async () => {
-    verificar.disabled = true; verificar.textContent = 'Verificando…';
-    await carregarAcesso();
-    toast(acessoErro ? '⚠️ ' + acessoErro : sqlEquipePendente
-      ? 'Ainda não encontrei as tabelas novas. Confira se rodou no projeto distribuidora-bebidas e tente de novo.'
-      : '✅ Banco pronto para usuários e papéis!');
-    renderizarTudo();
-  };
-  const ativar = document.getElementById('ativarEquipe');
-  if (ativar) ativar.onclick = async () => {
-    ativar.disabled = true; ativar.textContent = 'Ativando…';
+  const copiarMigracao = document.getElementById('copiarMigracaoSenha');
+  if (copiarMigracao) copiarMigracao.onclick = async () => {
     try {
-      // Garante os dados atuais do dono antes de subir para a empresa.
-      const legado = await (async () => {
-        try {
-          const { data } = await supabaseClient.from('bebidas_state')
-            .select('data').eq('owner_id', usuario.id).maybeSingle();
-          return data && data.data && Object.keys(data.data).length ? data.data : null;
-        } catch (e) { return null; }
-      })();
-      if (legado && !L.estadoVazio(legado)) {
-        estado = L.mesclarEstados(estado, legado);
-        migrarEstado(estado);
-      }
-      const { data, error } = await supabaseClient.rpc('bebidas_criar_empresa',
-        { p_nome: estado.config.nomeEmpresa || NOME_PADRAO });
+      await navigator.clipboard.writeText(SQL_MIGRACAO_SENHA);
+      toast('📋 Código copiado. Cole no SQL Editor do projeto distribuidora-bebidas e toque em Run.');
+    } catch (e) { toast('Não consegui copiar. Selecione o código na tela e copie.'); }
+  };
+  const verificarMigracao = document.getElementById('verificarMigracaoSenha');
+  if (verificarMigracao) verificarMigracao.onclick = async () => {
+    verificarMigracao.disabled = true; verificarMigracao.textContent = 'Verificando…';
+    try {
+      const { error } = await supabaseClient.rpc('bebidas_login_usuario',
+        { p_nome: '__verificar__', p_senha: '__verificar__' });
       if (error) throw error;
-      const interpretado = L.interpretarMeuAcesso(data, { logado: !!usuario });
-      if (interpretado.tipo !== 'equipe') {
-        throw new Error('resposta inesperada da função bebidas_criar_empresa (versão antiga no banco? ' +
-          'Recebi: ' + (interpretado.diagnostico || interpretado.tipo) + ')');
-      }
-      acesso = interpretado.acesso; acessoErro = '';
-      try {
-        localStorage.setItem('bebidasEquipeAtiva', '1');
-        localStorage.setItem('bebidasAcesso', JSON.stringify(acesso));
-      } catch (e) {}
-      pendenteSync = true; gravarSyncLocal();
-      snapshotSalvo = null;
-      salvar();
-      assinarRealtime();
-      aplicarAcessoNasAbas();
-      await sincronizar('ativar-equipe');
-      usuariosEmpresa = null;
-      renderizarTudo();
-      toast('👑 Equipe ativada! Você é o Administrador. Cadastre os funcionários com nome e senha em Usuários com senha.');
+      loginSenhaDisponivel = true;
+      toast('✅ Pronto! Agora é só entrar com usuário e senha em qualquer aparelho: sincroniza sozinho.');
     } catch (e) {
-      ativar.disabled = false; ativar.textContent = '👑 Ativar equipe (sou o dono)';
-      toast('Não consegui ativar. ' + L.mensagemErroAcesso(e));
+      if (erroMigracaoPendente(e)) {
+        loginSenhaDisponivel = false;
+        toast('Ainda não encontrei o login novo no banco. Confira se rodou o código no projeto distribuidora-bebidas.');
+      } else {
+        toast('Não consegui verificar agora: ' + ((e && e.message) || e));
+      }
     }
+    renderizarTudo();
   };
-  const gerenciar = async (userId, papel, status, mensagem) => {
-    const { data, error } = await supabaseClient.rpc('bebidas_gerenciar_usuario',
-      { p_user_id: userId, p_papel: papel, p_status: status });
-    if (error) { toast('Não consegui: ' + error.message); renderConfig(); return; }
-    usuariosEmpresa = data; renderConfig(); toast(mensagem);
-  };
-  document.querySelectorAll('[data-usuario-papel]').forEach(sel => sel.onchange = () => {
-    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === sel.dataset.usuarioPapel);
-    if (membro) gerenciar(membro.userId, sel.value, membro.status,
-      'Acesso de ' + (membro.nome || membro.email) + ' agora é ' + L.nomePapel(sel.value) + '.');
-  });
-  document.querySelectorAll('[data-usuario-aprovar]').forEach(btn => btn.onclick = () => {
-    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === btn.dataset.usuarioAprovar);
-    if (membro) gerenciar(membro.userId, membro.papel, 'ativo',
-      '✅ ' + (membro.nome || membro.email) + ' aprovado como ' + L.nomePapel(membro.papel) + '.');
-  });
-  document.querySelectorAll('[data-usuario-desativar]').forEach(btn => btn.onclick = async () => {
-    const membro = (usuariosEmpresa.membros || []).find(m => m.userId === btn.dataset.usuarioDesativar);
-    if (!membro) return;
-    if (!(await confirmar('Desativar acesso',
-      'Desativar ' + (membro.nome || membro.email) + '? A pessoa perde o acesso aos dados da empresa na hora. Dá para reativar depois.',
-      'Desativar'))) return;
-    gerenciar(membro.userId, membro.papel, 'desativado',
-      '🔒 Acesso de ' + (membro.nome || membro.email) + ' desativado.');
-  });
-  if (acesso.modo === 'equipe' && acesso.papel === 'admin' && !usuariosEmpresa) {
-    carregarUsuariosEmpresa();
-  }
 }
 
 /* ---------------- Configurações ---------------- */
@@ -4028,29 +4147,35 @@ function renderConfig() {
         : '<p class="muted">🔒 Só o Administrador altera as configurações da empresa.</p>'}
     </div>
 
-    ${(sessaoLocal && !(sessaoLocal.papel === 'admin' && !usuario)) ? '' : `<div class="cartao"><h3>☁️ Sincronização (celular + computador)</h3>
-      <p class="muted">A entrada no dia a dia é só <strong>usuário e senha</strong> pra todo mundo. A sincronização entre aparelhos é ativada <strong>uma vez em cada aparelho</strong> pelo Administrador; depois disso, vendas, mesas, comandas, produtos e configurações sincronizam sozinhos.</p>
-      ${usuario ? `
-        <p>✅ Sincronização ativada neste aparelho.</p>
-        <p class="muted">${syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.' :
-          !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.' :
-          '☁️ Salvando…'}</p>
-        <div class="linha-flex">
-          <button class="btn claro cresce" id="sincronizarAgora">🔄 Sincronizar agora</button>
-          <button class="btn claro cresce" id="trocarSenhaConta">🔑 Trocar senha de ativação</button>
-        </div>`
-      : temUsuariosLocais() ? `
-        <p class="muted">🔒 A entrada é só com <strong>usuário e senha</strong>, inclusive o Administrador. Se este aparelho ainda não sincroniza, entre como Administrador e ative aqui uma vez.</p>
-        <button class="btn primario bloco" id="irTelaLogin">🔑 Ir para a tela de login</button>`
-      : `
-        <p class="muted"><strong>Ativação única deste aparelho</strong> (só o Administrador, só desta vez). Depois, ninguém usa e-mail pra entrar.</p>
-        <div class="campo"><label>E-mail de ativação</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
-        <div class="campo"><label>Senha</label><input id="loginSenha" type="password" autocomplete="current-password"></div>
-        <button class="btn primario bloco" id="entrarConta">Ativar e sincronizar</button>
-        <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Primeira vez: criar ativação</button>
-        <button class="btn claro bloco" id="reenviarConfirmacao" style="margin-top:8px">Reenviar e-mail de confirmação</button>
-        <p class="muted" id="avisoConta" style="margin-top:8px"></p>`}
-    </div>`}
+    ${(!sessaoLocal || sessaoLocal.papel === 'admin') ? `<div class="cartao"><h3>☁️ Sincronização automática</h3>
+      <p class="muted">Todo mundo entra só com <strong>usuário e senha</strong>, em qualquer aparelho,
+      e produtos, vendas, mesas, comandas e usuários sincronizam <strong>sozinhos</strong>.
+      Não tem ativação por aparelho nem botão de sincronizar.</p>
+      ${tokenSenha
+        ? `<p>✅ Sincronização automática funcionando neste aparelho.</p>
+           <p class="muted">${syncStatus === 'sincronizado' && !pendenteSync
+             ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.'
+             : !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.'
+             : '☁️ Salvando…'}</p>`
+        : loginSenhaDisponivel === false
+        ? `<p class="alertaEstoqueFaixa">⚠️ <strong>Falta 1 passo único no banco</strong> para a
+           sincronização automática valer em aparelho novo. Enquanto isso, o sistema continua
+           funcionando como estava neste aparelho, sem perder nada.</p>
+           <ol class="passosEquipe">
+             <li>Toque em <strong>Copiar código</strong> abaixo.</li>
+             <li>Abra o Supabase, projeto <strong>distribuidora-bebidas</strong> (o separado do CRM).</li>
+             <li>Menu <strong>SQL Editor → New query</strong>, cole o código e toque em <strong>Run</strong>.</li>
+             <li>Volte aqui e toque em <strong>Já rodei, verificar</strong>. Depois é só entrar com
+             usuário e senha em qualquer aparelho.</li>
+           </ol>
+           <div class="linha-flex">
+             <button class="btn primario cresce" id="copiarMigracaoSenha">📋 Copiar código</button>
+             <button class="btn verdeBtn cresce" id="verificarMigracaoSenha">✅ Já rodei, verificar</button>
+           </div>
+           <textarea class="sql" id="sqlMigracaoTexto" readonly style="margin-top:10px">${esc(SQL_MIGRACAO_SENHA)}</textarea>`
+        : `<p class="muted">Ao entrar com usuário e senha, este aparelho sincroniza sozinho.
+           Sem internet, salva no aparelho e sobe quando a internet voltar.</p>`}
+    </div>` : ''}
 
     ${htmlUsuariosLocais()}
 
@@ -4077,17 +4202,7 @@ function renderConfig() {
       ${pode('limparVendas') ? '<button class="btn perigo bloco" id="cfgLimparVendas" style="margin-top:8px">🧹 Limpar vendas (zerar histórico e relatório)</button>' : ''}
     </div>` : ''}
 
-    ${sessaoLocal ? '' : `<div class="cartao"><details>
-      <summary style="font-weight:800;color:#ffc400;cursor:pointer;min-height:44px">🗄️ Banco de dados (referência)</summary>
-      <p class="muted">${sqlEquipePendente
-        ? 'Falta rodar este código uma vez no SQL Editor do projeto <strong>distribuidora-bebidas</strong> para liberar usuários e papéis. Depois toque em “Já rodei, verificar” na área de Usuários acima.'
-        : 'O projeto Supabase da distribuidora já está com usuários, papéis e sincronização da equipe. O código abaixo fica como referência/backup.'}</p>
-      <textarea class="sql" id="sqlTexto" readonly>${esc(SQL_SUPABASE)}</textarea>
-      <div class="linha-flex" style="margin-top:10px">
-        <button class="btn claro cresce" id="copiarSql">📋 Copiar SQL</button>
-        <button class="btn claro cresce" id="baixarSql">⬇️ Baixar supabase.sql</button>
-      </div>
-    </details></div>`}`;
+`;
 
   const btnSalvarConfig = document.getElementById('salvarConfig');
   if (btnSalvarConfig) btnSalvarConfig.onclick = () => {
@@ -4130,21 +4245,6 @@ function renderConfig() {
   const removerLogo = document.getElementById('removerLogo');
   if (removerLogo) removerLogo.onclick = () => { if (!exigir('config')) return; c.logo = ''; salvar(); renderizarTudo(); };
 
-  ligarBotoesConta(
-    { email: 'loginEmail', senha: 'loginSenha', entrar: 'entrarConta', criar: 'criarConta', reenviar: 'reenviarConfirmacao', aviso: 'avisoConta' },
-    null);
-  const irLogin = document.getElementById('irTelaLogin');
-  if (irLogin) irLogin.onclick = mostrarTelaLogin;
-  const sair = document.getElementById('sairConta');
-  if (sair) sair.onclick = fazerLogoff;
-  const sincronizarBtn = document.getElementById('sincronizarAgora');
-  if (sincronizarBtn) sincronizarBtn.onclick = async () => {
-    await sincronizar('manual');
-    toast(syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado.' :
-      !navigator.onLine ? '📴 Sem internet: salvo no aparelho.' : 'Ainda não sincronizou. Tente de novo.');
-    renderConfig();
-  };
-
   const btnCfgLimpar = document.getElementById('cfgLimparVendas');
   if (btnCfgLimpar) btnCfgLimpar.onclick = limparVendasComConfirmacao;
   const baixarBackup = document.getElementById('baixarBackup');
@@ -4185,8 +4285,6 @@ function renderConfig() {
   if (btnTrocarConfig) btnTrocarConfig.onclick = fazerLogoff;
   const btnTrocarMinhaSenha = document.getElementById('trocarMinhaSenha');
   if (btnTrocarMinhaSenha) btnTrocarMinhaSenha.onclick = abrirTrocarMinhaSenha;
-  const btnTrocarSenhaConta = document.getElementById('trocarSenhaConta');
-  if (btnTrocarSenhaConta) btnTrocarSenhaConta.onclick = abrirTrocarMinhaSenha;
   document.getElementById('verificarAtualizacao').onclick = verificarAtualizacaoAgora;
   const btnInstalar = document.getElementById('instalarApp');
   if (btnInstalar) btnInstalar.onclick = async () => {
@@ -4195,18 +4293,6 @@ function renderConfig() {
     try { await eventoInstalarApp.userChoice; } catch (e) {}
     eventoInstalarApp = null;
     renderConfig();
-  };
-  const btnCopiarSql = document.getElementById('copiarSql');
-  if (btnCopiarSql) btnCopiarSql.onclick = async () => {
-    try { await navigator.clipboard.writeText(SQL_SUPABASE); toast('📋 SQL copiado (referência).'); }
-    catch (e) { document.getElementById('sqlTexto').select(); toast('Selecione o texto e copie.'); }
-  };
-  const btnBaixarSql = document.getElementById('baixarSql');
-  if (btnBaixarSql) btnBaixarSql.onclick = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([SQL_SUPABASE], { type: 'text/plain' }));
-    a.download = 'supabase.sql'; a.click();
-    URL.revokeObjectURL(a.href);
   };
 }
 

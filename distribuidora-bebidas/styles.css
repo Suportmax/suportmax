@@ -49,8 +49,11 @@ input, select, textarea { font: inherit; font-size: 16px; }
 #abas::-webkit-scrollbar { display: none; }
 #abas button {
   flex: 1 1 0; min-width: 0; border: 2px solid #3d3d3d; background: #222; color: #f5f2ea;
-  border-radius: 12px; padding: 11px 2px; font-weight: 700; font-size: 12.5px; letter-spacing: -.2px; min-height: 48px; white-space: nowrap; overflow: hidden;
+  border-radius: 12px; padding: 11px 2px; font-weight: 700; font-size: 11px; letter-spacing: -.3px; min-height: 48px; white-space: nowrap; overflow: hidden;
 }
+/* "Venda avulsa" inteiro no celular: ganha um pouco mais de largura e
+   pode quebrar em duas linhas, sem cortar nem empurrar a tela. */
+#abas button[data-aba="avulsa"] { flex: 1.3 1 0; font-size: 11.5px; white-space: normal; line-height: 1.15; padding: 6px 2px; }
 #abas button.ativa { background: #ffc400; border-color: #ffc400; color: #111; }
 
 main { padding: 12px; max-width: 1180px; margin: 0 auto; width: 100%; }
