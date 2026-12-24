@@ -846,11 +846,11 @@ create or replace function public.bebidas_senha_confere(
   p_sal text, p_hash text, p_senha text)
 returns boolean
 language sql immutable set search_path = public, extensions as $$
-  select coalesce(p_sal, '') <> '' and (
-    'sha256:' || encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
-      = lower(coalesce(p_hash, ''))
-    or encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
-      = lower(coalesce(p_hash, ''))
+  select coalesce(trim(p_sal), '') <> '' and (
+    'sha256:' || encode(digest(trim(p_sal) || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(trim(coalesce(p_hash, '')))
+    or encode(digest(trim(p_sal) || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(trim(coalesce(p_hash, '')))
   );
 $$;
 
@@ -874,11 +874,18 @@ begin
     return jsonb_build_object('ok', false, 'motivo', 'bloqueado',
       'minutos', greatest(1, ceil(extract(epoch from (t.bloqueado_ate - now())) / 60)::int));
   end if;
+  -- nome_norm gravado pode estar velho (bootstrap antigo): confere
+  -- também normalizando o nome na hora, igual ao app.
   select * into u from public.bebidas_usuarios_senha
     where nome_norm = v_norm
+       or public.bebidas_nome_norm(nome) = v_norm
     order by ativo desc, atualizado_em desc
     limit 1;
-  if u is null or not public.bebidas_senha_confere(u.sal, u.hash, p_senha) then
+  if u is null then
+    return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado',
+      'erro', 'Usuário não está no banco. O Administrador precisa sincronizar o cadastro.');
+  end if;
+  if not public.bebidas_senha_confere(u.sal, u.hash, p_senha) then
     insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
     values (v_norm, 1, null, now())
     on conflict (nome_norm) do update
@@ -891,7 +898,8 @@ begin
                        then 1 else public.bebidas_login_tentativas.falhas + 1 end) >= 5
             then now() + interval '5 minutes' else null end,
           atualizado_em = now();
-    return jsonb_build_object('ok', false, 'motivo', 'senha');
+    return jsonb_build_object('ok', false, 'motivo', 'senha',
+      'erro', 'Senha não confere com o cadastro do banco (pode ter sido trocada só no aparelho).');
   end if;
   if not u.ativo then
     return jsonb_build_object('ok', false, 'motivo', 'desativado');

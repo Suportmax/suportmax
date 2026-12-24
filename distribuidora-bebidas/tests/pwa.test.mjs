@@ -454,3 +454,20 @@ teste('aviso de atualizacao nao repete na mesma versao (24/12 noite)', () => {
   assert.ok(app.includes('mostrarBloqueioAtualizacao(publicada)'),
     'atualizacao obrigatoria de verdade continua bloqueando');
 });
+
+teste('login da Emily recusado no banco mostra erro real (24/12 noite)', () => {
+  const app = ler('app.js');
+  const sql = ler('migracao-login-usuario-senha.sql');
+  // Foto/relato: logoff+login nao resolveu, caiu no fallback local.
+  assert.ok(app.includes('detalheLoginBanco') &&
+    app.includes('banco recusou o login: '),
+    'fallback local mostra o motivo real do banco, nao manda repetir logoff');
+  assert.ok(app.includes('Repetir logoff não resolve'),
+    'aviso forte com o passo do Administrador redefinir a senha');
+  assert.ok(app.includes('bruto.access_token') && app.includes('bruto.empresa_id'),
+    'aceita formato antigo da funcao no banco e pega o token');
+  assert.ok(sql.includes("public.bebidas_nome_norm(nome) = v_norm"),
+    'login confere nome normalizado na hora, nome_norm velho nao trava');
+  assert.ok(sql.includes("'motivo', 'nao-encontrado'"),
+    'banco distingue usuario ausente de senha divergente');
+});

@@ -865,11 +865,11 @@ create or replace function public.bebidas_senha_confere(
   p_sal text, p_hash text, p_senha text)
 returns boolean
 language sql immutable set search_path = public, extensions as $$
-  select coalesce(p_sal, '') <> '' and (
-    'sha256:' || encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
-      = lower(coalesce(p_hash, ''))
-    or encode(digest(p_sal || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
-      = lower(coalesce(p_hash, ''))
+  select coalesce(trim(p_sal), '') <> '' and (
+    'sha256:' || encode(digest(trim(p_sal) || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(trim(coalesce(p_hash, '')))
+    or encode(digest(trim(p_sal) || ':' || coalesce(p_senha, ''), 'sha256'), 'hex')
+      = lower(trim(coalesce(p_hash, '')))
   );
 $$;
 
@@ -893,11 +893,18 @@ begin
     return jsonb_build_object('ok', false, 'motivo', 'bloqueado',
       'minutos', greatest(1, ceil(extract(epoch from (t.bloqueado_ate - now())) / 60)::int));
   end if;
+  -- nome_norm gravado pode estar velho (bootstrap antigo): confere
+  -- também normalizando o nome na hora, igual ao app.
   select * into u from public.bebidas_usuarios_senha
     where nome_norm = v_norm
+       or public.bebidas_nome_norm(nome) = v_norm
     order by ativo desc, atualizado_em desc
     limit 1;
-  if u is null or not public.bebidas_senha_confere(u.sal, u.hash, p_senha) then
+  if u is null then
+    return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado',
+      'erro', 'Usuário não está no banco. O Administrador precisa sincronizar o cadastro.');
+  end if;
+  if not public.bebidas_senha_confere(u.sal, u.hash, p_senha) then
     insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
     values (v_norm, 1, null, now())
     on conflict (nome_norm) do update
@@ -910,7 +917,8 @@ begin
                        then 1 else public.bebidas_login_tentativas.falhas + 1 end) >= 5
             then now() + interval '5 minutes' else null end,
           atualizado_em = now();
-    return jsonb_build_object('ok', false, 'motivo', 'senha');
+    return jsonb_build_object('ok', false, 'motivo', 'senha',
+      'erro', 'Senha não confere com o cadastro do banco (pode ter sido trocada só no aparelho).');
   end if;
   if not u.ativo then
     return jsonb_build_object('ok', false, 'motivo', 'desativado');
@@ -1669,6 +1677,7 @@ let syncDeNovo = false;
 let atualizandoMesasManual = false;
 let ultimaLeituraMesasBalcaoEm = 0; // última leitura da nuvem que trouxe mesas/balcão
 let ultimoErroSync = ''; // erro real do último ciclo, mostrado no Atualizar mesas
+let detalheLoginBanco = ''; // motivo real do banco recusar o login (24/12: Emily)
 let canalRealtime = null;
 let canalAviso = null;      // broadcast: avisa os outros aparelhos na hora
 let nomeCanalAvisoAtual = '';
@@ -2053,8 +2062,10 @@ async function bootstrapUsuariosLocaisParaBanco(senhaAdmin) {
 async function sincronizar(motivo) {
   if (!supabaseClient || !temSincronizacao()) {
     ultimoErroSync = sessaoLocal
-      ? sessaoLocal.nome + ' entrou só neste aparelho, sem sessão de sincronização. ' +
-        'Faça logoff e entre de novo com usuário e senha para sincronizar mesas e balcão.'
+      ? sessaoLocal.nome + ' entrou só neste aparelho, sem sessão de sincronização' +
+        (detalheLoginBanco ? ' (banco recusou o login: ' + detalheLoginBanco + ')' : '') +
+        '. O Administrador precisa redefinir a senha dela em Configurações ' +
+        '→ Usuários com senha e sincronizar.'
       : 'sem sessão de sincronização neste aparelho';
     atualizarTopo(); return false;
   }
@@ -4408,12 +4419,30 @@ function atualizarGate() {
          Sem internet ou com a migração ainda não rodada no banco,
          entra pelo cadastro deste aparelho, como antes. */
       let entrouPeloBanco = false;
+      detalheLoginBanco = '';
       if (supabaseClient && navigator.onLine && loginSenhaDisponivel !== false) {
         try {
-          const { data, error } = await supabaseClient.rpc('bebidas_login_usuario',
+          const { data: bruto, error } = await supabaseClient.rpc('bebidas_login_usuario',
             { p_nome: nome.trim(), p_senha: senha });
           if (error) throw error;
           loginSenhaDisponivel = true;
+          /* Aceita também o formato antigo da função no banco
+             (erro em texto, token/empresa com outros nomes): o que
+             importa é pegar o token e sincronizar, não o formato. */
+          const data = bruto && typeof bruto === 'object' ? {
+            ...bruto,
+            token: bruto.token || bruto.sessao || bruto.access_token || '',
+            empresaId: bruto.empresaId || bruto.empresa_id || null,
+            empresaNome: bruto.empresaNome || bruto.empresa_nome || '',
+            usuario: bruto.usuario ? {
+              id: bruto.usuario.id,
+              nome: bruto.usuario.nome || bruto.usuario.name || nome.trim(),
+              papel: bruto.usuario.papel || bruto.usuario.role || 'garcom',
+            } : null,
+            motivo: bruto.motivo || (/bloquead/i.test(bruto.erro || '') ? 'bloqueado'
+              : /desativad/i.test(bruto.erro || '') ? 'desativado'
+              : bruto.ok ? '' : 'senha'),
+          } : bruto;
           if (data && data.ok && data.token && data.usuario) {
             guardarTokenSenha(data.token, data.usuario.id, data.empresaId);
             sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
@@ -4429,9 +4458,16 @@ function atualizarGate() {
             return;
           }
           /* motivo 'senha': pode ser cadastro novo ainda só neste
-             aparelho; o cadastro local abaixo decide. */
+             aparelho; o cadastro local abaixo decide. Guarda o motivo
+             real do banco: se o cadastro local conferir e o banco não,
+             é divergência (senha/papel mudados só neste aparelho) e o
+             aviso tem que dizer isso, não mandar repetir logoff. */
+          if (!entrouPeloBanco) {
+            detalheLoginBanco = (data && (data.erro || data.motivo)) || 'resposta vazia do banco';
+          }
         } catch (e) {
           if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
+          detalheLoginBanco = (e && (e.message || e.code)) || String(e || 'erro de conexão');
           /* sem internet/banco fora: cai para o cadastro do aparelho */
         }
       }
@@ -4459,7 +4495,12 @@ function atualizarGate() {
            balcão NÃO sincronizam. Avisa na hora, nunca em silêncio. */
         if (!tokenSenha && !usuario) {
           ultimoErroSync = sessaoLocal.nome + ' entrou só neste aparelho, sem sessão ' +
-            'de sincronização. Faça logoff e entre de novo com usuário e senha.';
+            'de sincronização' +
+            (detalheLoginBanco ? ' (banco recusou o login: ' + detalheLoginBanco + ')' : '') +
+            '. Repetir logoff não resolve: o Administrador precisa entrar com o ' +
+            'usuário dele, redefinir a senha de ' + sessaoLocal.nome +
+            ' em Configurações → Usuários com senha e esperar sincronizar; ' +
+            'depois ' + sessaoLocal.nome + ' entra com a senha nova.';
           setTimeout(() => toast('⚠️ ' + ultimoErroSync), 600);
         }
       }
