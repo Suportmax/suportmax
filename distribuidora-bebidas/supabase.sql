@@ -734,9 +734,14 @@ notify pgrst, 'reload schema';
 -- SHA-256 (nunca texto puro). Token fica guardado só como hash.
 -- Os usuários que já existem (usuariosLocais do estado da empresa) são
 -- importados com o mesmo sal/hash: ninguém precisa trocar de senha.
--- Se o estado da empresa ainda estiver vazio, o Administrador logado
--- envia os usuários do aparelho dele ao tocar em Verificar no app
--- (bebidas_importar_usuarios_senha, sem apagar ninguém).
+-- Se o estado da empresa ainda estiver vazio, o Administrador envia os
+-- usuários do aparelho dele ao tocar em Verificar no app, sem apagar
+-- ninguém: com a sessão antiga ativa, bebidas_importar_usuarios_senha;
+-- sem ela (aparelho perdeu a sessão, caso de 24/12/2026), o bootstrap
+-- bebidas_bootstrap_usuarios_senha, que SÓ funciona com a tabela de
+-- usuários ainda vazia e uma única empresa, exige Administrador ativo
+-- na lista e a senha dele conferindo com o sal/hash enviado, e fecha
+-- para sempre depois do primeiro cadastro (trava + tabela não vazia).
 --
 -- pgcrypto no Supabase fica no schema "extensions": TODA função que usa
 -- digest() precisa de search_path = public, extensions, senão quebra
@@ -1166,6 +1171,112 @@ begin
 end;
 $$;
 
+-- Bootstrap único (24/12/2026): o aparelho do Administrador perdeu a
+-- sessão antiga e o banco ainda tem ZERO usuários, então a importação
+-- autenticada não tem como subir o cadastro que só existe no aparelho.
+-- Esta função é a única porta sem sessão, e ela se fecha sozinha:
+--   * trava de transação: duas tentativas ao mesmo tempo, uma só passa;
+--   * só roda com bebidas_usuarios_senha COMPLETAMENTE vazia — depois
+--     do primeiro cadastro, qualquer chamada é recusada, para sempre;
+--   * só com exatamente UMA empresa no banco (sem ambiguidade de dono);
+--   * a lista inteira precisa ser válida, sem id/nome repetido, com
+--     pelo menos um Administrador ativo;
+--   * quem chama precisa saber a senha desse Administrador: ela é
+--     conferida contra o sal/hash enviado (o mesmo que vai para o
+--     banco, então o login seguinte já funciona com a senha de sempre).
+-- Importação normal continua sendo bebidas_importar_usuarios_senha,
+-- só para Administrador autenticado; esta aqui não atualiza nem apaga
+-- usuário nenhum, porque só existe enquanto não há usuário nenhum.
+create or replace function public.bebidas_bootstrap_usuarios_senha(
+  p_usuarios jsonb, p_admin_nome text, p_admin_senha text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_empresa uuid;
+  v_empresas integer;
+  item jsonb;
+  validos jsonb;
+  admin_item jsonb;
+  atuais jsonb;
+  mesclados jsonb;
+  importados integer := 0;
+begin
+  perform pg_advisory_xact_lock(hashtext('bebidas_bootstrap_usuarios_senha'));
+  if exists (select 1 from public.bebidas_usuarios_senha) then
+    raise exception 'Bootstrap já feito: já existem usuários no banco. Entre com usuário e senha.';
+  end if;
+  select count(*) into v_empresas from public.bebidas_empresas;
+  if v_empresas <> 1 then
+    raise exception 'Bootstrap recusado: esperava uma única empresa no banco.';
+  end if;
+  select id into v_empresa from public.bebidas_empresas;
+  if jsonb_typeof(p_usuarios) <> 'array'
+     or jsonb_array_length(p_usuarios) = 0
+     or jsonb_array_length(p_usuarios) > 200 then
+    raise exception 'Lista de usuários inválida.';
+  end if;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into validos
+  from jsonb_array_elements(p_usuarios) u
+  where coalesce(u->>'id', '') <> ''
+    and coalesce(trim(u->>'nome'), '') <> ''
+    and coalesce(u->>'sal', '') <> ''
+    and lower(coalesce(u->>'hash', '')) ~ '^(sha256:)?[0-9a-f]{64}$'
+    and u->>'papel' in ('admin','caixa','garcom','estoque','consulta');
+  if jsonb_array_length(validos) <> jsonb_array_length(p_usuarios) then
+    raise exception 'Lista de usuários inválida: algum usuário sem nome, senha ou acesso válido.';
+  end if;
+  if (select count(distinct u->>'id') from jsonb_array_elements(validos) u)
+       <> jsonb_array_length(validos)
+     or (select count(distinct public.bebidas_nome_norm(u->>'nome'))
+         from jsonb_array_elements(validos) u)
+       <> jsonb_array_length(validos) then
+    raise exception 'Lista de usuários inválida: id ou nome repetido.';
+  end if;
+  select u into admin_item
+  from jsonb_array_elements(validos) u
+  where public.bebidas_nome_norm(u->>'nome') = public.bebidas_nome_norm(p_admin_nome)
+    and u->>'papel' = 'admin'
+    and coalesce((u->>'ativo')::boolean, true)
+  limit 1;
+  if admin_item is null then
+    raise exception 'A lista precisa ter o Administrador ativo que está enviando.';
+  end if;
+  if not public.bebidas_senha_confere(
+       admin_item->>'sal', admin_item->>'hash', p_admin_senha) then
+    raise exception 'Senha do Administrador não confere.';
+  end if;
+  for item in select * from jsonb_array_elements(validos) loop
+    insert into public.bebidas_usuarios_senha
+      (empresa_id, id, nome, nome_norm, papel, ativo, sal, hash, atualizado_em)
+    values (v_empresa, item->>'id', trim(item->>'nome'),
+      public.bebidas_nome_norm(item->>'nome'), item->>'papel',
+      coalesce((item->>'ativo')::boolean, true),
+      item->>'sal', lower(item->>'hash'), now());
+    importados := importados + 1;
+  end loop;
+  -- Espelha no estado da empresa sem apagar o que já estava lá, para o
+  -- aparelho novo já baixar o cadastro ao entrar com usuário e senha.
+  select coalesce(data->'usuariosLocais', '[]'::jsonb) into atuais
+  from public.bebidas_empresa_state where empresa_id = v_empresa;
+  atuais := case when jsonb_typeof(atuais) = 'array' then atuais else '[]'::jsonb end;
+  select coalesce(jsonb_agg(u), '[]'::jsonb) into mesclados
+  from jsonb_array_elements(atuais) u
+  where not exists (
+    select 1 from jsonb_array_elements(validos) v
+    where v->>'id' = u->>'id'
+       or public.bebidas_nome_norm(v->>'nome') = public.bebidas_nome_norm(u->>'nome'));
+  mesclados := mesclados || validos;
+  insert into public.bebidas_empresa_state (empresa_id, data, updated_at)
+  values (v_empresa, jsonb_build_object('usuariosLocais', mesclados), now())
+  on conflict (empresa_id) do update
+    set data = jsonb_set(coalesce(public.bebidas_empresa_state.data, '{}'::jsonb),
+                         '{usuariosLocais}', mesclados),
+        updated_at = now();
+  return jsonb_build_object('ok', true, 'bootstrap', true,
+    'importados', importados, 'total', importados);
+end;
+$$;
+
 revoke all on function public.bebidas_nome_norm(text) from public, anon, authenticated;
 revoke all on function public.bebidas_senha_confere(text, text, text) from public, anon, authenticated;
 revoke all on function public.bebidas_usuario_do_token(text) from public, anon, authenticated;
@@ -1175,11 +1286,15 @@ revoke all on function public.bebidas_gravar_estado_token(text, jsonb) from publ
 revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text) from public;
 revoke all on function public.bebidas_sair_usuario(text) from public;
 revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
+revoke all on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) from public;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
 grant execute on function public.bebidas_trocar_minha_senha(text, text, text, text) to anon, authenticated;
 grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
 grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
+-- Bootstrap: anon só porque o aparelho perdeu a sessão antiga; a função
+-- se recusa a rodar se já existir qualquer usuário no banco (acima).
+grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) to anon, authenticated;
 
 notify pgrst, 'reload schema';

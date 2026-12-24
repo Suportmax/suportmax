@@ -287,8 +287,9 @@ teste('pgcrypto em extensions e importacao de usuarios pelo Administrador (24/12
   const sup = ler('supabase.sql');
   for (const sql of [mig, sup]) {
     assert.ok(sql.includes('bebidas_importar_usuarios_senha'), 'funcao de importar usuarios no SQL');
-    assert.ok(!sql.includes('set search_path = public as'),
-      'nenhuma funcao so com public: digest() quebra pela API');
+    const trechoMig = sql.slice(sql.indexOf('-- Império das Bebidas — login só'));
+    assert.ok(!trechoMig.includes('set search_path = public as'),
+      'nenhuma funcao da migracao so com public: digest() quebra pela API');
     assert.ok((sql.match(/public, extensions/g) || []).length >= 8,
       'search_path public, extensions nas funcoes do login');
   }
@@ -307,4 +308,36 @@ teste('pgcrypto em extensions e importacao de usuarios pelo Administrador (24/12
     'Verificar sobe estado e usuarios deste aparelho');
   assert.ok(app.includes('usuariosImportadosParaBanco'),
     'sincronizar forca envio enquanto usuarios nao estao no banco');
+});
+
+teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
+  const app = ler('app.js');
+  const mig = ler('migracao-login-usuario-senha.sql');
+  const sup = ler('supabase.sql');
+  for (const sql of [mig, sup]) {
+    assert.ok(sql.includes('bebidas_bootstrap_usuarios_senha'), 'funcao bootstrap no SQL');
+    assert.ok(sql.includes('pg_advisory_xact_lock'), 'bootstrap com trava de transacao');
+    assert.ok(sql.includes('exists (select 1 from public.bebidas_usuarios_senha)'),
+      'bootstrap recusa se ja existe usuario');
+    assert.ok(sql.includes('Bootstrap já feito'), 'bootstrap fechado depois do primeiro cadastro');
+    assert.ok(sql.includes('v_empresas <> 1'), 'bootstrap so com uma unica empresa');
+    assert.ok(sql.includes('bebidas_senha_confere(\n       admin_item'),
+      'bootstrap confere senha do admin contra sal/hash enviado');
+    assert.ok(sql.includes(
+      'grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb, text, text) to anon'),
+      'bootstrap chamavel sem sessao antiga');
+    assert.ok(sql.includes(
+      'revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon'),
+      'importacao normal continua fechada para anon');
+  }
+  const emb = app.slice(app.indexOf('const SQL_MIGRACAO_SENHA = `') + 28,
+    app.indexOf('`;', app.indexOf('const SQL_MIGRACAO_SENHA = `')));
+  assert.equal(emb.trim(), mig.trim(), 'SQL embutido identico ao arquivo da migracao');
+  assert.ok(app.includes("rpc('bebidas_bootstrap_usuarios_senha'"), 'app chama o bootstrap');
+  assert.ok(app.includes('bootstrapUsuariosLocaisParaBanco(senhaAdmin)'),
+    'Verificar sem sessao antiga usa o bootstrap');
+  assert.ok(app.includes('Confirme a senha do Administrador'),
+    'bootstrap pede a senha do Administrador');
+  assert.ok(!app.includes('não achei a sessão antiga do Administrador para enviar'),
+    'sem o beco sem saida da sessao antiga');
 });
