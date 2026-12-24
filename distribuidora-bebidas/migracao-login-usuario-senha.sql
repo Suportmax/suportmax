@@ -21,6 +21,10 @@
 -- inventada: é descoberta do bebidas_empresa_state existente.
 -- Variante antiga com usuario_id/empresa_id em text: comparacoes e
 -- retornos usam ::text e bebidas_uuid_seguro (nullif/uuid valido).
+-- FK antiga (bebidas_usuarios_senha_empresa_id_fkey) travava a
+-- conversao empresa_id uuid->text: as FKs das tabelas de login sao
+-- derrubadas ANTES de converter (so constraints, nenhum dado apagado),
+-- empresa_id/id/usuario_id viram text e FK nao e recriada.
 -- Bootstrap: só com tabela de usuários vazia, uma única empresa no
 -- state, Administrador ativo na lista e senha dele conferindo; fecha
 -- para sempre depois do primeiro cadastro.
@@ -30,9 +34,99 @@
 create extension if not exists pgcrypto;
 set search_path = public, extensions;
 
+-- 1) Derruba FKs antigas das tabelas de login envolvidas (e de quem
+-- referencia elas) ANTES de converter tipos: a FK
+-- bebidas_usuarios_senha_empresa_id_fkey e incompativel com
+-- empresa_id uuid->text. So constraints caem, nenhum dado e apagado,
+-- e nenhuma FK e recriada depois (nao travar de novo).
+do $fk_antigas$
+declare c record;
+begin
+  for c in
+    select con.conname, rel.relname as tabela
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace ns on ns.oid = rel.relnamespace
+    where ns.nspname = 'public'
+      and con.contype = 'f'
+      and (rel.relname in ('bebidas_usuarios_senha','bebidas_sessoes_senha',
+                           'bebidas_sessoes','bebidas_login_tentativas')
+           or exists (select 1 from pg_class ref
+                      join pg_namespace rns on rns.oid = ref.relnamespace
+                      where ref.oid = con.confrelid
+                        and rns.nspname = 'public'
+                        and ref.relname in ('bebidas_usuarios_senha',
+                          'bebidas_sessoes_senha','bebidas_sessoes',
+                          'bebidas_login_tentativas')))
+  loop
+    execute format('alter table public.%I drop constraint if exists %I',
+                   c.tabela, c.conname);
+  end loop;
+end $fk_antigas$;
+
+-- Funcoes que esta migracao recria abaixo saem antes da conversao,
+-- senao dependencia de tipo antigo bloqueia o alter column type.
+do $drop_pre_conversao$
+declare f record;
+begin
+  for f in select p.oid::regprocedure as assinatura
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public'
+             and p.proname in ('bebidas_sessao_valida','bebidas_empresa_unica',
+               'bebidas_usuario_do_token','bebidas_ler_estado_token',
+               'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
+               'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
+               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario',
+               'bebidas_senha_confere')
+  loop
+    execute 'drop function if exists ' || f.assinatura || ' cascade';
+  end loop;
+end $drop_pre_conversao$;
+
+-- 2) Converte empresa_id/id/usuario_id uuid->text nas tabelas de
+-- login que ja existirem (variante nova nasce text nos create abaixo).
+-- bebidas_empresa_state/membros/empresas ficam uuid: o caminho do
+-- dono compara empresa_id uuid com uuid e nao pode quebrar.
+do $converte_text$
+declare
+  t text; c text;
+  colunas text[][] := array[
+    ['bebidas_usuarios_senha','empresa_id'],
+    ['bebidas_usuarios_senha','id'],
+    ['bebidas_sessoes_senha','id'],
+    ['bebidas_sessoes_senha','empresa_id'],
+    ['bebidas_sessoes_senha','usuario_id'],
+    ['bebidas_sessoes','id'],
+    ['bebidas_sessoes','empresa_id'],
+    ['bebidas_sessoes','usuario_id']
+  ];
+  i integer;
+begin
+  for i in 1 .. array_length(colunas, 1) loop
+    t := colunas[i][1]; c := colunas[i][2];
+    if exists (select 1 from information_schema.columns
+               where table_schema='public' and table_name=t
+                 and column_name=c and data_type='uuid') then
+      execute format(
+        'alter table public.%I alter column %I type text using %I::text',
+        t, c, c);
+    end if;
+  end loop;
+  -- id convertido mantem geracao automatica, agora ja em text.
+  foreach t in array array['bebidas_usuarios_senha','bebidas_sessoes_senha',
+                           'bebidas_sessoes'] loop
+    if exists (select 1 from information_schema.columns
+               where table_schema='public' and table_name=t
+                 and column_name='id' and data_type='text') then
+      execute format(
+        'alter table public.%I alter column id set default gen_random_uuid()::text', t);
+    end if;
+  end loop;
+end $converte_text$;
+
 create table if not exists public.bebidas_usuarios_senha (
-  empresa_id uuid not null,
-  id uuid primary key default gen_random_uuid(),
+  empresa_id text not null,
+  id text primary key default gen_random_uuid()::text,
   nome text,
   nome_norm text,
   papel text default 'garcom',
@@ -45,9 +139,9 @@ create table if not exists public.bebidas_usuarios_senha (
   atualizado_em timestamptz default now()
 );
 create table if not exists public.bebidas_sessoes_senha (
-  id uuid primary key default gen_random_uuid(),
-  empresa_id uuid,
-  usuario_id uuid,
+  id text primary key default gen_random_uuid()::text,
+  empresa_id text,
+  usuario_id text,
   token_hash text,
   criado_em timestamptz default now(),
   expira_em timestamptz,
@@ -78,8 +172,8 @@ do $variantes$
 declare
   t text; c text; tipo text;
   colunas text[][] := array[
-    ['bebidas_usuarios_senha','empresa_id','uuid'],
-    ['bebidas_usuarios_senha','id','uuid default gen_random_uuid()'],
+    ['bebidas_usuarios_senha','empresa_id','text'],
+    ['bebidas_usuarios_senha','id','text default gen_random_uuid()::text'],
     ['bebidas_usuarios_senha','nome','text'],
     ['bebidas_usuarios_senha','nome_norm','text'],
     ['bebidas_usuarios_senha','papel','text'],
@@ -90,17 +184,17 @@ declare
     ['bebidas_usuarios_senha','pin_sal','text'],
     ['bebidas_usuarios_senha','criado_em','timestamptz default now()'],
     ['bebidas_usuarios_senha','atualizado_em','timestamptz default now()'],
-    ['bebidas_sessoes_senha','id','uuid default gen_random_uuid()'],
-    ['bebidas_sessoes_senha','empresa_id','uuid'],
-    ['bebidas_sessoes_senha','usuario_id','uuid'],
+    ['bebidas_sessoes_senha','id','text default gen_random_uuid()::text'],
+    ['bebidas_sessoes_senha','empresa_id','text'],
+    ['bebidas_sessoes_senha','usuario_id','text'],
     ['bebidas_sessoes_senha','token_hash','text'],
     ['bebidas_sessoes_senha','criado_em','timestamptz default now()'],
     ['bebidas_sessoes_senha','expira_em','timestamptz'],
     ['bebidas_sessoes_senha','ultimo_uso_em','timestamptz'],
     ['bebidas_sessoes_senha','revogada_em','timestamptz'],
-    ['bebidas_sessoes','id','uuid default gen_random_uuid()'],
-    ['bebidas_sessoes','empresa_id','uuid'],
-    ['bebidas_sessoes','usuario_id','uuid'],
+    ['bebidas_sessoes','id','text default gen_random_uuid()::text'],
+    ['bebidas_sessoes','empresa_id','text'],
+    ['bebidas_sessoes','usuario_id','text'],
     ['bebidas_sessoes','token_hash','text'],
     ['bebidas_sessoes','criado_em','timestamptz default now()'],
     ['bebidas_sessoes','expira_em','timestamptz'],
@@ -264,7 +358,7 @@ insert into public.bebidas_usuarios_senha
   (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
 select distinct on (public.bebidas_uuid_seguro(s.empresa_id::text),
                     public.bebidas_nome_norm(u->>'nome'))
-       public.bebidas_uuid_seguro(s.empresa_id::text), trim(u->>'nome'), public.bebidas_nome_norm(u->>'nome'),
+       public.bebidas_uuid_seguro(s.empresa_id::text)::text, trim(u->>'nome'), public.bebidas_nome_norm(u->>'nome'),
        case when u->>'papel' in ('admin','caixa','garcom','estoque','consulta')
             then u->>'papel' else 'garcom' end,
        coalesce((u->>'ativo')::boolean, true),
@@ -345,8 +439,8 @@ begin
   v_token := encode(gen_random_bytes(32), 'hex');
   insert into public.bebidas_sessoes_senha
     (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
-  values (public.bebidas_uuid_seguro(u.empresa_id::text),
-          public.bebidas_uuid_seguro(u.id::text),
+  values (public.bebidas_uuid_seguro(u.empresa_id::text)::text,
+          public.bebidas_uuid_seguro(u.id::text)::text,
           encode(digest(v_token, 'sha256'), 'hex'),
           now() + interval '30 days', now());
   return jsonb_build_object('ok', true, 'token', v_token,
@@ -464,7 +558,7 @@ begin
          and coalesce(item->>'sal','') <> '' and coalesce(item->>'hash','') <> '' then
         insert into public.bebidas_usuarios_senha
           (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-        values (public.bebidas_uuid_seguro(u.empresa_id::text), trim(item->>'nome'),
+        values (public.bebidas_uuid_seguro(u.empresa_id::text)::text, trim(item->>'nome'),
           public.bebidas_nome_norm(item->>'nome'),
           case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
                then item->>'papel' else 'garcom' end,
@@ -567,7 +661,7 @@ begin
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
       (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-    values (public.bebidas_uuid_seguro(m.empresa_id::text), trim(item->>'nome'),
+    values (public.bebidas_uuid_seguro(m.empresa_id::text)::text, trim(item->>'nome'),
       public.bebidas_nome_norm(item->>'nome'),
       case when item->>'papel' in ('admin','caixa','garcom','estoque','consulta')
            then item->>'papel' else 'garcom' end,
@@ -657,7 +751,7 @@ begin
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
       (empresa_id, nome, nome_norm, papel, ativo, senha_sal, senha_hash, atualizado_em)
-    values (public.bebidas_uuid_seguro(v_empresa::text), trim(item->>'nome'),
+    values (public.bebidas_uuid_seguro(v_empresa::text)::text, trim(item->>'nome'),
       public.bebidas_nome_norm(item->>'nome'), item->>'papel',
       coalesce((item->>'ativo')::boolean, true),
       item->>'sal', lower(item->>'hash'), now());

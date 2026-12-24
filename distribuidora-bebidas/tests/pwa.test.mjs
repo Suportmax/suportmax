@@ -475,7 +475,7 @@ teste('login da Emily recusado no banco mostra erro real (24/12 noite)', () => {
 teste('migracao adaptada ao schema real uuid (24/12 noite)', () => {
   const sql = ler('migracao-login-usuario-senha.sql');
   // Schema real: id uuid, senha_sal/senha_hash, 0 usuarios, empresa do state.
-  assert.ok(sql.includes('id uuid primary key default gen_random_uuid()'));
+  assert.ok(sql.includes('id text primary key default gen_random_uuid()::text'));
   assert.ok(sql.includes('senha_sal') && sql.includes('senha_hash'));
   assert.ok(!/\bu\.sal\b|\bu\.hash\b|insert into public\.bebidas_usuarios_senha\n  \(empresa_id, id,/.test(sql),
     'nada de id texto/sal/hash nas colunas do banco');
@@ -494,8 +494,8 @@ teste('migracao tolera bebidas_sessoes antiga com token sem token_hash', () => {
   assert.ok(sql.includes("['bebidas_sessoes','token_hash','text']"),
     'adiciona token_hash na tabela de sessao antiga');
   assert.ok(sql.includes("['bebidas_sessoes_senha','token_hash','text']") &&
-    sql.includes("['bebidas_sessoes_senha','usuario_id','uuid']") &&
-    sql.includes("['bebidas_usuarios_senha','empresa_id','uuid']") &&
+    sql.includes("['bebidas_sessoes_senha','usuario_id','text']") &&
+    sql.includes("['bebidas_usuarios_senha','empresa_id','text']") &&
     sql.includes("['bebidas_empresa_state','data'"),
     'normaliza colunas que faltam em todas as variantes');
   assert.ok(sql.includes("set token_hash = encode(digest(token, ''sha256''), ''hex'')"),
@@ -523,4 +523,25 @@ teste('migracao tolera usuario_id/empresa_id text vs uuid (sessao_valida)', () =
     'nenhuma comparacao uuid = text sobrando');
   assert.ok(sql.includes('length(token) > 0'),
     'update token_hash sem aspas quebradas');
+});
+
+teste('migracao derruba FK antiga antes de converter uuid->text (24/12 noite)', () => {
+  const sql = ler('migracao-login-usuario-senha.sql');
+  // Erro real: bebidas_usuarios_senha_empresa_id_fkey incompativel
+  // com a conversao empresa_id uuid->text.
+  const fk = sql.indexOf("con.contype = 'f'");
+  const converte = sql.indexOf('alter column %I type text using %I::text');
+  assert.ok(fk > 0 && converte > fk,
+    'FKs das tabelas de login caem ANTES de converter os tipos');
+  assert.ok(sql.includes('drop constraint if exists %I'),
+    'so constraints sao derrubadas, nenhum dado apagado');
+  assert.ok(!/add constraint[^;]*foreign key/i.test(sql) &&
+    !/references public\.bebidas_(empresas|usuarios_senha)/i.test(sql),
+    'FK nao e recriada, nao trava de novo');
+  assert.ok(sql.includes("['bebidas_usuarios_senha','empresa_id']") &&
+    sql.includes("['bebidas_sessoes_senha','usuario_id']") &&
+    sql.includes("data_type='uuid'"),
+    'converte empresa_id/id/usuario_id que ainda forem uuid');
+  assert.ok(sql.includes("['bebidas_empresa_state','empresa_id','uuid']"),
+    'state fica uuid: caminho do dono compara uuid com uuid');
 });
