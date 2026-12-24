@@ -1619,6 +1619,41 @@
     };
   }
 
+  /* Payload de gravação conforme o papel (24/12/2026): o banco recusava
+     a gravação INTEIRA do Caixa/Garçom quando uma seção fora da permissão
+     (config do aparelho novo, foto de produto, usuariosLocais) diferia da
+     nuvem — mesas e balcão lançados nunca subiam, e o erro periódico era
+     silencioso. Agora as seções proibidas vão copiadas da nuvem fresca:
+     quem não pode alterar simplesmente não altera, e o resto sincroniza.
+     Caixa em produtos: cadastro da nuvem, só o estoque deste aparelho. */
+  const SECOES_SYNC = ['config','configAtualizadoEm','produtos','mesas','balcoes',
+    'vendas','caixaDias','vendasLimpeza','limpezaVendasInicialFeita','clientes',
+    'limpezasContas','usuariosLocais','precosReaisLauro'];
+  const SECOES_POR_PAPEL = {
+    garcom: ['mesas','balcoes','clientes','limpezasContas'],
+    estoque: ['produtos'],
+    caixa: ['mesas','balcoes','vendas','caixaDias','clientes','limpezasContas',
+      'vendasLimpeza','limpezaVendasInicialFeita'],
+  };
+  function prepararPayloadSync(estadoLocal, fresco, papel) {
+    const payload = JSON.parse(JSON.stringify(estadoLocal || {}));
+    if (!fresco || papel === 'admin' || !(papel in SECOES_POR_PAPEL)) return payload;
+    const permitidas = SECOES_POR_PAPEL[papel];
+    for (const secao of SECOES_SYNC) {
+      if (permitidas.includes(secao)) continue;
+      if (secao === 'produtos' && papel === 'caixa') {
+        const estoqueLocal = new Map((estadoLocal.produtos || []).map(x => [x.id, x.estoque]));
+        payload.produtos = (fresco.produtos || []).map(x =>
+          estoqueLocal.has(x.id) ? { ...x, estoque: estoqueLocal.get(x.id) } : x);
+      } else if (secao in fresco) {
+        payload[secao] = JSON.parse(JSON.stringify(fresco[secao]));
+      } else {
+        delete payload[secao];
+      }
+    }
+    return payload;
+  }
+
   return {
     METODOS, CATEGORIA_DESTILADOS, DOSES_CATALOGO, ehDestilado, tipoPadraoProduto,
     normalizarTipoItem, rotuloTipoItem, detalheLancado, formatarNumero, formatarEstoque,
@@ -1629,7 +1664,7 @@
     dataLocalISO, diaAnteriorISO, relatorioDia, csvRelatorioDia,
     crc16, payloadPix, CATALOGO_EXEMPLOS, VERSAO_CATALOGO, CATEGORIAS_ORDEM,
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, aplicarDoseGarrafa,
-    migrarItensDoseGarrafa, estadoVazio, mesclarEstados,
+    migrarItensDoseGarrafa, estadoVazio, mesclarEstados, prepararPayloadSync,
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas, aplicarPrecosReaisEstoqueZero,
     PAPEIS, PERMISSOES, pode, nomePapel, rotuloOrigem, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,

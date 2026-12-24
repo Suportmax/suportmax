@@ -524,20 +524,29 @@ begin
     foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
       if secao = any(permitidas) then
         if m.papel = 'caixa' and secao = 'produtos' then
-          if exists (
-            select 1
-            from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) novo
-            full join jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb)) velho
-              on velho->>'id' = novo->>'id'
-            where (novo - 'estoque' - 'updatedAt') is distinct from (velho - 'estoque' - 'updatedAt')
-          ) then
-            raise exception 'Caixa não altera cadastro de produto, só baixa o estoque na venda.';
-          end if;
+          -- Caixa não altera cadastro: fica o da nuvem, só o estoque enviado.
+          -- (Antes recusava a gravação inteira e mesas/balcão não subiam.)
+          p_data := jsonb_set(p_data, '{produtos}', coalesce((
+            select jsonb_agg(
+              case when novo.id is not null
+                   then velho.item || jsonb_build_object('estoque', novo.estoque)
+                   else velho.item end)
+            from jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb))
+              with ordinality as velho(item, ord)
+            left join (
+              select x->>'id' as id, x->'estoque' as estoque
+              from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) x
+            ) novo on novo.id = velho.item->>'id'
+          ), '[]'::jsonb));
         end if;
         continue;
       end if;
-      if not public.bebidas_secao_igual(p_data -> secao, atual -> secao) then
-        raise exception 'Seu acesso (%) não pode alterar %.', m.papel, secao;
+      -- Seção fora do papel: preserva a da nuvem em vez de recusar a
+      -- gravação inteira (mesas/balcão do Caixa/Garçom sincronizam).
+      if atual ? secao then
+        p_data := jsonb_set(p_data, array[secao], atual -> secao);
+      else
+        p_data := p_data - secao;
       end if;
     end loop;
   end if;
@@ -990,20 +999,29 @@ begin
     foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
       if secao = any(permitidas) then
         if u.papel = 'caixa' and secao = 'produtos' then
-          if exists (
-            select 1
-            from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) novo
-            full join jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb)) velho
-              on velho->>'id' = novo->>'id'
-            where (novo - 'estoque' - 'updatedAt') is distinct from (velho - 'estoque' - 'updatedAt')
-          ) then
-            raise exception 'Caixa não altera cadastro de produto, só baixa o estoque na venda.';
-          end if;
+          -- Caixa não altera cadastro: fica o da nuvem, só o estoque enviado.
+          -- (Antes recusava a gravação inteira e mesas/balcão não subiam.)
+          p_data := jsonb_set(p_data, '{produtos}', coalesce((
+            select jsonb_agg(
+              case when novo.id is not null
+                   then velho.item || jsonb_build_object('estoque', novo.estoque)
+                   else velho.item end)
+            from jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb))
+              with ordinality as velho(item, ord)
+            left join (
+              select x->>'id' as id, x->'estoque' as estoque
+              from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) x
+            ) novo on novo.id = velho.item->>'id'
+          ), '[]'::jsonb));
         end if;
         continue;
       end if;
-      if not public.bebidas_secao_igual(p_data -> secao, atual -> secao) then
-        raise exception 'Seu acesso (%) não pode alterar %.', u.papel, secao;
+      -- Seção fora do papel: preserva a da nuvem em vez de recusar a
+      -- gravação inteira (mesas/balcão do Caixa/Garçom sincronizam).
+      if atual ? secao then
+        p_data := jsonb_set(p_data, array[secao], atual -> secao);
+      else
+        p_data := p_data - secao;
       end if;
     end loop;
   end if;
@@ -1347,7 +1365,9 @@ function estadoPadrao() {
       chavePix: '', cidadePix: 'Lauro de Freitas', quantidadeMesas: 4, quantidadeBalcoes: 4,
       taxaServicoPercentual: 0, controlarEstoque: true,
     },
-    configAtualizadoEm: new Date().toISOString(),
+    // Aparelho novo: config padrão é antiga de propósito, para a
+    // config da nuvem (Pix, mesas) vencer no primeiro merge.
+    configAtualizadoEm: '1970-01-01T00:00:00.000Z',
     catalogoVersao: L.VERSAO_CATALOGO,
     apagados: { produtos: {}, mesas: {}, balcoes: {}, vendas: {}, usuariosLocais: {} },
     limpezaVendasInicialFeita: true,
@@ -1850,15 +1870,20 @@ async function lerRemoto() {
   if (error) throw error;
   return data && data.data && Object.keys(data.data).length ? data.data : null;
 }
-async function gravarRemoto() {
+async function gravarRemoto(fresco) {
+  /* Não-admin grava só as seções do papel dele; o resto vai copiado da
+     nuvem fresca. Sem isso o banco recusava a gravação inteira do
+     Caixa/Garçom por config/produto divergente e mesas/balcão não
+     sincronizavam entre usuários (24/12/2026). */
+  const payload = L.prepararPayloadSync(estado, fresco, papelAtual());
   if (tokenSenha) {
     const { error } = await supabaseClient.rpc('bebidas_gravar_estado_token',
-      { p_token: tokenSenha.token, p_data: estado });
+      { p_token: tokenSenha.token, p_data: payload });
     if (error) throw error;
     return;
   }
   if (acesso.modo === 'equipe') {
-    const { error } = await supabaseClient.rpc('bebidas_gravar_estado', { p_data: estado });
+    const { error } = await supabaseClient.rpc('bebidas_gravar_estado', { p_data: payload });
     if (error) throw error;
     return;
   }
@@ -1952,12 +1977,12 @@ async function sincronizar(motivo) {
       !usuariosImportadosParaBanco()) pendenteSync = true;
   sincronizandoAgora = true;
   syncStatus = 'sincronizando'; atualizarTopo();
+  let mudouLocal = false;
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
     if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta')) await carregarAcessoLeve();
     if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
     const remoto = await lerRemoto();
-    let mudouLocal = false;
     const assinaturaRemota = remoto
       ? L.assinaturaUsuariosLocais(remoto.usuariosLocais || [],
           (remoto.apagados && remoto.apagados.usuariosLocais) || {})
@@ -1999,7 +2024,7 @@ async function sincronizar(motivo) {
           mudouLocal = true;
         }
       }
-      await gravarRemoto();
+      await gravarRemoto(fresco);
       pendenteSync = false;
       gravouAgora = true;
       /* Estado subiu; agora o cadastro de usuários vai para a tabela
@@ -2053,6 +2078,15 @@ async function sincronizar(motivo) {
       toast('⚠️ Sua sessão venceu. Faça logoff e entre de novo com usuário e senha para sincronizar.');
       atualizarTopo();
       return false;
+    }
+    /* O que veio do outro aparelho aparece na tela mesmo se a gravação
+       deste falhar: antes o merge ficava preso na memória, sem render,
+       e a mesa do outro usuário nunca aparecia. */
+    if (mudouLocal) {
+      try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (err) {}
+      gravarEspelhoUsuarios();
+      snapshotSalvo = cloneEstado(estado);
+      renderizarTudo();
     }
     if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
     syncStatus = !navigator.onLine ? 'offline' : 'erro';

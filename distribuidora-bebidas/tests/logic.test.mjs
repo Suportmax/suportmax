@@ -1182,4 +1182,38 @@ teste('mesmo produto duas vezes: 2 unidades + 1 caixa, linhas separadas', () => 
   assert.equal(depois[0].estoque, 100 - 2 - 12, 'caixa baixa as 12 unidades do cadastro');
 });
 
+teste('sync entre usuários: payload do Caixa não leva config/produto divergente (mesas/balcão sobem)', () => {
+  // Regressão 24/12/2026: aparelho da Emily (config padrão sem Pix, produto
+  // com id próprio) tinha a gravação inteira recusada pelo banco e mesas/
+  // balcão não sincronizavam entre usuários.
+  const fresco = estadoBase({
+    config: { nomeEmpresa: 'Império', chavePix: 'cnpj' },
+    configAtualizadoEm: '2026-12-24T10:00:00Z',
+    usuariosLocais: [{ id: 'u2', nome: 'Emily', papel: 'caixa' }],
+  });
+  const local = estadoBase({
+    config: { nomeEmpresa: 'Império', chavePix: '' },
+    configAtualizadoEm: '2026-12-24T17:48:00Z',
+    produtos: [{ id: 'p1', nome: 'Brahma lata', precoUnidade: 999, estoque: 88, foto: 'x' },
+               { id: 'novo', nome: 'Duplicado', precoUnidade: 1, estoque: 0 }],
+    balcoes: { 1: { nome: 'Cliente', itens: [{ produtoId: 'p1', quantidade: 1 }] } },
+    mesas: { 2: { nome: 'Maria', itens: [{ produtoId: 'p1', quantidade: 2 }] } },
+    usuariosLocais: [],
+  });
+  const payload = L.prepararPayloadSync(local, fresco, 'caixa');
+  assert.equal(payload.config.chavePix, 'cnpj', 'config vem da nuvem');
+  assert.equal(payload.configAtualizadoEm, fresco.configAtualizadoEm);
+  assert.deepEqual(payload.usuariosLocais, fresco.usuariosLocais);
+  assert.equal(payload.produtos.length, 1, 'produto duplicado do aparelho não sobe');
+  assert.equal(payload.produtos[0].precoUnidade, fresco.produtos[0].precoUnidade, 'cadastro da nuvem');
+  assert.equal(payload.produtos[0].estoque, 88, 'só a baixa de estoque sobe');
+  assert.equal(payload.balcoes[1].nome, 'Cliente', 'balcão da Emily sobe');
+  assert.equal(payload.mesas[2].nome, 'Maria', 'mesa sobe');
+  const garcom = L.prepararPayloadSync(local, fresco, 'garcom');
+  assert.deepEqual(garcom.produtos, fresco.produtos);
+  assert.equal(garcom.mesas[2].nome, 'Maria');
+  const admin = L.prepararPayloadSync(local, fresco, 'admin');
+  assert.equal(admin.config.chavePix, '', 'admin grava tudo');
+});
+
 console.log(`\n${passaram} testes passaram.`);

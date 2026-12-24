@@ -251,20 +251,29 @@ begin
     foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
       if secao = any(permitidas) then
         if u.papel = 'caixa' and secao = 'produtos' then
-          if exists (
-            select 1
-            from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) novo
-            full join jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb)) velho
-              on velho->>'id' = novo->>'id'
-            where (novo - 'estoque' - 'updatedAt') is distinct from (velho - 'estoque' - 'updatedAt')
-          ) then
-            raise exception 'Caixa não altera cadastro de produto, só baixa o estoque na venda.';
-          end if;
+          -- Caixa não altera cadastro: fica o da nuvem, só o estoque enviado.
+          -- (Antes recusava a gravação inteira e mesas/balcão não subiam.)
+          p_data := jsonb_set(p_data, '{produtos}', coalesce((
+            select jsonb_agg(
+              case when novo.id is not null
+                   then velho.item || jsonb_build_object('estoque', novo.estoque)
+                   else velho.item end)
+            from jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb))
+              with ordinality as velho(item, ord)
+            left join (
+              select x->>'id' as id, x->'estoque' as estoque
+              from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) x
+            ) novo on novo.id = velho.item->>'id'
+          ), '[]'::jsonb));
         end if;
         continue;
       end if;
-      if not public.bebidas_secao_igual(p_data -> secao, atual -> secao) then
-        raise exception 'Seu acesso (%) não pode alterar %.', u.papel, secao;
+      -- Seção fora do papel: preserva a da nuvem em vez de recusar a
+      -- gravação inteira (mesas/balcão do Caixa/Garçom sincronizam).
+      if atual ? secao then
+        p_data := jsonb_set(p_data, array[secao], atual -> secao);
+      else
+        p_data := p_data - secao;
       end if;
     end loop;
   end if;
