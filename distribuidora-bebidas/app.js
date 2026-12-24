@@ -4513,7 +4513,7 @@ function htmlUsuariosLocais() {
     </div>
     <p class="muted" id="localPapelDescricao"></p>
     <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
-    ${lista.length && !usuariosSincronizados() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
+    ${lista.length && precisaEnviarUsuariosParaBanco() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
       ainda não confirmou.</p>
       <button class="btn verdeBtn bloco" id="enviarUsuariosBanco" style="margin-top:8px">📤 Enviar usuários para o banco</button>` : ''}
@@ -5427,7 +5427,7 @@ async function verificarAtualizacaoAgora(silencioso) {
      updatefound, controllerchange, voltar pra aba, online e o ciclo
      de 5 minutos não podem empilhar avisos. */
   if (checagemVersaoEmAndamento) return checagemVersaoEmAndamento;
-  if (silencioso && Date.now() - ultimaChecagemVersaoEm < 60 * 1000) return;
+  if (silencioso && Date.now() - ultimaChecagemVersaoEm < 25 * 1000) return;
   ultimaChecagemVersaoEm = Date.now();
   if (!silencioso) toast('🔄 Verificando atualização…');
   checagemVersaoEmAndamento = (async () => {
@@ -5480,7 +5480,7 @@ function iniciarAppCache() {
   /* Sem service worker (navegador antigo), a checagem de versão ainda
      bloqueia e o botão recarrega para a versão nova. */
   const conferir = () => { if (navigator.onLine) verificarAtualizacaoAgora(true); };
-  setInterval(() => { if (!document.hidden) conferir(); }, 5 * 60 * 1000);
+  setInterval(() => { if (!document.hidden) conferir(); }, 30 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) conferir(); });
   window.addEventListener('online', conferir);
   if (!('serviceWorker' in navigator)) { verificarAtualizacaoAgora(true); return; }

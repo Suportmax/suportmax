@@ -439,8 +439,9 @@ teste('aviso de atualizacao nao repete na mesma versao (24/12 noite)', () => {
     app.includes('if (confirmada !== publicada) return;'),
     'versao nova so bloqueia com duas leituras seguidas iguais');
   assert.ok(app.includes('checagemVersaoEmAndamento') &&
-    app.includes('Date.now() - ultimaChecagemVersaoEm < 60 * 1000'),
-    'checagem silenciosa uma por vez, no maximo 1x por minuto');
+    app.includes('Date.now() - ultimaChecagemVersaoEm < 25 * 1000') &&
+    app.includes('setInterval(() => { if (!document.hidden) conferir(); }, 30 * 1000)'),
+    'checagem silenciosa uma por vez, a cada ~30s com tela visivel');
   assert.ok(app.includes('versaoBloqueioMostrada'),
     'bloqueio mostrado uma vez por versao nova');
   assert.ok(app.includes("alvo === versaoNova && quando && Date.now() - quando < 2 * 60 * 1000"),
@@ -578,8 +579,9 @@ teste('migracao sem bebidas_estado: empresa_state data/state/dados (24/12 noite)
 teste('botao enviar usuarios visivel e envio automatico admin local (foto 19:59)', () => {
   const app = ler('app.js');
   assert.ok(app.includes('id="enviarUsuariosBanco"') &&
-    app.includes('📤 Enviar usuários para o banco'),
-    'botao visivel na tela de usuarios enquanto nao confirmar');
+    app.includes('📤 Enviar usuários para o banco') &&
+    app.includes('lista.length && precisaEnviarUsuariosParaBanco()'),
+    'botao visivel se nao sincronizado OU nao importado pro banco');
   assert.ok(app.includes('function precisaEnviarUsuariosParaBanco()') &&
     app.includes('!usuariosSincronizados() || !usuariosImportadosParaBanco()'),
     'flag antiga de importados nao esconde o envio');
