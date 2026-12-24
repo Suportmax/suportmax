@@ -43,8 +43,8 @@
     { id: 'consulta', nome: 'Consulta', descricao: 'Só vê o relatório de vendas. Não altera nada.' },
   ];
   const PERMISSOES = {
-    admin: ['balcao','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia','limparConta'],
-    caixa: ['balcao','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia','limparConta'],
+    admin: ['balcao','avulsa','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia','limparConta'],
+    caixa: ['balcao','avulsa','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia','limparConta'],
     garcom: ['balcao','mesas','lancar','limparConta'],
     estoque: ['produtos','estoque'],
     consulta: ['relatorio'],
@@ -56,9 +56,18 @@
     const p = PAPEIS.find(x => x.id === papel);
     return p ? p.nome : (papel || '');
   }
+  /* Nome da origem da venda no relatório/cupom: mesa, balcão ou
+     venda avulsa (cliente pega e leva pra casa, fecha na hora). */
+  function rotuloOrigem(venda) {
+    if (!venda) return '';
+    if (venda.origem === 'avulsa') return 'Venda avulsa (levar)';
+    if (venda.origem === 'mesa') return 'Mesa ' + venda.mesa;
+    return 'Balcão' + (venda.balcao ? ' ' + venda.balcao : '');
+  }
   function abasDoPapel(papel) {
     const abas = [];
     if (pode(papel, 'balcao')) abas.push('balcao');
+    if (pode(papel, 'avulsa')) abas.push('avulsa');
     if (pode(papel, 'mesas')) abas.push('mesas');
     if (pode(papel, 'produtos')) abas.push('produtos');
     if (pode(papel, 'relatorio')) abas.push('caixa');
@@ -1619,7 +1628,7 @@
     normalizarNome, aplicarCatalogoExemplos, removerSufixoExemplo, aplicarDoseGarrafa,
     migrarItensDoseGarrafa, estadoVazio, mesclarEstados,
     DUPLICADOS_CATALOGO, limparDuplicados, limparVendas, aplicarPrecosReaisEstoqueZero,
-    PAPEIS, PERMISSOES, pode, nomePapel, abasDoPapel,
+    PAPEIS, PERMISSOES, pode, nomePapel, rotuloOrigem, abasDoPapel,
     validarNovoConvite, transicaoUsuarioValida,
     PAPEIS_LOCAIS, chaveUsuarioLocal, validarNovoUsuarioLocal, registroUsuarioLocal,
     encontrarUsuarioLocal, autenticarUsuarioLocal, precisaTelaAcessoLocal, protecaoUsuarioLocal, validarTrocaSenha, planoLogoff, mesclarUsuariosLocais,

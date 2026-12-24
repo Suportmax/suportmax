@@ -91,13 +91,14 @@ teste('cadastro de funcionário só com nome e senha, sem convite por e-mail', (
   assert.ok(!tela.includes('novoUsuarioEmail'), 'sem cadastro de funcionário por e-mail');
   assert.ok(tela.includes('Usuários com senha'), 'cadastro com nome e senha continua');
   assert.ok(tela.includes('Trocar senha'), 'botão trocar senha continua');
-  assert.ok(app.includes('Dono: entrar com meu e-mail'), 'login do dono por e-mail continua, rotulado como do dono');
+  assert.ok(!app.includes('Dono: entrar com meu e-mail'), 'sem entrada por e-mail no dia a dia (24/12)');
+  assert.ok(app.includes('Ativar sincronização neste aparelho'), 'ativação única da sincronização continua existindo');
 });
 
 teste('tela de login com logo, cartão central e nada atrás', () => {
   const app = ler('app.js'); const css = ler('styles.css');
   assert.ok(app.includes("c.logo || 'img/logo.svg'"), 'logo sempre visível no login');
-  assert.ok(app.includes('gateLogoCaixa') && app.includes('gateAdminLink'));
+  assert.ok(app.includes('gateLogoCaixa') && !app.includes('gateAdminLink'), 'gate sem link de e-mail');
   assert.ok(css.includes('#gateAcesso') && css.includes('z-index: 900'), 'login cobre o sistema todo');
   assert.ok(css.includes('max-width: 390px'), 'cartão central estilo CRM');
 });
@@ -115,7 +116,7 @@ teste('login não é apagado por renderização de fundo e Entrar sempre respond
   assert.ok(css.includes('z-index: 950'), 'toast acima da tela de login');
 });
 
-teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono', () => {
+teste('com funcionario cadastrado, login usuario+senha e a unica porta', () => {
   const app = ler('app.js');
   assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais)'), 'abertura com funcionario cai na tela de login');
   assert.ok(app.includes('if (temUsuariosLocais() && !(donoLiberado && usuario) && !sessaoLocal) { mostrarTelaLogin(); return; }'),
@@ -124,8 +125,9 @@ teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono',
     'aparelho sem sessão do dono avisa que não sincroniza, em vez de fingir sincronizado');
   assert.ok(!app.includes('Sessão do dono já ativa neste aparelho: entra direto como admin'),
     'voltar como Administrador pede senha, mesmo com a sessão viva para sincronizar');
-  assert.ok(app.includes('Isso parece nome de funcionário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
-  assert.ok(app.includes('E-mail do dono'), 'campo de e-mail rotulado como do dono');
+  assert.ok(app.includes('Isso parece nome de usuário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
+  assert.ok(!app.includes('E-mail do dono'), 'nenhum campo de e-mail do dono na tela');
+  assert.ok(app.includes('E-mail de ativação'), 'e-mail só na ativação única');
   assert.ok(app.includes('faixaLoginLocal'), 'faixa sem criar conta/entrar por e-mail para funcionario');
 });
 
@@ -134,7 +136,7 @@ teste('modal de e-mail aberto nao sobrevive sem login (foto 21/12 06:59)', () =>
   const app = ler('app.js');
   // Defeito real: modal "Dono: entrar com meu e-mail" aberto por cima do
   // sistema aberto, "emily" no campo do dono, sem chegar a tela de login.
-  assert.ok(app.includes('if (donoLiberado && usuario) return false;'),
+  assert.ok(app.includes('if (donoLiberado && usuario && !temUsuariosLocais()) return false;'),
     'liberacao do dono sem sessao viva nao abre o sistema');
   assert.ok(app.includes("document.getElementById('modalFundo').hidden = true;\n  /* Modal de e-mail") ||
     app.includes('Modal de e-mail aberto de antes da atualizacao nao sobrevive'),
@@ -189,8 +191,8 @@ teste('usuarios com senha espelhados no aparelho e icone sempre pede login (foto
     'espelho aplicado ao abrir e gravado ao salvar/sincronizar');
   assert.ok(app.includes('if (!temUsuariosLocais()) return appInstalado() && gateArmado'),
     'app instalado sem usuarios sincronizados ainda cai no cartao de login');
-  assert.ok(app.includes('o dono entra pelo e-mail abaixo uma vez para sincronizar a equipe'),
-    'primeira abertura no atalho orienta sincronizar a equipe pelo dono');
+  assert.ok(app.includes('Ativação única deste aparelho'),
+    'primeira abertura no atalho orienta a ativação única');
   assert.ok(app.includes('if (precisaGate()) { aviso.hidden = true;'),
     'faixa Modo local/Criar conta nao aparece atras do login');
   assert.ok(app.includes('verificarAtualizacaoAgora(true)'),
@@ -270,4 +272,15 @@ teste('fechamento rapido 1 toque e estoque zerado nao trava a venda (auditoria 2
   assert.ok(app.includes('Cadastro criado/sincronizado durante o uso nao tranca'), 'criar funcionario nao tranca o dono na hora');
 });
 
+
+teste('venda avulsa (levar) e unidade+caixa do mesmo produto (24/12)', () => {
+  const app = ler('app.js'); const html = ler('index.html');
+  assert.ok(app.includes('Venda avulsa (levar)'), 'tela da venda avulsa existe');
+  assert.ok(app.includes("origem: 'avulsa'"), 'venda avulsa entra no relatório com origem própria');
+  assert.ok(app.includes('data-tipo-add="caixa"') && app.includes('data-tipo-add="unidade"'),
+    'card tem + Unidade e + Caixa separados');
+  assert.ok(html.includes('data-aba="avulsa"'), 'aba Avulsa no topo');
+});
+
 console.log(passaram + '/' + passaram + ' testes do app/cache passaram');
+

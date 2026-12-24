@@ -844,7 +844,12 @@ function migrarEstado(dados) {
 
 let estado = carregarLocal();
 let balcaoSelecionado = 1; // comanda do balcão em atendimento (Balcão 1..4)
-let buscaBalcao = '', buscaProdutos = '';
+let buscaBalcao = '', buscaProdutos = '', buscaAvulsa = '';
+let categoriaAvulsa = 'Todas';
+/* Venda avulsa (levar pra casa): itens só neste aparelho até fechar;
+   guardados no navegador pra não perder se atualizar/recarregar. */
+let itensAvulsa = (() => { try { return JSON.parse(localStorage.getItem('bebidas-avulsa-itens') || '[]'); } catch (e) { return []; } })();
+function guardarItensAvulsa() { try { localStorage.setItem('bebidas-avulsa-itens', JSON.stringify(itensAvulsa)); } catch (e) {} }
 let categoriaBalcao = 'Todas', categoriaMesa = 'Todas', categoriaProdutos = 'Todas';
 let mesaAbertaDetalhe = null; // número da mesa em atendimento
 let visaoGrade = 'compacta'; // padrão: cards compactos, foto pequena
@@ -903,7 +908,7 @@ function precisaGate() {
      Liberacao retomada de atualizacao sem sessao (logoff feito) deixava
      o sistema aberto atras do modal de e-mail, com "emily" digitado no
      campo do dono (foto de 21/12 06:59). Ninguem logado = tela de login. */
-  if (donoLiberado && usuario) return false;
+  if (donoLiberado && usuario && !temUsuariosLocais()) return false;
   /* Cadastro criado/sincronizado durante o uso nao tranca quem ja esta
      usando (dono em modo local criando o 1o funcionario): vale na
      proxima abertura ou no logoff, que armam o gate. */
@@ -1414,10 +1419,12 @@ function atualizarTopo() {
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
       (semSessaoDono
         ? '<div>⚠️ <strong>Este aparelho não está sincronizando</strong> produtos, vendas e contas com os outros. ' +
-          'O dono precisa entrar uma vez com o e-mail dele neste aparelho (depois a equipe usa nome e senha normalmente).</div>'
+          (sessaoLocal.papel === 'admin'
+            ? 'Toque em Ativar sincronização e faça a ativação única deste aparelho; depois todo mundo entra só com usuário e senha.'
+            : 'Peça ao Administrador para ativar a sincronização neste aparelho uma vez.') + '</div>'
         : '') +
       '<div class="faixaBotoes">' +
-      (semSessaoDono ? '<button class="btn primario cresce" id="donoEntrarTopo">👑 Dono: entrar com meu e-mail</button>' : '') +
+      (semSessaoDono && sessaoLocal.papel === 'admin' ? '<button class="btn primario cresce" id="donoEntrarTopo">☁️ Ativar sincronização neste aparelho</button>' : '') +
       '<button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
       '<button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
@@ -1429,20 +1436,17 @@ function atualizarTopo() {
   } else if (!usuario && temUsuariosLocais()) {
     definirStatusSync('🔒 Tela de login', '<span style="color:#ffc400;font-weight:800">Entrar com usuário e senha ›</span>', mostrarTelaLogin);
     aviso.hidden = false;
-    aviso.innerHTML = '<div class="faixaAcesso"><div>🔒 <strong>Entre com usuário e senha.</strong> Funcionário não usa e-mail: o e-mail é só do dono, no link discreto da tela de login.</div>' +
+    aviso.innerHTML = '<div class="faixaAcesso"><div>🔒 <strong>Entre com usuário e senha.</strong> Todo mundo entra assim, inclusive o Administrador.</div>' +
       '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaLoginLocal">🔑 Entrar com usuário e senha</button></div></div>';
     const bl = document.getElementById('faixaLoginLocal');
     if (bl) bl.onclick = mostrarTelaLogin;
   } else if (!usuario) {
-    definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Entrar para sincronizar ›</span>', () => abrirAcesso('entrar'));
+    definirStatusSync('📱 Modo local', '<span style="color:#ffc400;font-weight:800">Criar usuário e senha ›</span>', () => trocarAba('config'));
     aviso.hidden = false;
-    aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie sua conta ou entre para sincronizar no seu Supabase (celular + computador, sem perder nada).</div>' +
-      '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaCriarConta">✉️ Criar conta</button>' +
-      '<button class="btn claro cresce" id="faixaEntrar">Entrar</button></div></div>';
-    const bc = document.getElementById('faixaCriarConta');
-    const be = document.getElementById('faixaEntrar');
-    if (bc) bc.onclick = () => abrirAcesso('criar');
-    if (be) be.onclick = () => abrirAcesso('entrar');
+    aviso.innerHTML = '<div class="faixaAcesso"><div>📱 <strong>Modo local</strong> — os dados estão só neste aparelho. Crie seu usuário <strong>Administrador com senha</strong> em Configurações e ative a sincronização uma vez neste aparelho; depois a entrada é só usuário e senha pra todo mundo.</div>' +
+      '<div class="faixaBotoes"><button class="btn primario cresce" id="faixaCriarUsuario">🔑 Criar usuário e senha</button></div></div>';
+    const bc = document.getElementById('faixaCriarUsuario');
+    if (bc) bc.onclick = () => trocarAba('config');
   } else if (acesso.modo === 'sem-empresa') {
     definirStatusSync('👥 Falta ativar a equipe', '<span style="color:#ffc400;font-weight:800">Toque para ver ›</span>', () => trocarAba('config'));
     aviso.hidden = false;
@@ -1527,7 +1531,7 @@ function ligarBotoesConta(ids, aoConectar) {
   if (campoEmail) campoEmail.addEventListener('input', () => oferecerEntrarComoLocal(campoEmail.value.trim()));
   const emailDonoValido = email => {
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return true;
-    const msg = 'Isso parece nome de funcionário. Funcionário entra com usuário e senha na tela de login. Aqui é só o e-mail do dono, com @.';
+    const msg = 'Isso parece nome de usuário. Aqui é só a ativação única da sincronização, com o e-mail cadastrado, com @. No dia a dia a entrada é usuário e senha.';
     avisoConta(msg); toast(msg);
     oferecerEntrarComoLocal(email);
     return false;
@@ -1538,7 +1542,7 @@ function ligarBotoesConta(ids, aoConectar) {
     if (entrar.disabled) return;
     if (!supabaseClient) { avisoConta('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); toast('A biblioteca de sincronização não carregou neste aparelho. Feche e abra o sistema; se continuar, me avise.'); return; }
     const { email, senha } = lerLogin();
-    if (!email || !senha) { avisoConta('Informe o e-mail do dono e a senha.'); toast('Informe o e-mail do dono e a senha.'); return; }
+    if (!email || !senha) { avisoConta('Informe o e-mail de ativação e a senha.'); toast('Informe o e-mail de ativação e a senha.'); return; }
     if (!emailDonoValido(email)) return;
     entrar.disabled = true; entrar.textContent = 'Entrando…';
     let error = null;
@@ -1604,12 +1608,9 @@ function abrirAcesso(modo) {
      está atendendo. Fora isso, com equipe cadastrada o e-mail do dono
      é só pelo link da tela de login. */
   if (temUsuariosLocais() && !(donoLiberado && usuario) && !sessaoLocal) { mostrarTelaLogin(); return; }
-  abrirModal(modo === 'criar' ? '✉️ Criar conta do dono' : '👑 Dono: entrar com meu e-mail', `
-    <p class="muted">O sistema já está ligado no <strong>seu Supabase</strong> (projeto da distribuidora, separado do CRM). Falta só a sua conta: entrando com o <strong>mesmo e-mail e senha</strong> no celular e no computador, tudo sincroniza e nada se perde.</p>
-    <p class="muted">${modo === 'criar'
-      ? 'É a primeira vez? Crie a conta, confirme o e-mail que chegar e depois entre.'
-      : 'Já tem conta? Entre. Se é a primeira vez, toque em “Criar conta”.'}</p>
-    <div class="campo"><label>E-mail do dono</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+  abrirModal('☁️ Ativar sincronização neste aparelho', `
+    <p class="muted">Ativação <strong>única neste aparelho</strong>, só para a sincronização entre celular e computador funcionar. No dia a dia ninguém usa e-mail: todo mundo, inclusive o Administrador, entra só com <strong>usuário e senha</strong>.</p>
+    <div class="campo"><label>E-mail de ativação (só desta vez)</label><input id="acessoEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
     <div class="campo"><label>Senha</label><input id="acessoSenha" type="password" autocomplete="${modo === 'criar' ? 'new-password' : 'current-password'}"></div>
     <button class="btn primario bloco" id="acessoEntrar">Entrar e sincronizar</button>
     <button class="btn verdeBtn bloco" id="acessoCriar" style="margin-top:8px">✉️ Criar conta</button>
@@ -1620,7 +1621,7 @@ function abrirAcesso(modo) {
     () => {
       fecharModal();
       if (sessaoLocal) {
-        toast('✅ Dono conectado neste aparelho: sincronizando produtos, vendas e contas…');
+        toast('✅ Sincronização ativada neste aparelho: produtos, vendas e contas sincronizando…');
         sincronizar('login');
         renderizarTudo();
       }
@@ -1669,7 +1670,7 @@ function telaSemAcesso(el, texto) {
 }
 function renderizarTudo() {
   validarSessaoLocal();
-  renderBalcao(); renderMesas(); renderProdutos(); renderCaixa(); renderConfig();
+  renderBalcao(); renderAvulsa(); renderMesas(); renderProdutos(); renderCaixa(); renderConfig();
   atualizarTopo();
   atualizarGate();
 }
@@ -1758,7 +1759,10 @@ function htmlGradeProdutos(busca, acao, categoria, itensLancados) {
       ${L.ehDestilado(p) ? `<div class="doseGarrafaBotoes">
         <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="dose">+ Dose</button>
         <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="garrafa">+ Garrafa</button>
-      </div>` : ''}
+      </div>` : (p.precoCaixa ? `<div class="doseGarrafaBotoes">
+        <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="unidade">+ Unidade</button>
+        <button data-grade-tipo="${acao}" data-id="${p.id}" data-tipo-add="caixa">+ Caixa</button>
+      </div>` : '')}
       ${totalLancado ? `<div class="marcadoBarra">
         <button data-grade-menos="${acao}" data-id="${p.id}" aria-label="Tirar 1 de ${esc(p.nome)}">−</button>
         <span>✓ ${detalhe} na conta</span>
@@ -2068,6 +2072,7 @@ function renderBalcao() {
       <div class="cartao">
         <h2>🛎️ Recepção / Balcão</h2>
         <p class="muted introTela">Cada cliente tem sua comanda separada, igual às mesas. Toque no produto para lançar no <strong>Balcão ${n}</strong>.</p>
+        ${pode('avulsa') ? '<button class="btn verdeBtn bloco" id="irVendaAvulsa" style="margin-bottom:10px">🛍️ Venda avulsa (levar pra casa) — fechar na hora</button>' : ''}
         ${htmlSeletorBalcoes()}
         ${htmlFaixaCliente('Balcão ' + n, comanda.nome, 'trocarNomeBalcao')}
         ${itens.length ? htmlBotaoLimparConta('limparBalcaoTopo') : ''}
@@ -2092,6 +2097,8 @@ function renderBalcao() {
       </div>
     </div>
     ${htmlBarraConta(conta.total, qtdItens, '💰 Finalizar Balcão ' + n, 'finalizarBalcaoBarra', 'resumoBalcaoBarra', rotuloContaCliente('Balcão ' + n, comanda.nome))}`;
+  const irAvulsa = document.getElementById('irVendaAvulsa');
+  if (irAvulsa) irAvulsa.onclick = () => trocarAba('avulsa');
   el.querySelectorAll('[data-comanda-balcao]').forEach(btn => btn.onclick = () => {
     balcaoSelecionado = Number(btn.dataset.comandaBalcao);
     renderBalcao();
@@ -2148,6 +2155,78 @@ function ligarGradeBalcao() {
       });
       return true;
     });
+}
+
+
+/* ---------------- Venda avulsa (levar pra casa) ----------------
+   Cliente pega o produto e leva: sem mesa/comanda, sem pedir nome.
+   Toca nos produtos (unidade e/ou caixa do mesmo produto, linhas
+   separadas) e fecha na hora com 1 toque. Só quem fecha conta
+   (Caixa/Administrador) abre esta tela. */
+function renderAvulsa() {
+  const el = document.getElementById('tela-avulsa');
+  if (!el) return;
+  if (!pode('avulsa')) { telaSemAcesso(el, 'Venda avulsa fecha na hora: quem usa é o Caixa. Seu acesso é ' + L.nomePapel(papelAtual()) + '.'); return; }
+  const itens = itensAvulsa;
+  const conta = L.calcularConta(itens, {});
+  const qtdItens = itens.reduce((soma, i) => soma + i.quantidade, 0);
+  el.innerHTML = `
+    <div class="duasColunas">
+      <div class="cartao">
+        <h2>🛍️ Venda avulsa (levar)</h2>
+        <p class="muted introTela">Pra quem pega o produto e leva pra casa: toque nos produtos e feche na hora. Dá pra lançar <strong>unidades e caixa do mesmo produto</strong> na mesma venda, em linhas separadas.</p>
+        <div class="ferramentasProdutos">
+          <div class="linhaBusca">
+            <input class="busca" id="buscaAvulsa" type="search" placeholder="🔎 Buscar produto ou código…" value="${esc(buscaAvulsa)}">
+            ${htmlBotaoVisao()}
+          </div>
+          <div id="chipsAvulsa">${htmlChipsCategorias(categoriaAvulsa, 'avulsa')}</div>
+        </div>
+        <div id="gradeAvulsa">${htmlGradeProdutos(buscaAvulsa, 'avulsa', categoriaAvulsa, itens)}</div>
+      </div>
+      <div class="cartao contaBox" id="contaAvulsaBox">
+        <h3>🧺 Venda avulsa (levar)${qtdItens ? ` · ${qtdItens} item(ns)` : ''}</h3>
+        <div id="itensAvulsa">${htmlItens(itens, 'avulsa')}</div>
+        <div class="totalLinha final"><span>Total</span><span>${reais(conta.total)}</span></div>
+        <button class="btn verdeBtn bloco" id="finalizarAvulsa" ${itens.length ? '' : 'disabled'}>💰 Fechar venda avulsa</button>
+        ${itens.length ? '<button class="btn perigo bloco" id="limparAvulsa" style="margin-top:8px">🧹 Limpar itens</button>' : ''}
+      </div>
+    </div>
+    ${htmlBarraConta(conta.total, qtdItens, '💰 Fechar avulsa', 'finalizarAvulsaBarra', 'resumoAvulsaBarra', 'Venda avulsa (levar)')}`;
+  const busca = document.getElementById('buscaAvulsa');
+  const atualizarGrade = () => {
+    document.getElementById('gradeAvulsa').innerHTML = htmlGradeProdutos(buscaAvulsa, 'avulsa', categoriaAvulsa, itensAvulsa);
+    document.getElementById('chipsAvulsa').innerHTML = htmlChipsCategorias(categoriaAvulsa, 'avulsa');
+    ligarGrade(); ligarChips();
+  };
+  const ligarChips = () => document.querySelectorAll('#chipsAvulsa [data-chip]').forEach(btn =>
+    btn.onclick = () => { categoriaAvulsa = btn.dataset.categoria; atualizarGrade(); });
+  const ligarGrade = () => ligarControlesGrade('gradeAvulsa', 'avulsa', () => itensAvulsa,
+    () => { guardarItensAvulsa(); renderAvulsa(); });
+  busca.oninput = () => { buscaAvulsa = busca.value; if (buscaAvulsa.trim()) categoriaAvulsa = 'Todas'; atualizarGrade(); };
+  ligarChips(); ligarGrade();
+  ligarItens(document.getElementById('itensAvulsa'), () => itensAvulsa,
+    () => { guardarItensAvulsa(); renderAvulsa(); });
+  const abrirFinalizar = () => abrirFechamento({
+    titulo: '🛍️ Fechar venda avulsa (levar)', origem: 'avulsa', cliente: '',
+    itens: itensAvulsa, taxaServicoPercentual: 0,
+    aoConcluir: () => { itensAvulsa = []; guardarItensAvulsa(); },
+  });
+  const fin = document.getElementById('finalizarAvulsa');
+  if (fin) fin.onclick = abrirFinalizar;
+  const finBarra = document.getElementById('finalizarAvulsaBarra');
+  if (finBarra) finBarra.onclick = abrirFinalizar;
+  document.getElementById('resumoAvulsaBarra').onclick = () => {
+    const box = document.getElementById('contaAvulsaBox');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const limpar = document.getElementById('limparAvulsa');
+  if (limpar) limpar.onclick = async () => {
+    if (await confirmar('Limpar venda avulsa?', 'Tirar todos os itens lançados nesta venda avulsa? Nenhuma venda foi registrada ainda.', 'Limpar itens')) {
+      itensAvulsa = []; guardarItensAvulsa(); renderAvulsa();
+    }
+  };
+  ligarAlternarVisao(el, atualizarGrade);
 }
 
 /* ---------------- Mesas ---------------- */
@@ -2503,7 +2582,7 @@ function mostrarConfirmacaoVenda(venda) {
   abrirModal('✅ Venda registrada', `
     <div class="confirmacaoVenda">
       <div class="confirmacaoTotal">${reais(venda.total)}</div>
-      <p class="muted">${venda.origem === 'mesa' ? 'Mesa ' + venda.mesa : 'Balcão' + (venda.balcao ? ' ' + venda.balcao : '')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
+      <p class="muted">${L.rotuloOrigem(venda)}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
         · ${venda.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns)<br>${esc(resumoPagamentos(venda))}</p>
     </div>
     <button class="btn verdeBtn bloco" id="confirmacaoNova">🛎️ Nova venda</button>
@@ -2525,7 +2604,7 @@ function htmlCupom(venda) {
       ${c.endereco ? `<div>${esc(c.endereco)}</div>` : ''}
       ${c.telefone ? `<div>${esc(c.telefone)}</div>` : ''}
       <div>${new Date(venda.fechadaEm).toLocaleString('pt-BR')}</div>
-      <div><strong>${venda.origem === 'mesa' ? 'MESA ' + venda.mesa : 'BALCÃO' + (venda.balcao ? ' ' + venda.balcao : '')}</strong>${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
+      <div><strong>${L.rotuloOrigem(venda).toUpperCase()}</strong>${venda.cliente ? ' · ' + esc(venda.cliente) : ''}</div>
     </div>
     <hr>
     <table>
@@ -2572,7 +2651,7 @@ function imprimirCupom(venda) {
    imprimir cupom 80mm se quiser, ou cancelar devolvendo o estoque. */
 function mostrarDetalheVenda(venda) {
   if (!venda) return;
-  abrirModal((venda.origem === 'mesa' ? '🍻 Mesa ' + venda.mesa : '🛎️ Balcão' + (venda.balcao ? ' ' + venda.balcao : '')) + ' · ' + reais(venda.total), `
+  abrirModal((venda.origem === 'avulsa' ? '🛍️ ' : venda.origem === 'mesa' ? '🍻 ' : '🛎️ ') + L.rotuloOrigem(venda) + ' · ' + reais(venda.total), `
     <p class="muted">${new Date(venda.fechadaEm).toLocaleString('pt-BR')}${venda.cliente ? ' · ' + esc(venda.cliente) : ''}
       ${venda.cancelada ? ' · <span class="selo cancelada">cancelada</span>' : ''}${venda.vendidoPor ? ' · vendido por ' + esc(venda.vendidoPor) : ''}</p>
     ${venda.itens.map(i => `<div class="totalLinha"><span>${i.quantidade}x ${esc(i.nome)} (${L.rotuloTipoItem(i, true)})</span><span>${reais(L.totalItem(i))}</span></div>`).join('')}
@@ -2941,7 +3020,7 @@ function htmlRelatorioImpressao(rel) {
     <table>${rel.maisVendidos.slice(0, 15).map(p => linha(esc(p.nome) + ' · ' + esc(p.detalhe), reais(p.valor))).join('')}</table>` : ''}
     ${rel.vendas.length ? `<hr><strong>Vendas do dia</strong>
     <table>${rel.vendas.slice().reverse().map(v => linha(
-      horaDe(v.fechadaEm) + ' · ' + (v.origem === 'mesa' ? 'Mesa ' + v.mesa : 'Balcão') + (v.cliente ? ' · ' + esc(v.cliente) : ''),
+      horaDe(v.fechadaEm) + ' · ' + L.rotuloOrigem(v) + (v.cliente ? ' · ' + esc(v.cliente) : ''),
       reais(v.total))).join('')}</table>` : ''}
   </div>`;
 }
@@ -3146,7 +3225,7 @@ function renderCaixa() {
       <h3>🧾 Vendas de ${esc(rotuloDia(data).toLowerCase())}</h3>
       ${rel.vendas.length ? rel.vendas.map(v => `
         <button class="vendaBotao" data-detalhe-venda="${v.id}">
-          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão' + (v.balcao ? ' ' + v.balcao : '')}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
+          <span class="cresce"><strong>${v.origem === 'avulsa' ? '🛍️' : v.origem === 'mesa' ? '🍻' : '🛎️'} ${L.rotuloOrigem(v)}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
             <br><span class="muted">${horaDe(v.fechadaEm)} · ${v.itens.reduce((soma, i) => soma + i.quantidade, 0)} item(ns) · ${esc(resumoPagamentos(v))}</span></span>
           <strong>${reais(v.total)}</strong>
           <span class="muted">›</span>
@@ -3155,7 +3234,7 @@ function renderCaixa() {
       ${rel.canceladas.quantidade ? `<h3 style="margin-top:16px">🚫 Canceladas neste dia (fora dos totais)</h3>` +
         estado.vendas.filter(v => v.cancelada && L.dataLocalISO(v.fechadaEm) === data).map(v => `
         <button class="vendaBotao canceladaLinha" data-detalhe-venda="${v.id}">
-          <span class="cresce"><strong>${v.origem === 'mesa' ? '🍻 Mesa ' + v.mesa : '🛎️ Balcão' + (v.balcao ? ' ' + v.balcao : '')}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
+          <span class="cresce"><strong>${v.origem === 'avulsa' ? '🛍️' : v.origem === 'mesa' ? '🍻' : '🛎️'} ${L.rotuloOrigem(v)}</strong>${v.cliente ? ' · ' + esc(v.cliente) : ''}
             <br><span class="muted">vendida ${horaDe(v.fechadaEm)}${v.canceladaEm ? ' · cancelada ' + horaDe(v.canceladaEm) : ''}${v.vendidoPor ? ' · ' + esc(v.vendidoPor) : ''}</span></span>
           <strong>${reais(v.total)}</strong><span class="muted">›</span>
         </button>`).join('') : ''}
@@ -3256,7 +3335,7 @@ async function salvarUsuariosEConfirmar(mensagemOk) {
   salvar(false);
   renderizarTudo();
   if (!usuario) {
-    toast('⚠️ Salvo só neste aparelho. Para valer no celular e no PC, entre com o e-mail do dono aqui uma vez para sincronizar a equipe.');
+    toast('⚠️ Salvo só neste aparelho. Para valer no celular e no PC, ative a sincronização neste aparelho uma vez (Configurações).');
     return false;
   }
   if (acesso.modo === 'sem-empresa') {
@@ -3278,7 +3357,9 @@ function htmlUsuariosLocais() {
   if (!pode('usuarios')) return '';
   const lista = (estado.usuariosLocais || []).slice()
     .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+  const temAdminLocal = lista.some(u => u.papel === 'admin' && u.ativo !== false);
   return `<div class="cartao destaqueEquipe"><h3>🔑 Usuários com senha (sem e-mail)</h3>
+    ${temAdminLocal ? '' : '<p class="alertaEstoqueFaixa">⚠️ <strong>Falta o seu usuário Administrador com senha.</strong> Cadastre abaixo o seu nome, uma senha e acesso <strong>Administrador</strong> — é com ele que você entra, sem e-mail.</p>'}
     <p class="muted">Cadastre o <strong>nome</strong> da pessoa, uma <strong>senha básica</strong> e o
     <strong>acesso</strong>. Não manda e-mail nem fica atrelado a ninguém: ao abrir o sistema aparece a
     tela de acesso, a pessoa toca no nome dela, digita a senha e entra. Você, Administrador,
@@ -3296,7 +3377,7 @@ function htmlUsuariosLocais() {
       ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
       ainda não confirmou. ${usuario
         ? 'Toque no botão abaixo com internet para confirmar.'
-        : 'Entre com o <strong>e-mail do dono</strong> neste aparelho uma vez para sincronizar a equipe; sem isso, a senha não vale no outro aparelho.'}</p>
+        : 'Ative a <strong>sincronização neste aparelho</strong> uma vez; sem isso, a senha não vale no outro aparelho.'}</p>
       ${usuario ? '<button class="btn primario bloco" id="sincronizarUsuariosAgora">🔄 Sincronizar usuários agora</button>' : ''}` : ''}
     ${lista.some(u => L.usuarioLocalPrecisaRedefinir(u)) ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ Tem usuário com senha em formato antigo/incompatível (marcado abaixo). Toque em
@@ -3447,7 +3528,7 @@ function htmlGateAcesso() {
   return `<div class="gateCaixa">
     <div class="gateLogoCaixa"><img class="gateLogo" src="${esc(c.logo || 'img/logo.svg')}" alt="Logo ${esc(c.nomeEmpresa || NOME_PADRAO)}"></div>
     <h1>${esc(c.nomeEmpresa || NOME_PADRAO)}</h1>
-    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>${ativos.length ? 'Toque no seu nome e digite sua senha para entrar.' : 'Digite seu usuário e sua senha para entrar. Se o seu nome ainda não aparece neste aparelho, o dono entra pelo e-mail abaixo uma vez para sincronizar a equipe.'}</p>
+    <p class="gateSub">Distribuidora e Depósito de Bebidas<br>${ativos.length ? 'Toque no seu nome e digite sua senha para entrar.' : 'Este aparelho ainda não conhece os usuários. O Administrador faz a ativação única abaixo e os nomes aparecem aqui.'}</p>
     <div class="gateNomes">
       ${ativos.map(u => `<button type="button" class="btn claro gateNome" data-gate-nome="${esc(u.nome)}">👤 ${esc(u.nome)}<small>${esc(L.nomePapel(u.papel))}</small></button>`).join('')}
     </div>
@@ -3458,16 +3539,15 @@ function htmlGateAcesso() {
       <button type="submit" class="btn verdeBtn bloco gateEntrarBtn" id="gateEntrar">Entrar</button>
     </form>
     <div class="gateRodape">
-      <button type="button" class="gateAdminLink" id="gateAdmin">👑 Dono: entrar com meu e-mail</button>
       <p class="muted" style="margin-top:8px;font-size:12px">Versão ${esc(window.BEBIDAS_VERSAO || '')}</p>
     </div>
-    <form id="gateAdminForm" ${ativos.length ? 'hidden' : ''} novalidate>
-      <p class="muted" style="margin-top:10px">Só o <strong>dono</strong> entra aqui, com o e-mail e a senha já cadastrados. Funcionário entra acima, com usuário e senha.</p>
-      <div class="campo"><label>E-mail do dono</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+    ${ativos.length ? '' : `<form id="gateAdminForm" novalidate>
+      <p class="muted" style="margin-top:10px"><strong>Ativação única deste aparelho</strong> (só o Administrador, só desta vez). Depois disso, a entrada é só usuário e senha pra todo mundo.</p>
+      <div class="campo"><label>E-mail de ativação</label><input id="gateEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
       <div class="campo"><label>Senha</label><input id="gateSenhaAdmin" type="password" autocomplete="current-password"></div>
-      <button type="submit" class="btn primario bloco" id="gateEntrarAdmin">Entrar e sincronizar</button>
+      <button type="submit" class="btn primario bloco" id="gateEntrarAdmin">Ativar e sincronizar</button>
       <p class="muted" id="gateAdminAviso" style="margin-top:8px"></p>
-    </form>
+    </form>`}
   </div>`;
 }
 let gateAssinatura = '';
@@ -3561,7 +3641,7 @@ function atualizarGate() {
         mostrarErroGate(resultado.motivo === 'desativado'
           ? 'Seu usuário está desativado. Fale com o administrador.'
           : resultado.motivo === 'nao-encontrado'
-          ? 'Usuário não encontrado neste aparelho. Se já foi cadastrado, o dono entra com o e-mail abaixo uma vez para sincronizar a equipe.'
+          ? 'Usuário não encontrado neste aparelho. Confira o nome ou peça ao Administrador para ativar a sincronização neste aparelho.'
           : resultado.motivo === 'redefinir'
           ? 'A senha deste usuário precisa ser redefinida pelo administrador em Configurações (Redefinir senha).'
           : 'Usuário ou senha não conferem. Confira e tente de novo.');
@@ -3589,21 +3669,6 @@ function atualizarGate() {
     e.preventDefault();
     entrar();
   });
-  document.getElementById('gateAdmin').onclick = () => {
-    /* A sessão do dono fica viva neste aparelho para a equipe
-       sincronizar, mas voltar como Administrador sempre pede a senha:
-       sem isso, qualquer funcionário tocava aqui e virava admin. */
-    const form = document.getElementById('gateAdminForm');
-    form.hidden = false;
-    ligarBotoesConta(
-      { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
-      () => { donoLiberado = true; sessaoLocal = null; mostrarErroGate(''); renderizarTudo(); });
-    const campo = document.getElementById('gateEmail');
-    if (campo && usuario && usuario.email && !campo.value) campo.value = usuario.email;
-    const senha = document.getElementById('gateSenhaAdmin');
-    if (senha && campo && campo.value) senha.focus();
-    else if (campo) campo.focus();
-  };
 }
 /* Logoff de verdade, sem fechar conta aberta: um vendedor não continua
    com o acesso do outro. Usuário local volta para a tela de usuário e
@@ -3963,27 +4028,26 @@ function renderConfig() {
         : '<p class="muted">🔒 Só o Administrador altera as configurações da empresa.</p>'}
     </div>
 
-    ${sessaoLocal ? '' : `<div class="cartao"><h3>☁️ Conta e sincronização (celular + computador)</h3>
-      <p class="muted">Entrando com a <strong>mesma conta</strong> no celular e no computador, tudo sincroniza sozinho: vendas, mesas, comandas do balcão, produtos e configurações. Sem internet, continua salvando no aparelho e envia quando a internet voltar — nada se perde.</p>
+    ${(sessaoLocal && !(sessaoLocal.papel === 'admin' && !usuario)) ? '' : `<div class="cartao"><h3>☁️ Sincronização (celular + computador)</h3>
+      <p class="muted">A entrada no dia a dia é só <strong>usuário e senha</strong> pra todo mundo. A sincronização entre aparelhos é ativada <strong>uma vez em cada aparelho</strong> pelo Administrador; depois disso, vendas, mesas, comandas, produtos e configurações sincronizam sozinhos.</p>
       ${usuario ? `
-        <p>Conectado como <strong>${esc(usuario.email || '')}</strong>.</p>
+        <p>✅ Sincronização ativada neste aparelho.</p>
         <p class="muted">${syncStatus === 'sincronizado' && !pendenteSync ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.' :
           !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.' :
           '☁️ Salvando…'}</p>
         <div class="linha-flex">
           <button class="btn claro cresce" id="sincronizarAgora">🔄 Sincronizar agora</button>
-          <button class="btn claro cresce" id="trocarSenhaConta">🔑 Trocar senha</button>
-          <button class="btn perigo cresce" id="sairConta">🚪 Logoff / Sair da conta</button>
+          <button class="btn claro cresce" id="trocarSenhaConta">🔑 Trocar senha de ativação</button>
         </div>`
       : temUsuariosLocais() ? `
-        <p class="muted">🔒 Há funcionários cadastrados com usuário e senha. A entrada é pela <strong>tela de login</strong>; o e-mail do dono fica no link discreto dela.</p>
+        <p class="muted">🔒 A entrada é só com <strong>usuário e senha</strong>, inclusive o Administrador. Se este aparelho ainda não sincroniza, entre como Administrador e ative aqui uma vez.</p>
         <button class="btn primario bloco" id="irTelaLogin">🔑 Ir para a tela de login</button>`
       : `
-        <p class="muted">É a primeira vez? Toque em <strong>Criar conta</strong>, confirme o e-mail que chegar e depois entre. A conta é só deste sistema, separada do CRM.</p>
-        <div class="campo"><label>E-mail do dono</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
+        <p class="muted"><strong>Ativação única deste aparelho</strong> (só o Administrador, só desta vez). Depois, ninguém usa e-mail pra entrar.</p>
+        <div class="campo"><label>E-mail de ativação</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com"></div>
         <div class="campo"><label>Senha</label><input id="loginSenha" type="password" autocomplete="current-password"></div>
-        <button class="btn primario bloco" id="entrarConta">Entrar e sincronizar</button>
-        <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Criar conta</button>
+        <button class="btn primario bloco" id="entrarConta">Ativar e sincronizar</button>
+        <button class="btn verdeBtn bloco" id="criarConta" style="margin-top:8px">✉️ Primeira vez: criar ativação</button>
         <button class="btn claro bloco" id="reenviarConfirmacao" style="margin-top:8px">Reenviar e-mail de confirmação</button>
         <p class="muted" id="avisoConta" style="margin-top:8px"></p>`}
     </div>`}
@@ -4153,7 +4217,7 @@ document.addEventListener('keydown', e => {
   if (precisaGate()) return;
   if (e.key === 'Escape') { fecharModal(); return; }
   if (digitando || e.ctrlKey || e.metaKey || e.altKey) return;
-  const abasTecla = { 1: 'balcao', 2: 'mesas', 3: 'produtos', 4: 'caixa', 5: 'config' };
+  const abasTecla = { 1: 'balcao', 2: 'avulsa', 3: 'mesas', 4: 'produtos', 5: 'caixa', 6: 'config' };
   if (abasTecla[e.key]) { trocarAba(abasTecla[e.key]); return; }
   if (e.key === '/') {
     const busca = document.querySelector('.tela.ativa .busca');

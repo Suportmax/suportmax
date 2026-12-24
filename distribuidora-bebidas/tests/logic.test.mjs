@@ -933,7 +933,7 @@ teste('usuário local: permissões por acesso valem para a sessão local', () =>
   for (const acao of ['balcao', 'mesas', 'lancar', 'fechar', 'relatorio', 'produtos', 'config', 'usuarios', 'backup']) {
     assert.ok(L.pode('admin', acao), 'admin local pode ' + acao);
   }
-  assert.deepEqual(L.abasDoPapel('admin'), ['balcao', 'mesas', 'produtos', 'caixa', 'config']);
+  assert.deepEqual(L.abasDoPapel('admin'), ['balcao', 'avulsa', 'mesas', 'produtos', 'caixa', 'config']);
 });
 
 teste('merge de usuários locais une sem duplicar e excluído não volta', () => {
@@ -1161,6 +1161,24 @@ teste('merge com aparelho desatualizado não ressuscita estoque nem preço antig
   comEstoque.atualizadoEm = '2026-12-22T10:00:00Z';
   const mesclado2 = L.mesclarEstados(comEstoque, migrado);
   assert.equal(mesclado2.produtos[0].estoque, 96);
+});
+
+teste('venda avulsa (levar): só quem fecha conta abre; rótulo no relatório', () => {
+  assert.ok(L.pode('caixa', 'avulsa') && L.pode('admin', 'avulsa'));
+  assert.ok(!L.pode('garcom', 'avulsa') && !L.pode('estoque', 'avulsa') && !L.pode('consulta', 'avulsa'));
+  assert.ok(L.abasDoPapel('caixa').includes('avulsa'));
+  assert.ok(!L.abasDoPapel('garcom').includes('avulsa'));
+  assert.equal(L.rotuloOrigem({ origem: 'avulsa' }), 'Venda avulsa (levar)');
+  assert.equal(L.rotuloOrigem({ origem: 'mesa', mesa: 2 }), 'Mesa 2');
+  assert.equal(L.rotuloOrigem({ origem: 'balcao', balcao: 3 }), 'Balcão 3');
+});
+
+teste('mesmo produto duas vezes: 2 unidades + 1 caixa, linhas separadas', () => {
+  const itens = [L.criarItem(cerveja, 'unidade', 2), L.criarItem(cerveja, 'caixa', 1)];
+  assert.equal(itens.length, 2);
+  assert.equal(L.calcularConta(itens, {}).total, 2 * 600 + 7200);
+  const depois = L.movimentarEstoque([{ ...cerveja }], itens, -1);
+  assert.equal(depois[0].estoque, 100 - 2 - 12, 'caixa baixa as 12 unidades do cadastro');
 });
 
 console.log(`\n${passaram} testes passaram.`);
