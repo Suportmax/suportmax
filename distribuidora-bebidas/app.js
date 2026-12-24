@@ -1061,10 +1061,13 @@ function carimbarAlteracoes() {
       if (v.cancelada && !(antes && antes.cancelada)) v.canceladaEm = agora;
     }
   }
+  const contaVazia = c => !(c.itens || []).length && !String(c.nome || '').trim();
   const antesMesas = snapshotSalvo.mesas || {};
   for (const [n, mesa] of Object.entries(estado.mesas || {})) {
     const antes = antesMesas[n];
-    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(mesa))) mesa.atualizadoEm = agora;
+    // Conta vazia de só abrir a tela não ganha carimbo novo.
+    if (!contaVazia(mesa) &&
+        (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(mesa)))) mesa.atualizadoEm = agora;
   }
   for (const n of Object.keys(antesMesas)) {
     if (!estado.mesas[n]) estado.apagados.mesas[n] = agora;
@@ -1072,7 +1075,8 @@ function carimbarAlteracoes() {
   const antesBalcoes = snapshotSalvo.balcoes || {};
   for (const [n, comanda] of Object.entries(estado.balcoes || {})) {
     const antes = antesBalcoes[n];
-    if (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(comanda))) comanda.atualizadoEm = agora;
+    if (!contaVazia(comanda) &&
+        (!antes || JSON.stringify(semCarimbo(antes)) !== JSON.stringify(semCarimbo(comanda)))) comanda.atualizadoEm = agora;
   }
   for (const n of Object.keys(antesBalcoes)) {
     if (!estado.balcoes[n]) estado.apagados.balcoes[n] = agora;
@@ -1261,7 +1265,12 @@ async function sincronizar(motivo) {
         estado = mesclado;
         mudouLocal = true;
       }
-      if (JSON.stringify(mesclado) !== JSON.stringify(remoto)) pendenteSync = true;
+      /* NÃO marca pendência só porque o mesclado difere da nuvem:
+         isso fazia os dois aparelhos gravarem o estado inteiro a cada
+         ciclo de 25s, e um apagava a venda/conta que o outro tinha
+         acabado de fechar (24/12/2026). Só grava quem mudou algo
+         neste aparelho (salvar marca pendenteSync); o que veio do
+         outro aparelho já está na nuvem. */
     } else {
       pendenteSync = true; // nuvem vazia: sobe o aparelho, nunca apaga o local
     }
@@ -1271,6 +1280,18 @@ async function sincronizar(motivo) {
        recusar por papel, o erro aparece (abaixo), nunca em silêncio. */
     let gravouAgora = false;
     if (pendenteSync) {
+      /* Relê e mescla de novo antes de gravar o estado inteiro: sem
+         isso, um aparelho que leu a nuvem segundos antes apagava a
+         venda/conta que o outro aparelho acabou de fechar. */
+      const fresco = await lerRemoto();
+      if (fresco && !L.estadoVazio(fresco)) {
+        const remesclado = L.mesclarEstados(estado, fresco);
+        migrarEstado(remesclado);
+        if (JSON.stringify(remesclado) !== JSON.stringify(estado)) {
+          estado = remesclado;
+          mudouLocal = true;
+        }
+      }
       await gravarRemoto();
       pendenteSync = false;
       gravouAgora = true;
@@ -1377,7 +1398,13 @@ function atualizarTopo() {
   if (precisaGate()) { aviso.hidden = true; aviso.innerHTML = ''; return; }
   const horaSync = ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '';
   if (sessaoLocal) {
-    const syncTexto = !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
+    /* Nome+senha sozinho não fala com a nuvem: sem a sessão do dono
+       neste aparelho, produtos/vendas/contas ficam só aqui. Antes o
+       topo mostrava "Salvando…/Sincronizado" e ninguém percebia
+       (24/12/2026). Agora avisa e dá o botão de destravar. */
+    const semSessaoDono = !usuario;
+    const syncTexto = semSessaoDono ? '⚠️ Não está sincronizando'
+      : !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
       : syncStatus === 'sincronizando' || pendenteSync ? '☁️ Salvando…'
       : syncStatus === 'erro' ? '⚠️ Não sincronizou · salvo no aparelho'
       : '✅ Sincronizado' + horaSync;
@@ -1385,12 +1412,20 @@ function atualizarTopo() {
     aviso.hidden = false;
     aviso.innerHTML = '<div class="faixaAcesso"><div>👤 <strong>' + esc(sessaoLocal.nome) + '</strong> · ' +
       esc(L.nomePapel(sessaoLocal.papel)) + '</div>' +
-      '<div class="faixaBotoes"><button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
+      (semSessaoDono
+        ? '<div>⚠️ <strong>Este aparelho não está sincronizando</strong> produtos, vendas e contas com os outros. ' +
+          'O dono precisa entrar uma vez com o e-mail dele neste aparelho (depois a equipe usa nome e senha normalmente).</div>'
+        : '') +
+      '<div class="faixaBotoes">' +
+      (semSessaoDono ? '<button class="btn primario cresce" id="donoEntrarTopo">👑 Dono: entrar com meu e-mail</button>' : '') +
+      '<button class="btn claro cresce" id="trocarSenhaTopo">🔑 Trocar senha</button>' +
       '<button class="btn perigo cresce" id="trocarUsuarioTopo">🚪 Logoff / Sair</button></div></div>';
     const bt = document.getElementById('trocarUsuarioTopo');
     if (bt) bt.onclick = fazerLogoff;
     const bs = document.getElementById('trocarSenhaTopo');
     if (bs) bs.onclick = abrirTrocarMinhaSenha;
+    const bd = document.getElementById('donoEntrarTopo');
+    if (bd) bd.onclick = () => abrirAcesso('entrar');
   } else if (!usuario && temUsuariosLocais()) {
     definirStatusSync('🔒 Tela de login', '<span style="color:#ffc400;font-weight:800">Entrar com usuário e senha ›</span>', mostrarTelaLogin);
     aviso.hidden = false;
@@ -1565,7 +1600,11 @@ function ligarBotoesConta(ids, aoConectar) {
 }
 
 function abrirAcesso(modo) {
-  if (temUsuariosLocais() && !(donoLiberado && usuario)) { mostrarTelaLogin(); return; }
+  /* Funcionário logado sem sessão do dono: o dono entra aqui uma vez
+     para destravar a sincronização deste aparelho, sem derrubar quem
+     está atendendo. Fora isso, com equipe cadastrada o e-mail do dono
+     é só pelo link da tela de login. */
+  if (temUsuariosLocais() && !(donoLiberado && usuario) && !sessaoLocal) { mostrarTelaLogin(); return; }
   abrirModal(modo === 'criar' ? '✉️ Criar conta do dono' : '👑 Dono: entrar com meu e-mail', `
     <p class="muted">O sistema já está ligado no <strong>seu Supabase</strong> (projeto da distribuidora, separado do CRM). Falta só a sua conta: entrando com o <strong>mesmo e-mail e senha</strong> no celular e no computador, tudo sincroniza e nada se perde.</p>
     <p class="muted">${modo === 'criar'
@@ -1579,7 +1618,14 @@ function abrirAcesso(modo) {
     <p class="muted" id="acessoAviso" style="margin-top:8px"></p>`);
   ligarBotoesConta(
     { email: 'acessoEmail', senha: 'acessoSenha', entrar: 'acessoEntrar', criar: 'acessoCriar', reenviar: 'acessoReenviar', aviso: 'acessoAviso' },
-    () => fecharModal());
+    () => {
+      fecharModal();
+      if (sessaoLocal) {
+        toast('✅ Dono conectado neste aparelho: sincronizando produtos, vendas e contas…');
+        sincronizar('login');
+        renderizarTudo();
+      }
+    });
   const campo = document.getElementById('acessoEmail');
   if (campo) setTimeout(() => campo.focus(), 50);
 }
@@ -3545,23 +3591,19 @@ function atualizarGate() {
     entrar();
   });
   document.getElementById('gateAdmin').onclick = () => {
-    if (usuario) {
-      // Sessão do dono já ativa neste aparelho: entra direto como admin.
-      donoLiberado = true;
-      sessaoLocal = null;
-      mostrarErroGate('');
-      aplicarAcessoNasAbas();
-      renderizarTudo();
-      toast('👑 Administrador: ' + (usuario.email || '') + '.');
-      return;
-    }
+    /* A sessão do dono fica viva neste aparelho para a equipe
+       sincronizar, mas voltar como Administrador sempre pede a senha:
+       sem isso, qualquer funcionário tocava aqui e virava admin. */
     const form = document.getElementById('gateAdminForm');
     form.hidden = false;
     ligarBotoesConta(
       { email: 'gateEmail', senha: 'gateSenhaAdmin', entrar: 'gateEntrarAdmin', aviso: 'gateAdminAviso' },
       () => { donoLiberado = true; sessaoLocal = null; mostrarErroGate(''); renderizarTudo(); });
     const campo = document.getElementById('gateEmail');
-    if (campo) campo.focus();
+    if (campo && usuario && usuario.email && !campo.value) campo.value = usuario.email;
+    const senha = document.getElementById('gateSenhaAdmin');
+    if (senha && campo && campo.value) senha.focus();
+    else if (campo) campo.focus();
   };
 }
 /* Logoff de verdade, sem fechar conta aberta: um vendedor não continua
@@ -3580,7 +3622,7 @@ async function fazerLogoff() {
     return;
   }
   const destino = plano.voltaTelaAcesso
-    ? 'O sistema volta para a tela de usuário e senha.'
+    ? 'O sistema volta para a tela de usuário e senha. A sincronização entre aparelhos continua funcionando.'
     : 'O sistema fica em modo local neste aparelho.';
   const ok = await confirmar('🚪 Fazer logoff?',
     (quem ? 'Sair da conta de ' + quem + '?\n' : 'Sair?\n') + destino +

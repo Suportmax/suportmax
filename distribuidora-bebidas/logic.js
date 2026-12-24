@@ -182,13 +182,18 @@
   }
   /* Logoff: quem sai e para onde volta. Usuário local sai só da sessão
      dele (a do dono continua por trás sincronizando) e volta para a
-     tela de usuário e senha. Quem entrou por e-mail (Administrador ou
-     equipe) encerra a sessão de e-mail no aparelho. Sem usuários
-     locais, não tranca o dono fora: volta ao modo local de sempre. */
+     tela de usuário e senha. O Administrador que sai num aparelho com
+     equipe cadastrada também NÃO encerra a sessão de e-mail: é ela que
+     sincroniza produtos, vendas e contas da equipe (nome+senha sozinho
+     não fala com a nuvem). Encerrar aqui foi o que parou a
+     sincronização entre aparelhos em 24/12/2026 — a Emily entrava, mas
+     nada subia nem descia. Voltar como Administrador pede a senha de
+     novo na tela de login. Sem equipe cadastrada, sair encerra o
+     e-mail e volta ao modo local de sempre. */
   function planoLogoff({ sessaoLocal, logadoEmail, usuariosLocais } = {}) {
     const temUsuarios = precisaTelaAcessoLocal(usuariosLocais);
     if (sessaoLocal) return { tipo: 'local', encerraEmail: false, voltaTelaAcesso: temUsuarios };
-    if (logadoEmail) return { tipo: 'email', encerraEmail: true, voltaTelaAcesso: temUsuarios };
+    if (logadoEmail) return { tipo: 'email', encerraEmail: !temUsuarios, voltaTelaAcesso: temUsuarios };
     return { tipo: 'sem-sessao', encerraEmail: false, voltaTelaAcesso: temUsuarios };
   }
   /* Merge dos cadastros entre aparelhos: por id, edição mais nova vence,
@@ -1551,6 +1556,7 @@
     // Contas abertas por número (mesas e comandas do balcão): cada número
     // é uma conta separada; a edição mais nova de cada uma vence e conta
     // fechada/cancelada (apagados) não ressuscita.
+    const contaVazia = c => !c || (!(c.itens || []).length && !String(c.nome || '').trim());
     const mesclarContas = (contasLocal, contasRemoto, apagadas) => {
       const saida = {};
       const numeros = new Set([...Object.keys(contasLocal || {}), ...Object.keys(contasRemoto || {})]);
@@ -1559,7 +1565,13 @@
         const cr = (contasRemoto || {})[n];
         const tl = cl ? tsDe(cl, ['atualizadoEm', 'abertaEm'], tsLocal) : -1;
         const tr = cr ? tsDe(cr, ['atualizadoEm', 'abertaEm'], tsRemoto) : -1;
-        const escolhida = tl >= tr ? cl : cr;
+        /* Conta vazia criada só de abrir a tela num aparelho ocioso
+           ganhava carimbo novo e apagava a conta com itens do outro
+           aparelho (24/12/2026). Vazia nunca vence conta ocupada;
+           fechar/limpar apaga a conta e deixa tombstone, não vazia. */
+        const escolhida = contaVazia(cl) && !contaVazia(cr) ? cr
+          : contaVazia(cr) && !contaVazia(cl) ? cl
+          : tl >= tr ? cl : cr;
         const tsEscolhida = Math.max(tl, tr);
         const apagadaEm = apagadas[n] ? Date.parse(apagadas[n]) : 0;
         if (escolhida && !(apagadaEm && apagadaEm >= tsEscolhida)) saida[n] = escolhida;

@@ -105,8 +105,12 @@ teste('login não é apagado por renderização de fundo e Entrar sempre respond
 teste('com funcionario cadastrado, login e a unica porta e e-mail e so do dono', () => {
   const app = ler('app.js');
   assert.ok(app.includes('let gateArmado = L.precisaTelaAcessoLocal(estado.usuariosLocais)'), 'abertura com funcionario cai na tela de login');
-  assert.ok(app.includes('if (temUsuariosLocais() && !(donoLiberado && usuario)) { mostrarTelaLogin(); return; }'),
-    'modal de e-mail nunca abre por cima do login');
+  assert.ok(app.includes('if (temUsuariosLocais() && !(donoLiberado && usuario) && !sessaoLocal) { mostrarTelaLogin(); return; }'),
+    'modal de e-mail nunca abre por cima do login; funcionário logado pode chamar o dono para destravar a sincronização');
+  assert.ok(app.includes('Não está sincronizando') && app.includes('donoEntrarTopo'),
+    'aparelho sem sessão do dono avisa que não sincroniza, em vez de fingir sincronizado');
+  assert.ok(!app.includes('Sessão do dono já ativa neste aparelho: entra direto como admin'),
+    'voltar como Administrador pede senha, mesmo com a sessão viva para sincronizar');
   assert.ok(app.includes('Isso parece nome de funcionário'), 'nome sem @ no e-mail orienta sem tentar Supabase');
   assert.ok(app.includes('E-mail do dono'), 'campo de e-mail rotulado como do dono');
   assert.ok(app.includes('faixaLoginLocal'), 'faixa sem criar conta/entrar por e-mail para funcionario');

@@ -305,6 +305,26 @@ teste('merge: comandas do balcão separadas, fechar uma não apaga a outra', () 
   assert.equal(L.mesclarEstados(celular, editou).balcoes[2].itens[0].quantidade, 4);
 });
 
+teste('merge: conta vazia de aparelho ocioso não apaga conta com itens', () => {
+  // Regressão 24/12/2026: abrir a tela criava Balcão 1 vazio com
+  // carimbo novo num aparelho e a conta da Emily sumia no outro.
+  const ocioso = estadoBase({
+    balcoes: { 1: { nome: '', abertaEm: '2026-12-24T12:00:00Z', atualizadoEm: '2026-12-24T12:05:00Z', itens: [] } },
+    mesas: { 1: { nome: '', abertaEm: '2026-12-24T12:00:00Z', atualizadoEm: '2026-12-24T12:05:00Z', itens: [] } },
+    atualizadoEm: '2026-12-24T12:05:00Z',
+  });
+  const atendendo = estadoBase({
+    balcoes: { 1: { nome: 'Cliente', abertaEm: '2026-12-24T12:01:00Z', atualizadoEm: '2026-12-24T12:01:00Z', itens: [{ produtoId: 'p1', quantidade: 2 }] } },
+    mesas: { 1: { nome: 'Maria', abertaEm: '2026-12-24T12:01:00Z', atualizadoEm: '2026-12-24T12:01:00Z', itens: [{ produtoId: 'p1', quantidade: 1 }] } },
+    atualizadoEm: '2026-12-24T12:01:00Z',
+  });
+  for (const m of [L.mesclarEstados(ocioso, atendendo), L.mesclarEstados(atendendo, ocioso)]) {
+    assert.equal(m.balcoes[1].nome, 'Cliente');
+    assert.equal(m.balcoes[1].itens.length, 1);
+    assert.equal(m.mesas[1].nome, 'Maria');
+  }
+});
+
 teste('merge: produto apagado num aparelho não volta; edição mais nova vence', () => {
   const apagou = estadoBase({
     produtos: [], apagados: { produtos: { p1: '2026-12-20T12:00:00Z' }, mesas: {} },
@@ -988,10 +1008,12 @@ teste('logoff: usuário local volta à tela de acesso sem encerrar o e-mail do d
   assert.deepEqual(plano, { tipo: 'local', encerraEmail: false, voltaTelaAcesso: true });
 });
 
-teste('logoff: administrador por e-mail encerra a sessão e volta à tela de acesso', () => {
+teste('logoff: administrador com equipe NÃO encerra a sessão que sincroniza', () => {
+  // Regressão 24/12/2026: encerrar o e-mail no logoff do dono deixava
+  // a equipe (nome+senha) sem sincronizar produtos, vendas e contas.
   const usuarios = [{ id: 'u1', nome: 'Rosa', ativo: true }];
   const comEquipe = L.planoLogoff({ sessaoLocal: null, logadoEmail: true, usuariosLocais: usuarios });
-  assert.deepEqual(comEquipe, { tipo: 'email', encerraEmail: true, voltaTelaAcesso: true });
+  assert.deepEqual(comEquipe, { tipo: 'email', encerraEmail: false, voltaTelaAcesso: true });
   const semEquipe = L.planoLogoff({ sessaoLocal: null, logadoEmail: true, usuariosLocais: [] });
   assert.deepEqual(semEquipe, { tipo: 'email', encerraEmail: true, voltaTelaAcesso: false },
     'sem usuários locais não tranca o dono fora');
