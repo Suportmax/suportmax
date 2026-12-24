@@ -70,8 +70,8 @@ Publicado em: https://suportmax.github.io/suportmax/distribuidora-bebidas/
 
 - **👥 Usuários e acessos (Configurações):** o dono cadastra funcionários
   por código de convite e escolhe o acesso de cada um —
-  **Administrador** (tudo), **Caixa** (balcão, mesas, fechar conta e
-  relatório), **Garçom/Atendente** (só lança itens), **Estoque**
+  **Administrador** (tudo), **Caixa** (balcão, venda avulsa, mesas e fechar conta;
+  sem relatório nem configurações), **Garçom/Atendente** (só lança itens), **Estoque**
   (produtos/estoque) e **Consulta** (só relatório). O funcionário cria a
   própria conta, digita o código, fica aguardando aprovação e só usa
   depois que o administrador aprova. Trocar acesso ou desativar vale na

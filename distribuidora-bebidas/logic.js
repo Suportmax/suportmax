@@ -32,19 +32,20 @@
 
 
   /* ---- Usuários e papéis de acesso ----
-     admin: tudo. caixa: balcão, mesas, fechar conta e relatório.
-     garcom: só lança no balcão e nas mesas. estoque: produtos/estoque.
-     consulta: só relatório. A mesma regra vale na tela e no banco. */
+     admin: tudo. caixa: balcão, venda avulsa, mesas e fechar conta
+     (24/12, pedido do Cláudio: Caixa NÃO vê relatório nem
+     configurações). garcom: só lança no balcão e nas mesas.
+     estoque: produtos/estoque. consulta: só relatório. */
   const PAPEIS = [
     { id: 'admin', nome: 'Administrador', descricao: 'Tudo: vende, fecha, relatório, produtos, configurações e usuários.' },
-    { id: 'caixa', nome: 'Caixa', descricao: 'Balcão, mesas, fechar conta e relatório do dia. Não mexe em produtos nem configurações.' },
+    { id: 'caixa', nome: 'Caixa', descricao: 'Balcão, venda avulsa, mesas e fechar conta. Não vê relatório nem configurações, e não mexe em produtos.' },
     { id: 'garcom', nome: 'Garçom / Atendente', descricao: 'Só lança itens no balcão e nas mesas. Não fecha conta nem vê relatório.' },
     { id: 'estoque', nome: 'Estoque', descricao: 'Produtos, preços e estoque. Não vende nem vê relatório.' },
     { id: 'consulta', nome: 'Consulta', descricao: 'Só vê o relatório de vendas. Não altera nada.' },
   ];
   const PERMISSOES = {
     admin: ['balcao','avulsa','mesas','lancar','fechar','relatorio','produtos','estoque','config','usuarios','backup','cancelarVenda','limparVendas','caixaDia','limparConta'],
-    caixa: ['balcao','avulsa','mesas','lancar','fechar','relatorio','cancelarVenda','caixaDia','limparConta'],
+    caixa: ['balcao','avulsa','mesas','lancar','fechar','cancelarVenda','caixaDia','limparConta'],
     garcom: ['balcao','mesas','lancar','limparConta'],
     estoque: ['produtos','estoque'],
     consulta: ['relatorio'],
@@ -71,7 +72,9 @@
     if (pode(papel, 'mesas')) abas.push('mesas');
     if (pode(papel, 'produtos')) abas.push('produtos');
     if (pode(papel, 'relatorio')) abas.push('caixa');
-    abas.push('config'); // conta própria sempre; conteúdo interno é filtrado
+    // Caixa não vê Configurações (24/12); os outros papéis mantêm a aba
+    // para a conta própria (trocar senha/logoff), conteúdo filtrado.
+    if (papel !== 'caixa') abas.push('config');
     return abas;
   }
   /* Convite: código gerado pelo administrador, funcionário entra pendente

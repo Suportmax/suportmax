@@ -4492,6 +4492,8 @@ function ligarUsuarios() {
 /* ---------------- Configurações ---------------- */
 function renderConfig() {
   const el = document.getElementById('tela-config');
+  // Caixa não vê Configurações (24/12): nem pela aba, nem por atalho.
+  if (papelAtual() === 'caixa') { telaSemAcesso(el); return; }
   const c = estado.config;
   el.innerHTML = `
     <div class="cartao"><h2>⚙️ Empresa</h2>

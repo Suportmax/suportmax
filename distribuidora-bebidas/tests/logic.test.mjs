@@ -612,7 +612,7 @@ teste('papéis: quem pode o quê (fechar, relatório, produto, usuários)', () =
   assert.equal(L.pode('admin', 'usuarios'), true);
   assert.equal(L.pode('admin', 'limparVendas'), true);
   assert.equal(L.pode('caixa', 'fechar'), true);
-  assert.equal(L.pode('caixa', 'relatorio'), true);
+  assert.equal(L.pode('caixa', 'relatorio'), false); // 24/12: Caixa não vê relatório
   assert.equal(L.pode('caixa', 'produtos'), false);
   assert.equal(L.pode('caixa', 'config'), false);
   assert.equal(L.pode('garcom', 'lancar'), true);
@@ -922,7 +922,8 @@ teste('usuário local: sem cadastro ativo abre direto, com cadastro pede acesso'
 
 teste('usuário local: permissões por acesso valem para a sessão local', () => {
   assert.ok(L.pode('garcom', 'lancar') && !L.pode('garcom', 'fechar') && !L.pode('garcom', 'relatorio'));
-  assert.ok(L.pode('caixa', 'fechar') && L.pode('caixa', 'relatorio') && !L.pode('caixa', 'config'));
+  assert.ok(L.pode('caixa', 'fechar') && L.pode('caixa', 'avulsa') && !L.pode('caixa', 'relatorio') && !L.pode('caixa', 'config'));
+  assert.deepEqual(L.abasDoPapel('caixa'), ['balcao', 'avulsa', 'mesas'], 'Caixa sem Relatório nem Config');
   assert.ok(L.pode('estoque', 'produtos') && !L.pode('estoque', 'lancar'));
   assert.ok(L.pode('consulta', 'relatorio') && !L.pode('consulta', 'lancar'));
   for (const papel of L.PAPEIS_LOCAIS.filter(x => x !== 'admin')) {
