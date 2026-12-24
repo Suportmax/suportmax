@@ -7,7 +7,7 @@
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.24-9be7179a';
+const VERSAO_APP = '2026.12.24-40f833fc';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
 const ESCOPO = new URL(self.registration.scope).pathname;
 

@@ -1524,11 +1524,30 @@ let donoLiberado = false;      // entrou como Administrador (e-mail) nesta abert
    assim que ele sincroniza sozinho, sem conhecer os nomes antes.
    Quem ainda não tem nenhum usuário usa "Primeira vez" no cartão. */
 let gateArmado = true;
+/* Sessão persiste neste aparelho (24/12/2026, regra do Cláudio):
+   recarregar/atualizar a tela ou reabrir o sistema NUNCA pede usuário
+   e senha de novo. Só pede login depois de logoff ou se a sessão
+   vencer de verdade no banco. Antes a sessão só era retomada por
+   5 minutos via sessionStorage e recarregar caía no login. */
+const CHAVE_SESSAO_LOCAL = 'distribuidora-bebidas-sessao-local-v1';
+function guardarSessaoLocalPersistida() {
+  try {
+    if (sessaoLocal) localStorage.setItem(CHAVE_SESSAO_LOCAL, JSON.stringify(sessaoLocal));
+    else localStorage.removeItem(CHAVE_SESSAO_LOCAL);
+  } catch (e) {}
+}
 try {
+  const salva = JSON.parse(localStorage.getItem(CHAVE_SESSAO_LOCAL) || 'null');
+  if (salva && salva.id && salva.nome && salva.papel &&
+      (!tokenSenha || !tokenSenha.usuarioId || tokenSenha.usuarioId === salva.id)) {
+    sessaoLocal = { id: salva.id, nome: salva.nome, papel: salva.papel };
+    acesso = { modo: tokenSenha ? 'senha' : acesso.modo, papel: salva.papel,
+      status: 'ativo', empresaId: (tokenSenha && tokenSenha.empresaId) || null, empresaNome: '' };
+  }
   const retomada = JSON.parse(sessionStorage.getItem('bebidasSessaoRetomada') || 'null');
   sessionStorage.removeItem('bebidasSessaoRetomada');
   if (retomada && Date.now() - retomada.quando < 5 * 60 * 1000) {
-    sessaoLocal = retomada.sessaoLocal || null;
+    sessaoLocal = retomada.sessaoLocal || sessaoLocal;
     donoLiberado = !!retomada.donoLiberado;
   }
 } catch (e) {}
@@ -1784,18 +1803,15 @@ function iniciarSupabase() {
   window.addEventListener('offline', atualizarTopo);
   document.addEventListener('pointerdown', () => { ultimaAtividadeEm = Date.now(); }, true);
   document.addEventListener('keydown', () => { ultimaAtividadeEm = Date.now(); }, true);
-  /* Polling curto de reserva (o aviso instantâneo é o caminho normal):
-     4s com a tela em uso ou conta aberta, 15s ocioso, nada escondido.
-     Antes era 25s fixo e quem entrava com usuário e senha não tinha
-     realtime nenhum: mesa/balcão demorava demais pra aparecer. */
+  /* Regra do Cláudio (24/12/2026), todos os aparelhos e papéis: a
+     tela confere e se atualiza sozinha a cada 2 segundos, sem
+     recarregar a página e sem pedir login de novo. O aviso
+     instantâneo continua; este ciclo de 2s é a garantia. Só redesenha
+     quando algo mudou (ver sincronizar), então não pisca. */
   setInterval(() => {
-    if (document.hidden || !temSincronizacao()) return;
-    const contaAberta = [...Object.values(estado.mesas || {}),
-      ...Object.values(estado.balcoes || {})].some(c => c && (c.itens || []).length);
-    const emUso = pendenteSync || contaAberta || Date.now() - ultimaAtividadeEm < 120000;
-    const intervalo = emUso ? 4000 : 15000;
-    if (Date.now() - ultimoCicloSyncEm >= intervalo) sincronizar('periodico');
-  }, 1000);
+    if (document.hidden || !temSincronizacao() || sincronizandoAgora) return;
+    sincronizar('periodico');
+  }, 2000);
   assinarAvisoSync();
 }
 
@@ -2032,7 +2048,8 @@ async function sincronizar(motivo) {
   sincronizandoAgora = true;
   ultimoCicloSyncEm = Date.now();
   assinarAvisoSync();
-  syncStatus = 'sincronizando'; atualizarTopo();
+  if (motivo !== 'periodico' || pendenteSync) syncStatus = 'sincronizando';
+  atualizarTopo();
   let mudouLocal = false;
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
@@ -2135,9 +2152,11 @@ async function sincronizar(motivo) {
   } catch (e) {
     if (tokenSenha && /sessão inválida|sessao invalida/i.test(String((e && e.message) || ''))) {
       guardarTokenSenha(null);
+      sessaoLocal = null;
+      gateArmado = true;
+      gateErro = 'Sua sessão venceu. Entre de novo com usuário e senha.';
       syncStatus = 'erro';
-      toast('⚠️ Sua sessão venceu. Faça logoff e entre de novo com usuário e senha para sincronizar.');
-      atualizarTopo();
+      renderizarTudo();
       return false;
     }
     /* O que veio do outro aparelho aparece na tela mesmo se a gravação
@@ -2211,6 +2230,7 @@ function definirStatusSync(linha1, linha2, aoClicar) {
 }
 
 function atualizarTopo() {
+  guardarSessaoLocalPersistida();
   const c = estado.config;
   document.getElementById('nomeEmpresa').textContent = c.nomeEmpresa || NOME_PADRAO;
   document.title = c.nomeEmpresa || NOME_PADRAO;
@@ -2340,10 +2360,30 @@ function telaSemAcesso(el, texto) {
     '</p></div>';
 }
 function renderizarTudo() {
+  /* Atualização automática a cada 2s não pode apagar o que a pessoa
+     está digitando nem fechar modal: guarda campo focado, valor,
+     cursor e rolagem, e devolve depois do redesenho. Modal é
+     elemento separado e nunca é redesenhado aqui. */
+  const focado = document.activeElement;
+  const guardaFoco = focado && focado.id && /INPUT|SELECT|TEXTAREA/.test(focado.tagName)
+    ? { id: focado.id, valor: focado.value, marcado: focado.checked,
+        ini: focado.selectionStart, fim: focado.selectionEnd }
+    : null;
+  const rolagem = window.scrollY;
   validarSessaoLocal();
   renderBalcao(); renderAvulsa(); renderMesas(); renderProdutos(); renderCaixa(); renderConfig();
   atualizarTopo();
   atualizarGate();
+  if (guardaFoco) {
+    const el = document.getElementById(guardaFoco.id);
+    if (el) {
+      if (el.type === 'checkbox' || el.type === 'radio') el.checked = guardaFoco.marcado;
+      else if (el.value !== guardaFoco.valor) el.value = guardaFoco.valor;
+      el.focus({ preventScroll: true });
+      try { el.setSelectionRange(guardaFoco.ini, guardaFoco.fim); } catch (e) {}
+    }
+  }
+  if (Math.abs(window.scrollY - rolagem) > 2) window.scrollTo(0, rolagem);
 }
 
 function produtosAtivos() { return estado.produtos.filter(p => p.ativo !== false); }

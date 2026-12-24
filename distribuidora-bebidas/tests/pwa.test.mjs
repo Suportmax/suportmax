@@ -357,8 +357,13 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
 teste('sincronizacao rapida entre aparelhos (24/12)', () => {
   const app = ler('app.js');
   assert.ok(!app.includes('}, 25000)'), 'sem polling fixo de 25s');
-  assert.ok(app.includes('const intervalo = emUso ? 4000 : 15000'),
-    'polling adaptativo 4s em uso, 15s ocioso');
+  assert.ok(app.includes("sincronizar('periodico');\n  }, 2000);"),
+    'regra do Claudio: tela confere e atualiza sozinha a cada 2s');
+  assert.ok(app.includes('CHAVE_SESSAO_LOCAL') &&
+    app.includes('guardarSessaoLocalPersistida'),
+    'sessao persiste no aparelho: recarregar nao pede login de novo');
+  assert.ok(app.includes('guardaFoco'),
+    'redesenho automatico preserva campo focado/digitado');
   assert.ok(app.includes("sincronizar('alteracao'), 250"),
     'envio 250ms depois de lancar/fechar');
   assert.ok(app.includes("'bebidas-aviso-' + empresaId"),
