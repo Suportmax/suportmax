@@ -1667,6 +1667,7 @@ try {
 let sincronizandoAgora = false;
 let syncDeNovo = false;
 let atualizandoMesasManual = false;
+let ultimaLeituraMesasBalcaoEm = 0; // última leitura da nuvem que trouxe mesas/balcão
 let canalRealtime = null;
 let canalAviso = null;      // broadcast: avisa os outros aparelhos na hora
 let nomeCanalAvisoAtual = '';
@@ -2047,11 +2048,13 @@ async function sincronizar(motivo) {
   if (!tokenSenha && usuario && (estado.usuariosLocais || []).length &&
       !usuariosImportadosParaBanco()) pendenteSync = true;
   sincronizandoAgora = true;
+  const pendenteAntes = pendenteSync;
   ultimoCicloSyncEm = Date.now();
   assinarAvisoSync();
   if (motivo !== 'periodico' || pendenteSync) syncStatus = 'sincronizando';
   atualizarTopo();
   let mudouLocal = false;
+  const gravouAgoraRef = { valor: false };
   try {
     // Papel pode ter mudado (aprovado, desativado, trocado): confere de vez em quando.
     if (!tokenSenha && (motivo === 'periodico' || motivo === 'volta') &&
@@ -2061,6 +2064,10 @@ async function sincronizar(motivo) {
     }
     if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
     const remoto = await lerRemoto();
+    /* Mesas e balcão vieram da nuvem neste ciclo: é isso que o botão
+       Atualizar mesas e o ciclo de 2s precisam garantir, mesmo se uma
+       gravação/confirmação posterior falhar. */
+    ultimaLeituraMesasBalcaoEm = Date.now();
     const assinaturaRemota = remoto
       ? L.assinaturaUsuariosLocais(remoto.usuariosLocais || [],
           (remoto.apagados && remoto.apagados.usuariosLocais) || {})
@@ -2089,6 +2096,7 @@ async function sincronizar(motivo) {
        trocando a própria senha nunca subia a alteração. Se o banco
        recusar por papel, o erro aparece (abaixo), nunca em silêncio. */
     let gravouAgora = false;
+    gravouAgoraRef.valor = false;
     if (pendenteSync) {
       /* Relê e mescla de novo antes de gravar o estado inteiro: sem
          isso, um aparelho que leu a nuvem segundos antes apagava a
@@ -2105,6 +2113,7 @@ async function sincronizar(motivo) {
       await gravarRemoto(fresco);
       pendenteSync = false;
       gravouAgora = true;
+      gravouAgoraRef.valor = true;
       avisarOutrosAparelhos();
       /* Estado subiu; agora o cadastro de usuários vai para a tabela
          do login usuário+senha (upsert, sem apagar ninguém). Se a
@@ -2122,7 +2131,7 @@ async function sincronizar(motivo) {
     /* Confirma relendo a nuvem: só marca usuários como sincronizados
        se a seção gravada for exatamente a deste aparelho. */
     const assinaturaLocal = assinaturaUsuariosAtual();
-    if (gravouAgora && !usuariosSincronizados()) {
+    if (gravouAgora && !tokenSenha && usuario && !usuariosSincronizados()) {
       const conferencia = await lerRemoto();
       const assinaturaConferida = conferencia
         ? L.assinaturaUsuariosLocais(conferencia.usuariosLocais || [],
@@ -2171,7 +2180,13 @@ async function sincronizar(motivo) {
     }
     if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
     syncStatus = !navigator.onLine ? 'offline' : 'erro';
-    pendenteSync = true; gravarSyncLocal();
+    /* Falha de leitura/confirmação não cria pendência nova: antes ela
+       forçava gravação a cada ciclo de 2s, a gravação podia ser
+       recusada pelo papel e o Atualizar mesas dizia "não deu para
+       atualizar agora" mesmo com mesas/balcão já lidos. Pendência só
+       continua se já havia alteração deste aparelho esperando. */
+    pendenteSync = pendenteAntes && !gravouAgoraRef.valor;
+    gravarSyncLocal();
     const msg = String((e && e.message) || '');
     if (motivo !== 'periodico' &&
         (/não pode alterar|só de consulta|Sem acesso/i.test(msg) ||
@@ -2222,12 +2237,16 @@ async function atualizarMesasAgora() {
   try {
     /* Se um ciclo automático estiver no meio, espera ele terminar e
        roda um ciclo novo, pra trazer o que chegou depois dele. */
-    for (let i = 0; i < 100 && sincronizandoAgora; i++) {
+    for (let i = 0; i < 300 && sincronizandoAgora; i++) {
       await new Promise(r => setTimeout(r, 100));
     }
+    const leituraAntes = ultimaLeituraMesasBalcaoEm;
     const ok = await sincronizar('manual-mesas');
     renderizarTudo();
-    if (ok) toast('✅ Mesas atualizadas.');
+    /* Mesas e balcão são o objeto deste botão: se a leitura da nuvem
+       trouxe mesas/balcão neste toque, deu certo, mesmo se uma
+       gravação/confirmação de outra seção falhar depois. */
+    if (ok || ultimaLeituraMesasBalcaoEm > leituraAntes) toast('✅ Mesas e balcão atualizados.');
     else if (!navigator.onLine) toast('📴 Sem internet: mesas como estão neste aparelho.');
     else toast('⚠️ Não deu para atualizar agora. Tente de novo.');
   } finally {
@@ -4890,7 +4909,13 @@ function textoStatusApp() {
 /* Bloqueio de atualização: tela cheia por cima de tudo, sem fechar.
    Versão igual à atual nunca bloqueia (sem loop depois de atualizar). */
 function mostrarBloqueioAtualizacao(versaoNova) {
-  if (versaoNova && versaoNova === VERSAO_SISTEMA) return;
+  if (versaoNova && versaoNova === VERSAO_SISTEMA) {
+    atualizacaoPendente = false;
+    const avisoIgual = document.getElementById('avisoAtualizacao');
+    if (avisoIgual) avisoIgual.hidden = true;
+    document.body.style.overflow = '';
+    return;
+  }
   if (recarregandoAtualizacao) return;
   atualizacaoPendente = true;
   if (versaoNova) versaoNovaPendente = versaoNova;
@@ -4902,16 +4927,21 @@ function mostrarBloqueioAtualizacao(versaoNova) {
     if (btn) { btn.disabled = false; btn.textContent = '🔄 Atualizar agora'; btn.focus(); }
   }
 }
-function aplicarAtualizacao() {
-  /* Só o toque no botão Atualizar chega aqui. */
+async function aplicarAtualizacao() {
+  /* Só o toque no botão Atualizar chega aqui. Força de verdade:
+     manda o service worker novo assumir, limpa só o cache de código
+     do app (nunca dados/sessão no localStorage) e recarrega com
+     endereço anti-cache. Antes era um reload comum: o navegador
+     podia servir o código velho do cache HTTP, a checagem via a
+     versão nova de novo e o bloqueio voltava — "não deu certo
+     atualizar agora". */
   if (recarregandoAtualizacao) return;
   recarregandoAtualizacao = true;
   const btn = document.getElementById('btnAtualizarAgora');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Atualizando…'; }
   try {
-    /* Preserva lançamento/conta aberta e a sessão de quem está logado
-       antes de recarregar: nada se perde na atualização. */
     salvar(false);
+    guardarSessaoLocalPersistida();
     sessionStorage.setItem('bebidasRecarregouAtualizacao', String(Date.now()));
     sessionStorage.setItem('bebidasVersaoAlvoAtualizacao', versaoNovaPendente || '');
     sessionStorage.setItem('bebidasSessaoRetomada', JSON.stringify(
@@ -4919,11 +4949,36 @@ function aplicarAtualizacao() {
     localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado));
     gravarEspelhoUsuarios();
   } catch (e) {}
-  /* Se houver service worker novo esperando, manda ele assumir. */
   try {
-    if (registroSW && registroSW.waiting) registroSW.waiting.postMessage({ tipo: 'pular-espera' });
+    if ('serviceWorker' in navigator) {
+      const registro = registroSW || await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (registro) {
+        registroSW = registro;
+        await registro.update().catch(() => {});
+        const esperando = registro.waiting || registro.installing;
+        if (esperando) {
+          const assumiu = new Promise(resolve => {
+            const timer = setTimeout(resolve, 3000);
+            navigator.serviceWorker.addEventListener('controllerchange',
+              () => { clearTimeout(timer); resolve(); }, { once: true });
+          });
+          try { esperando.postMessage({ tipo: 'pular-espera' }); } catch (e) {}
+          await assumiu;
+        }
+      }
+    }
   } catch (e) {}
-  setTimeout(() => window.location.reload(), 400);
+  try {
+    if (window.caches) {
+      const nomes = await caches.keys();
+      await Promise.all(nomes
+        .filter(nome => nome.startsWith('imperio-bebidas-'))
+        .map(nome => caches.delete(nome)));
+    }
+  } catch (e) {}
+  const destino = new URL(window.location.href);
+  destino.searchParams.set('atualizado', versaoNovaPendente || String(Date.now()));
+  window.location.replace(destino.href);
 }
 document.getElementById('btnAtualizarAgora').addEventListener('click', aplicarAtualizacao);
 /* Teclado não fura o bloqueio: Esc/Enter fora do botão não fecha nada. */
@@ -4938,6 +4993,7 @@ async function verificarAtualizacaoAgora(silencioso) {
   try {
     if (registroSW) await registroSW.update().catch(() => {});
     const resposta = await fetch('versao.js?t=' + Date.now(), { cache: 'no-store' });
+    if (!resposta.ok) throw new Error('versao.js ' + resposta.status);
     const texto = await resposta.text();
     const achada = texto.match(/BEBIDAS_VERSAO\s*=\s*'([^']+)'/);
     if (achada && achada[1] !== VERSAO_SISTEMA) {
@@ -4951,6 +5007,13 @@ async function verificarAtualizacaoAgora(silencioso) {
 }
 
 function iniciarAppCache() {
+  try {
+    const urlAtual = new URL(window.location.href);
+    if (urlAtual.searchParams.has('atualizado')) {
+      urlAtual.searchParams.delete('atualizado');
+      window.history.replaceState(null, '', urlAtual.href);
+    }
+  } catch (e) {}
   /* Sem service worker (navegador antigo), a checagem de versão ainda
      bloqueia e o botão recarrega para a versão nova. */
   const conferir = () => { if (navigator.onLine) verificarAtualizacaoAgora(true); };
@@ -4963,9 +5026,10 @@ function iniciarAppCache() {
       toast('📱 App guardado neste aparelho: abre rápido e sem internet.');
       return;
     }
-    /* Versão nova assumiu o cache: bloqueia até tocar em Atualizar. */
+    /* Versão nova assumiu o cache: confere a versão publicada e só
+       bloqueia se ela for diferente da que está rodando. Bloquear sem
+       conferir prendia quem já tinha atualizado. */
     verificarAtualizacaoAgora(true);
-    mostrarBloqueioAtualizacao('');
   });
   navigator.serviceWorker.addEventListener('message', evento => {
     if (evento.data && evento.data.tipo === 'nova-versao' &&
@@ -4976,7 +5040,7 @@ function iniciarAppCache() {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
     .then(registro => {
       registroSW = registro;
-      if (registro.waiting && navigator.serviceWorker.controller) mostrarBloqueioAtualizacao('');
+      if (registro.waiting && navigator.serviceWorker.controller) verificarAtualizacaoAgora(true);
       registro.addEventListener('updatefound', () => {
         const novo = registro.installing;
         if (!novo) return;
@@ -4986,7 +5050,6 @@ function iniciarAppCache() {
           if ((novo.state === 'installed' || novo.state === 'activated') &&
               tinhaControladorSW && navigator.serviceWorker.controller) {
             verificarAtualizacaoAgora(true);
-            mostrarBloqueioAtualizacao('');
           }
         });
       });

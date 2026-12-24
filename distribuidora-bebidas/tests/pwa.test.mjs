@@ -373,8 +373,8 @@ teste('sincronizacao rapida entre aparelhos (24/12)', () => {
   assert.ok(app.includes("sincronizar('aviso')"), 'quem recebe o aviso sincroniza');
   assert.ok(app.includes('guardarTokenSenha(data.token, data.usuario.id, data.empresaId)'),
     'token guarda a empresa para assinar o aviso ao reabrir');
-  assert.ok(app.includes('if (gravouAgora && !usuariosSincronizados())'),
-    'sem reler a nuvem inteira quando usuarios ja confirmados');
+  assert.ok(app.includes('if (gravouAgora && !tokenSenha && usuario && !usuariosSincronizados())'),
+    'confirmacao de usuarios so do dono por e-mail, nao trava mesas/balcao do Caixa');
 });
 
 teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
@@ -388,10 +388,33 @@ teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
   assert.ok(app.includes('🔄 Atualizar mesas'), 'rotulo inteiro do botao');
   assert.ok(app.includes("sincronizar('manual-mesas')"),
     'botao forca sincronizacao imediata');
-  assert.ok(app.includes("toast('✅ Mesas atualizadas.')"),
-    'feedback curto de que atualizou');
+  assert.ok(app.includes("toast('✅ Mesas e balcão atualizados.')"),
+    'feedback curto de que mesas e balcao atualizaram');
   assert.ok(app.includes('bm.onclick = atualizarMesasAgora'),
     'botao ligado na acao, sem recarregar pagina nem pedir login');
   assert.ok(css.includes('.faixaBotoes.tresBotoes'),
     'tres botoes do topo cabem no celular sem empurrar a tela');
+});
+
+teste('atualizar agora nao entra em loop e mesas/balcao de 2 em 2s (24/12 noite)', () => {
+  const app = ler('app.js'); const sw = ler('sw.js');
+  // Defeito real: "mensagem nao deu certo atualizar agora".
+  assert.ok(app.includes("destino.searchParams.set('atualizado'"),
+    'Atualizar agora recarrega com endereco anti-cache');
+  assert.ok(app.includes("nome.startsWith('imperio-bebidas-')") &&
+    app.includes('caches.delete(nome)'),
+    'Atualizar agora limpa so o cache de codigo, nunca dados/sessao');
+  assert.ok(app.includes('guardarSessaoLocalPersistida();') &&
+    app.includes('bebidasSessaoRetomada'),
+    'sessao preservada: atualizar nao pede login de novo');
+  assert.ok(sw.includes("cache: 'reload'"),
+    'service worker fura o cache HTTP ao buscar codigo novo');
+  assert.ok(!app.includes("mostrarBloqueioAtualizacao('');\n  });"),
+    'controllerchange/updatefound nao bloqueiam sem conferir a versao');
+  assert.ok(app.includes('ultimaLeituraMesasBalcaoEm'),
+    'botao Atualizar mesas vale pela leitura de mesas e balcao');
+  assert.ok(app.includes('pendenteSync = pendenteAntes && !gravouAgoraRef.valor'),
+    'falha de leitura nao cria pendencia nem trava o ciclo de 2s');
+  assert.ok(app.includes('renderBalcao(); renderAvulsa(); renderMesas();'),
+    'ciclo de 2s redesenha balcao e mesas');
 });

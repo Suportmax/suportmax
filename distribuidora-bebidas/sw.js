@@ -7,7 +7,7 @@
    arquivos do sistema: mudou qualquer arquivo, a versão muda sozinha. */
 'use strict';
 
-const VERSAO_APP = '2026.12.24-c7aeae9c';
+const VERSAO_APP = '2026.12.24-98d10eda';
 const CACHE_APP = 'imperio-bebidas-' + VERSAO_APP;
 const ESCOPO = new URL(self.registration.scope).pathname;
 
@@ -76,7 +76,9 @@ self.addEventListener('fetch', evento => {
     evento.respondWith((async () => {
       const cache = await caches.open(CACHE_APP);
       try {
-        const resposta = await fetch(pedido);
+        /* cache:'reload' fura o cache HTTP: sem isso o reload do botão
+         Atualizar podia receber o código velho e bloquear de novo. */
+        const resposta = await fetch(pedido.url, { cache: 'reload', credentials: 'same-origin' });
         if (resposta.ok) {
           cache.put(navegacao ? 'index.html' : pedido, resposta.clone());
         }
