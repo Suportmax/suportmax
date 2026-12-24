@@ -1668,6 +1668,7 @@ let sincronizandoAgora = false;
 let syncDeNovo = false;
 let atualizandoMesasManual = false;
 let ultimaLeituraMesasBalcaoEm = 0; // última leitura da nuvem que trouxe mesas/balcão
+let ultimoErroSync = ''; // erro real do último ciclo, mostrado no Atualizar mesas
 let canalRealtime = null;
 let canalAviso = null;      // broadcast: avisa os outros aparelhos na hora
 let nomeCanalAvisoAtual = '';
@@ -1920,9 +1921,20 @@ function assinarRealtime() {
   } catch (e) { canalRealtime = null; /* polling de 25s cobre */ }
 }
 
+/* RPC sem prazo travava o ciclo pra sempre (foto 24/12 18:40, Emily
+   Caixa: Atualizar mesas falhou e o ciclo de 2s nunca mais rodava).
+   Toda leitura/gravação da sincronização tem prazo e erro real. */
+function comPrazo(promessa, ms, rotulo) {
+  return Promise.race([promessa, new Promise((_, rejeitar) =>
+    setTimeout(() => rejeitar(new Error(rotulo + ' demorou demais (' +
+      Math.round(ms / 1000) + 's sem resposta do banco)')), ms))]);
+}
+async function rpcSync(nome, args) {
+  return comPrazo(supabaseClient.rpc(nome, args), 9000, nome);
+}
 async function lerRemoto() {
   if (tokenSenha) {
-    const { data, error } = await supabaseClient.rpc('bebidas_ler_estado_token',
+    const { data, error } = await rpcSync('bebidas_ler_estado_token',
       { p_token: tokenSenha.token });
     if (error) throw error;
     if (data && data.usuario && sessaoLocal && data.usuario.id === sessaoLocal.id &&
@@ -1933,12 +1945,13 @@ async function lerRemoto() {
     return data && data.data && Object.keys(data.data).length ? data.data : null;
   }
   if (acesso.modo === 'equipe') {
-    const { data, error } = await supabaseClient.rpc('bebidas_ler_estado');
+    const { data, error } = await rpcSync('bebidas_ler_estado', {});
     if (error) throw error;
     return data && data.data && Object.keys(data.data).length ? data.data : null;
   }
-  const { data, error } = await supabaseClient
-    .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle();
+  const { data, error } = await comPrazo(supabaseClient
+    .from('bebidas_state').select('data, updated_at').eq('owner_id', usuario.id).maybeSingle(),
+    9000, 'leitura do estado');
   if (error) throw error;
   return data && data.data && Object.keys(data.data).length ? data.data : null;
 }
@@ -1949,19 +1962,19 @@ async function gravarRemoto(fresco) {
      sincronizavam entre usuários (24/12/2026). */
   const payload = L.prepararPayloadSync(estado, fresco, papelAtual());
   if (tokenSenha) {
-    const { error } = await supabaseClient.rpc('bebidas_gravar_estado_token',
+    const { error } = await rpcSync('bebidas_gravar_estado_token',
       { p_token: tokenSenha.token, p_data: payload });
     if (error) throw error;
     return;
   }
   if (acesso.modo === 'equipe') {
-    const { error } = await supabaseClient.rpc('bebidas_gravar_estado', { p_data: payload });
+    const { error } = await rpcSync('bebidas_gravar_estado', { p_data: payload });
     if (error) throw error;
     return;
   }
-  const { error } = await supabaseClient.from('bebidas_state').upsert({
+  const { error } = await comPrazo(supabaseClient.from('bebidas_state').upsert({
     owner_id: usuario.id, data: estado, updated_at: new Date().toISOString(),
-  });
+  }), 9000, 'gravação do estado');
   if (error) throw error;
 }
 
@@ -2038,9 +2051,19 @@ async function bootstrapUsuariosLocaisParaBanco(senhaAdmin) {
 }
 
 async function sincronizar(motivo) {
-  if (!supabaseClient || !temSincronizacao()) { atualizarTopo(); return false; }
-  if (!tokenSenha && acesso.modo === 'sem-empresa') { atualizarTopo(); return false; }
-  if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') { atualizarTopo(); return false; }
+  if (!supabaseClient || !temSincronizacao()) {
+    ultimoErroSync = sessaoLocal
+      ? sessaoLocal.nome + ' entrou só neste aparelho, sem sessão de sincronização. ' +
+        'Faça logoff e entre de novo com usuário e senha para sincronizar mesas e balcão.'
+      : 'sem sessão de sincronização neste aparelho';
+    atualizarTopo(); return false;
+  }
+  if (!tokenSenha && acesso.modo === 'sem-empresa') {
+    ultimoErroSync = 'conta sem empresa vinculada no banco'; atualizarTopo(); return false;
+  }
+  if (!tokenSenha && acesso.modo === 'equipe' && acesso.status !== 'ativo') {
+    ultimoErroSync = 'acesso ' + acesso.status + ' no banco'; atualizarTopo(); return false;
+  }
   if (sincronizandoAgora) { syncDeNovo = true; return false; }
   if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return false; }
   /* Usuários deste aparelho ainda não estão no banco: força o envio
@@ -2147,6 +2170,7 @@ async function sincronizar(motivo) {
     } else if (assinaturaRemota !== null && assinaturaRemota === assinaturaLocal) {
       marcarUsuariosConfirmados(assinaturaLocal);
     }
+    ultimoErroSync = '';
     ultimaSyncEm = new Date().toISOString();
     gravarSyncLocal();
     try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(estado)); } catch (e) {}
@@ -2188,6 +2212,7 @@ async function sincronizar(motivo) {
     pendenteSync = pendenteAntes && !gravouAgoraRef.valor;
     gravarSyncLocal();
     const msg = String((e && e.message) || '');
+    ultimoErroSync = msg || 'erro desconhecido na sincronização';
     if (motivo !== 'periodico' &&
         (/não pode alterar|só de consulta|Sem acesso/i.test(msg) ||
          !usuariosSincronizados() || !usuariosImportadosParaBanco())) {
@@ -2248,7 +2273,8 @@ async function atualizarMesasAgora() {
        gravação/confirmação de outra seção falhar depois. */
     if (ok || ultimaLeituraMesasBalcaoEm > leituraAntes) toast('✅ Mesas e balcão atualizados.');
     else if (!navigator.onLine) toast('📴 Sem internet: mesas como estão neste aparelho.');
-    else toast('⚠️ Não deu para atualizar agora. Tente de novo.');
+    else toast('⚠️ Não deu para atualizar agora: ' +
+      (ultimoErroSync || 'erro desconhecido') + '');
   } finally {
     atualizandoMesasManual = false;
     atualizarTopo();
@@ -4429,6 +4455,13 @@ function atualizarGate() {
         }
         sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
         if (tokenSenha && tokenSenha.usuarioId !== sessaoLocal.id) guardarTokenSenha(null);
+        /* Entrou pelo cadastro do aparelho, sem token do banco: mesas e
+           balcão NÃO sincronizam. Avisa na hora, nunca em silêncio. */
+        if (!tokenSenha && !usuario) {
+          ultimoErroSync = sessaoLocal.nome + ' entrou só neste aparelho, sem sessão ' +
+            'de sincronização. Faça logoff e entre de novo com usuário e senha.';
+          setTimeout(() => toast('⚠️ ' + ultimoErroSync), 600);
+        }
       }
       mostrarErroGate('');
       gateUsuarioPrefill = '';

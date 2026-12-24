@@ -392,6 +392,15 @@ teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
     'feedback curto de que mesas e balcao atualizaram');
   assert.ok(app.includes('bm.onclick = atualizarMesasAgora'),
     'botao ligado na acao, sem recarregar pagina nem pedir login');
+  // Foto 24/12 18:40: Emily Caixa, "Nao deu para atualizar agora".
+  assert.ok(app.includes('function comPrazo(') && app.includes("rpcSync('bebidas_ler_estado_token'") &&
+    app.includes("rpcSync('bebidas_gravar_estado_token'"),
+    'leitura/gravacao do Caixa com prazo: ciclo nunca trava pra sempre');
+  assert.ok(app.includes('ultimoErroSync') &&
+    app.includes("toast('⚠️ Não deu para atualizar agora: '"),
+    'toast mostra o erro real pra proxima foto diagnosticar');
+  assert.ok(app.includes('entrou só neste aparelho, sem sessão'),
+    'sessao local sem token avisa na hora, nunca falha em silencio');
   assert.ok(css.includes('.faixaBotoes.tresBotoes'),
     'tres botoes do topo cabem no celular sem empurrar a tela');
 });
