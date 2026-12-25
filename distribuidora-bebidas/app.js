@@ -13,739 +13,6 @@ const CHAVE_USUARIOS_CONFIRMADOS = 'distribuidora-bebidas-usuarios-confirmados-v
 const NOME_PADRAO = 'Império das Bebidas';
 const LOGO_PADRAO = 'img/logo.svg';
 
-const SQL_SUPABASE = `-- Império das Bebidas — usuários, papéis e sincronização da equipe
--- Rodar no SQL Editor do projeto Supabase "distribuidora-bebidas"
--- (o projeto separado do CRM). É idempotente e é migração de verdade:
--- pode rodar de novo sem apagar nada, inclusive se as tabelas já
--- existirem de uma versão antiga do esquema (colunas que faltarem são
--- adicionadas abaixo, sem tocar nos dados).
---
--- Modelo:
---   bebidas_empresas       -> a empresa (uma por dono)
---   bebidas_membros        -> quem usa o sistema e com qual papel
---   bebidas_convites       -> convite por código que o administrador gera
---   bebidas_empresa_state  -> os dados compartilhados da empresa (produtos,
---                             mesas, comandas, vendas, configurações)
--- Papéis: admin (tudo), caixa (balcão/mesas/fechar/relatório),
---         garcom (só lança), estoque (produtos/estoque), consulta (só relatório).
-
--- Versões antigas destas funções retornavam uuid; as atuais retornam
--- jsonb, e o Postgres não troca o tipo de retorno com CREATE OR REPLACE
--- (erro 42P13). Derruba as assinaturas antigas/conflitantes primeiro;
--- elas são recriadas mais abaixo neste mesmo script. Não toca em
--- tabelas nem dados.
-drop function if exists public.bebidas_criar_empresa(text);
-drop function if exists public.bebidas_aceitar_convite(text);
-
--- Tabela antiga (um dono só) continua existindo para não perder nada.
-create table if not exists public.bebidas_state (
-  owner_id uuid primary key references auth.users(id) on delete cascade,
-  data jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-create table if not exists public.bebidas_empresas (
-  id uuid primary key default gen_random_uuid(),
-  dono_id uuid not null unique references auth.users(id) on delete cascade,
-  nome text not null default 'Império das Bebidas',
-  criado_em timestamptz not null default now()
-);
-
-create table if not exists public.bebidas_membros (
-  empresa_id uuid not null references public.bebidas_empresas(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  email text not null default '',
-  nome text not null default '',
-  papel text not null default 'garcom'
-    check (papel in ('admin','caixa','garcom','estoque','consulta')),
-  status text not null default 'pendente'
-    check (status in ('ativo','pendente','desativado')),
-  ultimo_acesso timestamptz,
-  criado_em timestamptz not null default now(),
-  primary key (empresa_id, user_id)
-);
-
-create table if not exists public.bebidas_convites (
-  id uuid primary key default gen_random_uuid(),
-  empresa_id uuid not null references public.bebidas_empresas(id) on delete cascade,
-  email text not null default '',
-  nome text not null default '',
-  papel text not null default 'garcom'
-    check (papel in ('admin','caixa','garcom','estoque','consulta')),
-  codigo text not null unique,
-  status text not null default 'aberto' check (status in ('aberto','usado','cancelado')),
-  criado_por uuid references auth.users(id) on delete set null,
-  usado_por uuid references auth.users(id) on delete set null,
-  expira_em timestamptz not null default (now() + interval '7 days'),
-  criado_em timestamptz not null default now()
-);
-
-create table if not exists public.bebidas_empresa_state (
-  empresa_id uuid primary key references public.bebidas_empresas(id) on delete cascade,
-  data jsonb not null default '{}'::jsonb,
-  atualizado_por uuid references auth.users(id) on delete set null,
-  updated_at timestamptz not null default now()
-);
-
--- ---------- migração de esquema antigo ----------
--- Se alguma tabela já existia de uma versão anterior, o CREATE TABLE
--- IF NOT EXISTS acima não fez nada e podem faltar colunas (foi o erro
--- "column m.nome does not exist"). Adiciona todas as colunas esperadas
--- que faltarem, com default seguro para linhas existentes. Colunas de
--- chave (owner_id, empresa_id, user_id, dono_id) entram sem NOT NULL
--- porque não há valor seguro para inventar; numa tabela antiga sadia
--- elas já existem. Nada é apagado.
-alter table public.bebidas_state
-  add column if not exists owner_id uuid references auth.users(id) on delete cascade,
-  add column if not exists data jsonb not null default '{}'::jsonb,
-  add column if not exists updated_at timestamptz not null default now();
-
-alter table public.bebidas_empresas
-  add column if not exists id uuid not null default gen_random_uuid(),
-  add column if not exists dono_id uuid references auth.users(id) on delete cascade,
-  add column if not exists nome text not null default 'Império das Bebidas',
-  add column if not exists criado_em timestamptz not null default now();
-
-alter table public.bebidas_membros
-  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
-  add column if not exists user_id uuid references auth.users(id) on delete cascade,
-  add column if not exists email text not null default '',
-  add column if not exists nome text not null default '',
-  add column if not exists papel text not null default 'garcom',
-  add column if not exists status text not null default 'pendente',
-  add column if not exists ultimo_acesso timestamptz,
-  add column if not exists criado_em timestamptz not null default now();
-
-alter table public.bebidas_convites
-  add column if not exists id uuid not null default gen_random_uuid(),
-  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
-  add column if not exists email text not null default '',
-  add column if not exists nome text not null default '',
-  add column if not exists papel text not null default 'garcom',
-  add column if not exists codigo text,
-  add column if not exists status text not null default 'aberto',
-  add column if not exists criado_por uuid references auth.users(id) on delete set null,
-  add column if not exists usado_por uuid references auth.users(id) on delete set null,
-  add column if not exists expira_em timestamptz not null default (now() + interval '7 days'),
-  add column if not exists criado_em timestamptz not null default now();
-
-alter table public.bebidas_empresa_state
-  add column if not exists empresa_id uuid references public.bebidas_empresas(id) on delete cascade,
-  add column if not exists data jsonb not null default '{}'::jsonb,
-  add column if not exists atualizado_por uuid references auth.users(id) on delete set null,
-  add column if not exists updated_at timestamptz not null default now();
-
--- Checks antigos divergentes de papel/status são substituídos pelos
--- atuais. Uma versão antiga pode ter constraint com o MESMO nome mas
--- valores diferentes (ex.: bebidas_convites_papel_check recusando
--- 'garcom'); por isso derruba qualquer check que envolva as colunas
--- papel/status das duas tabelas, normaliza valores legados e os checks
--- atuais são recriados mais abaixo. Não apaga linhas.
-do $$
-declare
-  c record;
-begin
-  for c in
-    select con.conname, rel.relname as tabela
-    from pg_constraint con
-    join pg_class rel on rel.oid = con.conrelid
-    join pg_namespace ns on ns.oid = rel.relnamespace
-    where ns.nspname = 'public'
-      and rel.relname in ('bebidas_membros', 'bebidas_convites')
-      and con.contype = 'c'
-      and exists (
-        select 1 from pg_attribute att
-        where att.attrelid = rel.oid
-          and att.attname in ('papel', 'status')
-          and att.attnum = any (con.conkey)
-      )
-  loop
-    execute format('alter table public.%I drop constraint %I', c.tabela, c.conname);
-  end loop;
-end;
-$$;
-
--- Valores legados viram os atuais; desconhecido cai no padrão seguro
--- (garcom/pendente no membro, garcom/aberto no convite), sem apagar a linha.
-update public.bebidas_membros set
-  papel = case lower(trim(coalesce(papel, '')))
-    when 'admin' then 'admin'
-    when 'administrador' then 'admin'
-    when 'dono' then 'admin'
-    when 'proprietario' then 'admin'
-    when 'proprietário' then 'admin'
-    when 'caixa' then 'caixa'
-    when 'garcom' then 'garcom'
-    when 'garçom' then 'garcom'
-    when 'atendente' then 'garcom'
-    when 'estoque' then 'estoque'
-    when 'consulta' then 'consulta'
-    else 'garcom' end,
-  status = case lower(trim(coalesce(status, '')))
-    when 'ativo' then 'ativo'
-    when 'aprovado' then 'ativo'
-    when 'pendente' then 'pendente'
-    when 'aguardando' then 'pendente'
-    when 'desativado' then 'desativado'
-    when 'inativo' then 'desativado'
-    else 'pendente' end
-where papel is null or status is null
-   or lower(trim(papel)) not in ('admin','caixa','garcom','estoque','consulta')
-   or lower(trim(status)) not in ('ativo','pendente','desativado');
-update public.bebidas_convites set
-  papel = case lower(trim(coalesce(papel, '')))
-    when 'admin' then 'admin'
-    when 'administrador' then 'admin'
-    when 'dono' then 'admin'
-    when 'proprietario' then 'admin'
-    when 'proprietário' then 'admin'
-    when 'caixa' then 'caixa'
-    when 'garcom' then 'garcom'
-    when 'garçom' then 'garcom'
-    when 'atendente' then 'garcom'
-    when 'estoque' then 'estoque'
-    when 'consulta' then 'consulta'
-    else 'garcom' end,
-  status = case lower(trim(coalesce(status, '')))
-    when 'aberto' then 'aberto'
-    when 'pendente' then 'aberto'
-    when 'usado' then 'usado'
-    when 'aceito' then 'usado'
-    when 'cancelado' then 'cancelado'
-    when 'expirado' then 'cancelado'
-    else 'aberto' end
-where papel is null or status is null
-   or lower(trim(papel)) not in ('admin','caixa','garcom','estoque','consulta')
-   or lower(trim(status)) not in ('aberto','usado','cancelado');
-
--- Linhas antigas com NULL nas colunas que o sistema espera preenchidas.
-update public.bebidas_state
-  set data = coalesce(data, '{}'::jsonb),
-      updated_at = coalesce(updated_at, now())
-  where data is null or updated_at is null;
-update public.bebidas_empresas
-  set nome = coalesce(nome, 'Império das Bebidas'),
-      criado_em = coalesce(criado_em, now())
-  where nome is null or criado_em is null;
-update public.bebidas_membros
-  set email = coalesce(email, ''),
-      nome = coalesce(nome, ''),
-      papel = coalesce(papel, 'garcom'),
-      status = coalesce(status, 'pendente'),
-      criado_em = coalesce(criado_em, now())
-  where email is null or nome is null or papel is null
-     or status is null or criado_em is null;
-update public.bebidas_convites
-  set email = coalesce(email, ''),
-      nome = coalesce(nome, ''),
-      papel = coalesce(papel, 'garcom'),
-      status = coalesce(status, 'aberto'),
-      expira_em = coalesce(expira_em, now() + interval '7 days'),
-      criado_em = coalesce(criado_em, now())
-  where email is null or nome is null or papel is null
-     or status is null or expira_em is null or criado_em is null;
-update public.bebidas_empresa_state
-  set data = coalesce(data, '{}'::jsonb),
-      updated_at = coalesce(updated_at, now())
-  where data is null or updated_at is null;
-
--- Convite antigo sem código ganha um código novo (se colidir com um
--- código existente, avisa e segue sem quebrar a migração).
-do $$
-begin
-  update public.bebidas_convites
-    set codigo = upper(substr(md5(random()::text || clock_timestamp()::text || id::text), 1, 4)
-                 || '-' || substr(md5(random()::text || clock_timestamp()::text), 1, 4))
-    where codigo is null;
-exception when others then
-  raise notice 'Convites sem código não foram preenchidos: %', sqlerrm;
-end;
-$$;
-
--- Defaults também nas colunas que já existiam sem default.
-alter table public.bebidas_state
-  alter column data set default '{}'::jsonb,
-  alter column updated_at set default now();
-alter table public.bebidas_empresas
-  alter column id set default gen_random_uuid(),
-  alter column nome set default 'Império das Bebidas',
-  alter column criado_em set default now();
-alter table public.bebidas_membros
-  alter column email set default '',
-  alter column nome set default '',
-  alter column papel set default 'garcom',
-  alter column status set default 'pendente',
-  alter column criado_em set default now();
-alter table public.bebidas_convites
-  alter column id set default gen_random_uuid(),
-  alter column email set default '',
-  alter column nome set default '',
-  alter column papel set default 'garcom',
-  alter column status set default 'aberto',
-  alter column expira_em set default (now() + interval '7 days'),
-  alter column criado_em set default now();
-alter table public.bebidas_empresa_state
-  alter column data set default '{}'::jsonb,
-  alter column updated_at set default now();
-
--- NOT NULL e unicidade: tenta adicionar sem quebrar dados existentes.
--- Se alguma linha antiga impedir (duplicado), o item é pulado com aviso
--- em vez de derrubar o script todo. Os checks de papel/status foram
--- derrubados e normalizados acima e são recriados aqui nos valores
--- atuais. Chaves estrangeiras de colunas que já existiam
--- sem FK também não são forçadas aqui (linha órfã derrubaria a
--- migração); as funções abaixo não dependem delas.
-do $$
-declare
-  stmt text;
-begin
-  foreach stmt in array array[
-    'alter table public.bebidas_state alter column data set not null',
-    'alter table public.bebidas_state alter column updated_at set not null',
-    'alter table public.bebidas_empresas alter column nome set not null',
-    'alter table public.bebidas_empresas alter column criado_em set not null',
-    'alter table public.bebidas_membros alter column email set not null',
-    'alter table public.bebidas_membros alter column nome set not null',
-    'alter table public.bebidas_membros alter column papel set not null',
-    'alter table public.bebidas_membros alter column status set not null',
-    'alter table public.bebidas_membros alter column criado_em set not null',
-    'alter table public.bebidas_convites alter column email set not null',
-    'alter table public.bebidas_convites alter column nome set not null',
-    'alter table public.bebidas_convites alter column papel set not null',
-    'alter table public.bebidas_convites alter column status set not null',
-    'alter table public.bebidas_convites alter column expira_em set not null',
-    'alter table public.bebidas_convites alter column criado_em set not null',
-    'alter table public.bebidas_empresa_state alter column data set not null',
-    'alter table public.bebidas_empresa_state alter column updated_at set not null',
-    'create unique index if not exists bebidas_state_owner_id_key on public.bebidas_state (owner_id)',
-    'create unique index if not exists bebidas_empresas_id_key on public.bebidas_empresas (id)',
-    'create unique index if not exists bebidas_empresas_dono_id_key on public.bebidas_empresas (dono_id)',
-    'create unique index if not exists bebidas_membros_empresa_user_key on public.bebidas_membros (empresa_id, user_id)',
-    'create unique index if not exists bebidas_convites_id_key on public.bebidas_convites (id)',
-    'create unique index if not exists bebidas_convites_codigo_key on public.bebidas_convites (codigo)',
-    'create unique index if not exists bebidas_empresa_state_empresa_id_key on public.bebidas_empresa_state (empresa_id)'
-  ] loop
-    begin
-      execute stmt;
-    exception when others then
-      raise notice 'Pulado (dados antigos impedem): % -> %', stmt, sqlerrm;
-    end;
-  end loop;
-
-  -- Recria os checks nos valores atuais (os antigos, mesmo com o
-  -- mesmo nome, já foram derrubados e os dados normalizados acima).
-  alter table public.bebidas_membros
-    drop constraint if exists bebidas_membros_papel_check,
-    add constraint bebidas_membros_papel_check
-      check (papel in ('admin','caixa','garcom','estoque','consulta')),
-    drop constraint if exists bebidas_membros_status_check,
-    add constraint bebidas_membros_status_check
-      check (status in ('ativo','pendente','desativado'));
-  alter table public.bebidas_convites
-    drop constraint if exists bebidas_convites_papel_check,
-    add constraint bebidas_convites_papel_check
-      check (papel in ('admin','caixa','garcom','estoque','consulta')),
-    drop constraint if exists bebidas_convites_status_check,
-    add constraint bebidas_convites_status_check
-      check (status in ('aberto','usado','cancelado'));
-end;
-$$;
-
-alter table public.bebidas_state enable row level security;
-drop policy if exists "bebidas dono le" on public.bebidas_state;
-drop policy if exists "bebidas dono insere" on public.bebidas_state;
-drop policy if exists "bebidas dono atualiza" on public.bebidas_state;
-create policy "bebidas dono le" on public.bebidas_state
-  for select to authenticated using (auth.uid() = owner_id);
-create policy "bebidas dono insere" on public.bebidas_state
-  for insert to authenticated with check (auth.uid() = owner_id);
-create policy "bebidas dono atualiza" on public.bebidas_state
-  for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
-
-alter table public.bebidas_empresas enable row level security;
-alter table public.bebidas_membros enable row level security;
-alter table public.bebidas_convites enable row level security;
-alter table public.bebidas_empresa_state enable row level security;
-
--- Sem policies de escrita direta: tudo passa pelas funções abaixo, que
--- conferem papel e status. Leitura direta só do próprio vínculo e, para
--- membro ativo, do estado da empresa (para o Realtime avisar mudanças).
-drop policy if exists "membro le o proprio vinculo" on public.bebidas_membros;
-create policy "membro le o proprio vinculo" on public.bebidas_membros
-  for select to authenticated using (user_id = auth.uid());
-
-drop policy if exists "membro ativo le estado da empresa" on public.bebidas_empresa_state;
-create policy "membro ativo le estado da empresa" on public.bebidas_empresa_state
-  for select to authenticated using (
-    exists (
-      select 1 from public.bebidas_membros m
-      where m.empresa_id = bebidas_empresa_state.empresa_id
-        and m.user_id = auth.uid() and m.status = 'ativo'
-    )
-  );
-
--- ---------- funções ----------
-create or replace function public.bebidas_meu_membro()
-returns public.bebidas_membros
-language sql stable security definer set search_path = public as $$
-  select m.* from public.bebidas_membros m
-  where m.user_id = auth.uid()
-  order by case m.status when 'ativo' then 0 when 'pendente' then 1 else 2 end
-  limit 1;
-$$;
-
-create or replace function public.bebidas_meu_acesso()
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  e public.bebidas_empresas;
-begin
-  -- Sem sessão no banco: responde "sem empresa" (nunca null, que o
-  -- sistema lia como erro e escondia o botão Ativar equipe). Não
-  -- concede nada: bebidas_criar_empresa continua exigindo auth.uid()
-  -- e recusando quem já tem vínculo ativo.
-  if auth.uid() is null then return jsonb_build_object('temEmpresa', false); end if;
-  m := public.bebidas_meu_membro();
-  if m is null then return jsonb_build_object('temEmpresa', false); end if;
-  select * into e from public.bebidas_empresas where id = m.empresa_id;
-  update public.bebidas_membros set ultimo_acesso = now()
-    where empresa_id = m.empresa_id and user_id = m.user_id;
-  return jsonb_build_object(
-    'temEmpresa', true,
-    'empresaId', m.empresa_id,
-    'empresaNome', coalesce(e.nome, ''),
-    'papel', m.papel,
-    'status', m.status,
-    'email', m.email,
-    'nome', m.nome
-  );
-end;
-$$;
-
--- O dono cria a empresa uma vez e vira Administrador. Se já existir,
--- devolve a existente. Os dados atuais do aparelho sobem logo depois,
--- pelo próprio sistema (nada se perde).
-create or replace function public.bebidas_criar_empresa(p_nome text default 'Império das Bebidas')
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  e public.bebidas_empresas;
-  v_email text;
-begin
-  if auth.uid() is null then raise exception 'Entre na sua conta primeiro.'; end if;
-  select * into e from public.bebidas_empresas where dono_id = auth.uid();
-  if e is null then
-    if exists (select 1 from public.bebidas_membros
-               where user_id = auth.uid() and status = 'ativo') then
-      raise exception 'Você já faz parte de uma empresa neste sistema.';
-    end if;
-    insert into public.bebidas_empresas (dono_id, nome)
-    values (auth.uid(), coalesce(nullif(trim(p_nome), ''), 'Império das Bebidas'))
-    returning * into e;
-  end if;
-  select email into v_email from auth.users where id = auth.uid();
-  insert into public.bebidas_membros (empresa_id, user_id, email, nome, papel, status, ultimo_acesso)
-  values (e.id, auth.uid(), coalesce(v_email, ''), '', 'admin', 'ativo', now())
-  on conflict (empresa_id, user_id)
-  do update set papel = 'admin', status = 'ativo', ultimo_acesso = now();
-  insert into public.bebidas_empresa_state (empresa_id) values (e.id)
-  on conflict (empresa_id) do nothing;
-  return public.bebidas_meu_acesso();
-end;
-$$;
-
-create or replace function public.bebidas_ler_estado()
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  s public.bebidas_empresa_state;
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' then
-    raise exception 'Sem acesso ativo a uma empresa.';
-  end if;
-  select * into s from public.bebidas_empresa_state where empresa_id = m.empresa_id;
-  if s is null then return null; end if;
-  return jsonb_build_object('data', s.data, 'updated_at', s.updated_at);
-end;
-$$;
-
-
--- Compara seções sem tropeçar na ordem das listas (produtos/vendas):
--- o que importa é o conteúdo de cada item, não a posição no array.
-create or replace function public.bebidas_secao_igual(a jsonb, b jsonb)
-returns boolean
-language sql immutable as $$
-  select case
-    when jsonb_typeof(a) = 'array' and jsonb_typeof(b) = 'array' then
-      (select coalesce(jsonb_agg(x order by x->>'id'), '[]'::jsonb)
-         from jsonb_array_elements(a) x)
-      =
-      (select coalesce(jsonb_agg(x order by x->>'id'), '[]'::jsonb)
-         from jsonb_array_elements(b) x)
-    else a is not distinct from b
-  end;
-$$;
-
--- Grava respeitando o papel, comparando o que mudou por seção:
---   consulta: não grava nada
---   garcom:   só mesas e comandas do balcão (lançar), sem vendas/produtos/config
---   estoque:  só produtos
---   caixa:    mesas, comandas, vendas e caixa do dia, sem produtos/config
---   admin:    tudo (inclusive usuariosLocais: cadastro local com senha,
---             só o Administrador cria/troca senha/desativa)
-create or replace function public.bebidas_gravar_estado(p_data jsonb)
-returns timestamptz
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  atual jsonb;
-  secao text;
-  permitidas text[];
-  agora timestamptz := now();
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' then
-    raise exception 'Sem acesso ativo a uma empresa.';
-  end if;
-  if m.papel = 'consulta' then
-    raise exception 'Seu acesso é só de consulta (relatório).';
-  end if;
-  select data into atual from public.bebidas_empresa_state where empresa_id = m.empresa_id;
-  atual := coalesce(atual, '{}'::jsonb);
-  if m.papel <> 'admin' and atual <> '{}'::jsonb then
-    permitidas := case m.papel
-      when 'garcom' then array['mesas','balcoes','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao']
-      when 'estoque' then array['produtos','apagados','atualizadoEm','catalogoVersao']
-      when 'caixa' then array['mesas','balcoes','vendas','caixaDias','produtos','clientes','limpezasContas','apagados','atualizadoEm','catalogoVersao','vendasLimpeza','limpezaVendasInicialFeita']
-      else array[]::text[]
-    end;
-    foreach secao in array array['config','configAtualizadoEm','produtos','mesas','balcoes','vendas','caixaDias','vendasLimpeza','clientes','limpezasContas','usuariosLocais'] loop
-      if secao = any(permitidas) then
-        if m.papel = 'caixa' and secao = 'produtos' then
-          -- Caixa não altera cadastro: fica o da nuvem, só o estoque enviado.
-          -- (Antes recusava a gravação inteira e mesas/balcão não subiam.)
-          p_data := jsonb_set(p_data, '{produtos}', coalesce((
-            select jsonb_agg(
-              case when novo.id is not null
-                   then velho.item || jsonb_build_object('estoque', novo.estoque)
-                   else velho.item end)
-            from jsonb_array_elements(coalesce(atual->'produtos', '[]'::jsonb))
-              with ordinality as velho(item, ord)
-            left join (
-              select x->>'id' as id, x->'estoque' as estoque
-              from jsonb_array_elements(coalesce(p_data->'produtos', '[]'::jsonb)) x
-            ) novo on novo.id = velho.item->>'id'
-          ), '[]'::jsonb));
-        end if;
-        continue;
-      end if;
-      -- Seção fora do papel: preserva a da nuvem em vez de recusar a
-      -- gravação inteira (mesas/balcão do Caixa/Garçom sincronizam).
-      if atual ? secao then
-        p_data := jsonb_set(p_data, array[secao], atual -> secao);
-      else
-        p_data := p_data - secao;
-      end if;
-    end loop;
-  end if;
-  insert into public.bebidas_empresa_state (empresa_id, data, atualizado_por, updated_at)
-  values (m.empresa_id, p_data, auth.uid(), agora)
-  on conflict (empresa_id)
-  do update set data = excluded.data, atualizado_por = auth.uid(), updated_at = agora;
-  update public.bebidas_membros set ultimo_acesso = agora
-    where empresa_id = m.empresa_id and user_id = m.user_id;
-  return agora;
-end;
-$$;
-
-create or replace function public.bebidas_criar_convite(
-  p_email text, p_nome text, p_papel text)
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  v_codigo text;
-  c public.bebidas_convites;
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
-    raise exception 'Só o Administrador cadastra usuários.';
-  end if;
-  if p_papel not in ('admin','caixa','garcom','estoque','consulta') then
-    raise exception 'Papel inválido.';
-  end if;
-  v_codigo := upper(substr(md5(random()::text || clock_timestamp()::text), 1, 4)
-              || '-' || substr(md5(random()::text || clock_timestamp()::text), 1, 4));
-  insert into public.bebidas_convites (empresa_id, email, nome, papel, codigo, criado_por)
-  values (m.empresa_id, lower(trim(coalesce(p_email, ''))), trim(coalesce(p_nome, '')),
-          p_papel, v_codigo, auth.uid())
-  returning * into c;
-  return jsonb_build_object('id', c.id, 'codigo', c.codigo, 'email', c.email,
-    'nome', c.nome, 'papel', c.papel, 'expiraEm', c.expira_em);
-end;
-$$;
-
--- O funcionário cria a própria conta (e-mail e senha dele), entra e
--- usa o código. Fica PENDENTE até o administrador aprovar.
-create or replace function public.bebidas_aceitar_convite(p_codigo text, p_nome text default '')
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  c public.bebidas_convites;
-  v_email text;
-begin
-  if auth.uid() is null then raise exception 'Crie sua conta e entre primeiro.'; end if;
-  select * into c from public.bebidas_convites
-    where upper(codigo) = upper(trim(p_codigo)) and status = 'aberto' and expira_em > now();
-  if c is null then
-    raise exception 'Código inválido, vencido ou já usado. Peça um novo ao administrador.';
-  end if;
-  select email into v_email from auth.users where id = auth.uid();
-  if c.email <> '' and lower(coalesce(v_email, '')) <> c.email then
-    raise exception 'Este convite é para o e-mail %. Entre com esse e-mail.', c.email;
-  end if;
-  insert into public.bebidas_membros (empresa_id, user_id, email, nome, papel, status)
-  values (c.empresa_id, auth.uid(), coalesce(v_email, ''),
-          coalesce(nullif(trim(p_nome), ''), c.nome), c.papel, 'pendente')
-  on conflict (empresa_id, user_id)
-  do update set papel = excluded.papel,
-                status = case when public.bebidas_membros.status = 'ativo'
-                              then 'ativo' else 'pendente' end,
-                nome = case when excluded.nome <> '' then excluded.nome
-                            else public.bebidas_membros.nome end;
-  update public.bebidas_convites
-    set status = 'usado', usado_por = auth.uid() where id = c.id;
-  return public.bebidas_meu_acesso();
-end;
-$$;
-
-create or replace function public.bebidas_listar_usuarios()
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  resultado jsonb;
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
-    raise exception 'Só o Administrador vê a lista de usuários.';
-  end if;
-  select jsonb_build_object(
-    'membros', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'userId', u.user_id, 'email', u.email, 'nome', u.nome,
-        'papel', u.papel, 'status', u.status,
-        'ultimoAcesso', u.ultimo_acesso, 'criadoEm', u.criado_em)
-        order by case u.status when 'pendente' then 0 when 'ativo' then 1 else 2 end,
-                 u.criado_em)
-      from public.bebidas_membros u where u.empresa_id = m.empresa_id), '[]'::jsonb),
-    'convites', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', v.id, 'email', v.email, 'nome', v.nome, 'papel', v.papel,
-        'codigo', v.codigo, 'expiraEm', v.expira_em)
-        order by v.criado_em desc)
-      from public.bebidas_convites v
-      where v.empresa_id = m.empresa_id and v.status = 'aberto' and v.expira_em > now()),
-      '[]'::jsonb)
-  ) into resultado;
-  return resultado;
-end;
-$$;
-
-create or replace function public.bebidas_gerenciar_usuario(
-  p_user_id uuid, p_papel text, p_status text)
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-  e public.bebidas_empresas;
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
-    raise exception 'Só o Administrador gerencia usuários.';
-  end if;
-  if p_papel not in ('admin','caixa','garcom','estoque','consulta') then
-    raise exception 'Papel inválido.';
-  end if;
-  if p_status not in ('ativo','pendente','desativado') then
-    raise exception 'Situação inválida.';
-  end if;
-  select * into e from public.bebidas_empresas where id = m.empresa_id;
-  if e.dono_id = p_user_id and (p_papel <> 'admin' or p_status <> 'ativo') then
-    raise exception 'O dono da empresa continua Administrador ativo.';
-  end if;
-  update public.bebidas_membros
-    set papel = p_papel, status = p_status
-    where empresa_id = m.empresa_id and user_id = p_user_id;
-  if not found then raise exception 'Usuário não encontrado nesta empresa.'; end if;
-  return public.bebidas_listar_usuarios();
-end;
-$$;
-
-create or replace function public.bebidas_cancelar_convite(p_id uuid)
-returns jsonb
-language plpgsql security definer set search_path = public as $$
-declare
-  m public.bebidas_membros;
-begin
-  m := public.bebidas_meu_membro();
-  if m is null or m.status <> 'ativo' or m.papel <> 'admin' then
-    raise exception 'Só o Administrador gerencia usuários.';
-  end if;
-  update public.bebidas_convites set status = 'cancelado'
-    where id = p_id and empresa_id = m.empresa_id and status = 'aberto';
-  return public.bebidas_listar_usuarios();
-end;
-$$;
-
-revoke all on function public.bebidas_meu_membro() from public, anon;
-revoke all on function public.bebidas_secao_igual(jsonb, jsonb) from public, anon;
-revoke all on function public.bebidas_meu_acesso() from public, anon;
-revoke all on function public.bebidas_criar_empresa(text) from public, anon;
-revoke all on function public.bebidas_ler_estado() from public, anon;
-revoke all on function public.bebidas_gravar_estado(jsonb) from public, anon;
-revoke all on function public.bebidas_criar_convite(text, text, text) from public, anon;
-revoke all on function public.bebidas_aceitar_convite(text, text) from public, anon;
-revoke all on function public.bebidas_listar_usuarios() from public, anon;
-revoke all on function public.bebidas_gerenciar_usuario(uuid, text, text) from public, anon;
-revoke all on function public.bebidas_cancelar_convite(uuid) from public, anon;
-grant execute on function public.bebidas_meu_acesso() to authenticated;
-grant execute on function public.bebidas_criar_empresa(text) to authenticated;
-grant execute on function public.bebidas_ler_estado() to authenticated;
-grant execute on function public.bebidas_gravar_estado(jsonb) to authenticated;
-grant execute on function public.bebidas_criar_convite(text, text, text) to authenticated;
-grant execute on function public.bebidas_aceitar_convite(text, text) to authenticated;
-grant execute on function public.bebidas_listar_usuarios() to authenticated;
-grant execute on function public.bebidas_gerenciar_usuario(uuid, text, text) to authenticated;
-grant execute on function public.bebidas_cancelar_convite(uuid) to authenticated;
-
--- Realtime avisa os aparelhos quando o estado da empresa muda
--- (se a publicação já incluir a tabela, o bloco abaixo não faz nada).
-do $$
-begin
-  if not exists (
-    select 1 from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public' and tablename = 'bebidas_empresa_state'
-  ) then
-    alter publication supabase_realtime add table public.bebidas_empresa_state;
-  end if;
-exception when others then
-  null; -- sem Realtime, o sistema sincroniza pelo relógio de 25s
-end;
-$$;
-
--- Avisa o PostgREST para reler as funções já: sem isto ele pode
--- continuar servindo a versão antiga em cache depois do Run
--- (foi a suspeita do erro "resposta inesperada" em 2026-12-21).
-notify pgrst, 'reload schema';`;
-
-/* Migração única (24/12/2026): login só usuário+senha sincronizando
-   automático em qualquer aparelho, sem ativação e sem e-mail de dono.
-   Enquanto o Administrador não rodar no painel, o sistema continua
-   funcionando como estava (sessão antiga deste aparelho, se houver). */
 const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e senha, sincronização automática
 -- Rodar no SQL Editor do projeto Supabase "distribuidora-bebidas"
 -- (o projeto separado do CRM). Idempotente, sem apagar state/vendas.
@@ -773,9 +40,18 @@ const SQL_MIGRACAO_SENHA = `-- Império das Bebidas — login só com usuário e
 -- travavam a conversao uuid->text: TODAS as FKs de qualquer tabela
 -- bebidas_* (conrelid ou confrelid) caem ANTES de converter,
 -- empresa_id/id/usuario_id viram text e FK nao e recriada.
--- Bootstrap: só com tabela de usuários vazia, uma única empresa no
--- state, Administrador ativo na lista e senha dele conferindo; fecha
--- para sempre depois do primeiro cadastro.
+-- Bootstrap automático (25/12/2026, pedido do Cláudio: a equipe não
+-- faz nada): só com tabela de usuários vazia, uma única empresa no
+-- state e Administrador ativo na lista que o aparelho já tem; sem
+-- botão e sem pedir senha de novo. Fecha para sempre depois do
+-- primeiro cadastro e devolve token de sessão para o aparelho já
+-- sincronizar sem logoff/login.
+-- Ponte de migração da sessão local legada (ex.: Emily já logada só
+-- no aparelho): bebidas_recuperar_sessao_local confere nome+sal+hash
+-- do cadastro local contra o banco e devolve token sem digitar a
+-- senha de novo. PONTE TEMPORÁRIA: vale só até 2027-01-15
+-- (America/Bahia); depois disso, entrada só com usuário e senha no
+-- login normal. Erros da ponte contam no mesmo rate limit do login.
 -- pgcrypto fica em "extensions": função com digest() usa
 -- search_path = public, extensions.
 -- Erro real seguinte: relation public.bebidas_estado does not exist
@@ -862,6 +138,7 @@ begin
                'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
                'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
                'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario',
+               'bebidas_recuperar_sessao_local','bebidas_emitir_token_senha',
                'bebidas_senha_confere')
   loop
     execute 'drop function if exists ' || f.assinatura || ' cascade';
@@ -1131,7 +408,8 @@ begin
                'bebidas_usuario_do_token','bebidas_ler_estado_token',
                'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
                'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
-               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario')
+               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario',
+               'bebidas_recuperar_sessao_local','bebidas_emitir_token_senha')
   loop
     execute 'drop function if exists ' || f.assinatura || ' cascade';
   end loop;
@@ -1188,6 +466,30 @@ returns boolean language sql immutable set search_path = public, extensions as $
       = lower(trim(coalesce(p_hash, ''))));
 $$;
 
+-- Emite token de sessão (30 dias, só o hash fica no banco). Uso
+-- interno: login, bootstrap automático e ponte de migração. Sem
+-- grant para anon/authenticated: só as funções security definer
+-- abaixo chamam, depois de conferir quem está entrando.
+create or replace function public.bebidas_emitir_token_senha(p_usuario_id text)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare u public.bebidas_usuarios_senha; v_token text;
+begin
+  select * into u from public.bebidas_usuarios_senha
+    where id::text = p_usuario_id and coalesce(ativo, true);
+  if u is null then return null; end if;
+  delete from public.bebidas_sessoes_senha where expira_em <= now();
+  v_token := encode(gen_random_bytes(32), 'hex');
+  insert into public.bebidas_sessoes_senha
+    (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
+  values (public.bebidas_uuid_seguro(u.empresa_id::text)::text,
+          public.bebidas_uuid_seguro(u.id::text)::text,
+          encode(digest(v_token, 'sha256'), 'hex'),
+          now() + interval '30 days', now());
+  return v_token;
+end;
+$$;
+
 -- Login usuário + senha (assinatura que o app chama). Remove a variante
 -- antiga (p_empresa_id, p_login, p_senha) que fazia o app cair no local.
 drop function if exists public.bebidas_login_usuario(text, text, text);
@@ -1214,7 +516,7 @@ begin
     order by ativo desc, atualizado_em desc limit 1;
   if u is null then
     return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado',
-      'erro', 'Usuário não está no banco. O Administrador precisa enviar o cadastro (Verificar).');
+      'erro', 'Usuário ainda não está no banco. A sincronização automática tenta de novo sozinha.');
   end if;
   if not public.bebidas_senha_confere(u.senha_sal, u.senha_hash, p_senha) then
     insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
@@ -1236,14 +538,7 @@ begin
     return jsonb_build_object('ok', false, 'motivo', 'desativado');
   end if;
   delete from public.bebidas_login_tentativas where nome_norm = v_norm;
-  delete from public.bebidas_sessoes_senha where expira_em <= now();
-  v_token := encode(gen_random_bytes(32), 'hex');
-  insert into public.bebidas_sessoes_senha
-    (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
-  values (public.bebidas_uuid_seguro(u.empresa_id::text)::text,
-          public.bebidas_uuid_seguro(u.id::text)::text,
-          encode(digest(v_token, 'sha256'), 'hex'),
-          now() + interval '30 days', now());
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
   return jsonb_build_object('ok', true, 'token', v_token,
     'empresaId', u.empresa_id, 'empresaNome', '',
     'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
@@ -1497,8 +792,13 @@ begin
 end;
 $$;
 
--- Bootstrap único: tabela vazia + uma empresa no state + senha do
--- Administrador conferindo. Fecha para sempre após o 1º cadastro.
+-- Bootstrap automático único (25/12/2026): tabela vazia + uma
+-- empresa no state + Administrador ativo na lista do aparelho.
+-- Sem botão, sem prompt e sem senha de novo: o app chama sozinho ao
+-- abrir/entrar/reconectar. Fecha para sempre após o 1º cadastro.
+-- Devolve token de sessão de quem já está logado no aparelho
+-- (sessao_nome/sal/hash conferindo com a lista enviada) ou do
+-- Administrador, para sincronizar na hora sem logoff/login.
 drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb, text, text);
 drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb);
 create or replace function public.bebidas_bootstrap_usuarios_senha(p_payload jsonb)
@@ -1507,9 +807,12 @@ set search_path = public, extensions as $$
 declare
   p_usuarios jsonb := p_payload -> 'usuarios';
   p_admin_nome text := p_payload ->> 'admin_nome';
-  p_admin_senha text := p_payload ->> 'admin_senha';
+  p_sessao_nome text := p_payload ->> 'sessao_nome';
+  p_sessao_sal text := p_payload ->> 'sessao_sal';
+  p_sessao_hash text := p_payload ->> 'sessao_hash';
   v_empresa uuid; v_empresas integer; item jsonb; validos jsonb;
   admin_item jsonb; atuais jsonb; mesclados jsonb; importados integer := 0;
+  u public.bebidas_usuarios_senha; v_token text;
 begin
   perform pg_advisory_xact_lock(hashtext('bebidas_bootstrap_usuarios_senha'));
   if exists (select 1 from public.bebidas_usuarios_senha) then
@@ -1541,15 +844,15 @@ begin
     raise exception 'Lista de usuários inválida: nome repetido.';
   end if;
   select u into admin_item from jsonb_array_elements(validos) u
-  where public.bebidas_nome_norm(u->>'nome') = public.bebidas_nome_norm(p_admin_nome)
-    and u->>'papel' = 'admin' and coalesce((u->>'ativo')::boolean, true)
+  where u->>'papel' = 'admin' and coalesce((u->>'ativo')::boolean, true)
+    and (coalesce(trim(p_admin_nome), '') = ''
+         or public.bebidas_nome_norm(u->>'nome')
+            = public.bebidas_nome_norm(p_admin_nome))
+  order by case when public.bebidas_nome_norm(u->>'nome')
+                  = public.bebidas_nome_norm(p_admin_nome) then 0 else 1 end
   limit 1;
   if admin_item is null then
-    raise exception 'A lista precisa ter o Administrador ativo que está enviando.';
-  end if;
-  if not public.bebidas_senha_confere(
-       admin_item->>'sal', admin_item->>'hash', p_admin_senha) then
-    raise exception 'Senha do Administrador não confere.';
+    raise exception 'A lista precisa ter um Administrador ativo.';
   end if;
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
@@ -1575,8 +878,92 @@ begin
         dados = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
     where empresa_id::text = v_empresa::text;
+  -- Token para quem já está logado neste aparelho (sessão local
+  -- legada), conferindo sal/hash contra a lista que acabou de subir;
+  -- sem sessão no aparelho, token do Administrador (o app descarta
+  -- se ninguém estiver logado: nada entra sozinho na tela de login).
+  select * into u from public.bebidas_usuarios_senha
+    where empresa_id::text = v_empresa::text
+      and nome_norm = public.bebidas_nome_norm(p_sessao_nome)
+      and trim(senha_sal) = trim(coalesce(p_sessao_sal, ''))
+      and lower(trim(senha_hash)) = lower(trim(coalesce(p_sessao_hash, '')))
+      and coalesce(ativo, true)
+    limit 1;
+  if u is null then
+    select * into u from public.bebidas_usuarios_senha
+      where empresa_id::text = v_empresa::text
+        and nome_norm = public.bebidas_nome_norm(admin_item->>'nome')
+      limit 1;
+  end if;
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
   return jsonb_build_object('ok', true, 'bootstrap', true,
-    'importados', importados, 'total', importados);
+    'importados', importados, 'total', importados,
+    'token', v_token, 'empresaId', u.empresa_id, 'empresaNome', '',
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
+end;
+$$;
+
+-- Ponte de migração da sessão local legada (25/12/2026): quem já
+-- estava logado só no aparelho (ex.: Emily Caixa) recupera o token
+-- conferindo nome+sal+hash do cadastro local contra o banco, sem
+-- digitar a senha de novo e sem logoff/login. TEMPORÁRIA: só até
+-- 2027-01-15 America/Bahia (= 2027-01-16 03:00 UTC). Depois disso
+-- responde 'ponte-expirada' e a entrada volta a ser só o login
+-- normal com usuário e senha. Falha conta no rate limit do login
+-- (5 erros bloqueiam o nome por 5 minutos), igual ao login.
+drop function if exists public.bebidas_recuperar_sessao_local(jsonb);
+create or replace function public.bebidas_recuperar_sessao_local(p_payload jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_norm text := public.bebidas_nome_norm(p_payload ->> 'nome');
+  v_sal text := trim(coalesce(p_payload ->> 'sal', ''));
+  v_hash text := lower(trim(coalesce(p_payload ->> 'hash', '')));
+  u public.bebidas_usuarios_senha;
+  t public.bebidas_login_tentativas;
+  v_token text;
+begin
+  if now() >= timestamptz '2027-01-16 03:00:00+00' then
+    return jsonb_build_object('ok', false, 'motivo', 'ponte-expirada');
+  end if;
+  if v_norm = '' or v_sal = '' or v_hash = '' then
+    return jsonb_build_object('ok', false, 'motivo', 'formato');
+  end if;
+  select * into t from public.bebidas_login_tentativas where nome_norm = v_norm;
+  if t is not null and t.bloqueado_ate is not null and t.bloqueado_ate > now() then
+    return jsonb_build_object('ok', false, 'motivo', 'bloqueado',
+      'minutos', greatest(1, ceil(extract(epoch from (t.bloqueado_ate - now())) / 60)::int));
+  end if;
+  select * into u from public.bebidas_usuarios_senha
+    where nome_norm = v_norm or public.bebidas_nome_norm(nome) = v_norm
+    order by ativo desc, atualizado_em desc limit 1;
+  if u is null then
+    return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado');
+  end if;
+  if trim(coalesce(u.senha_sal, '')) <> v_sal
+     or lower(trim(coalesce(u.senha_hash, ''))) <> v_hash then
+    insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
+    values (v_norm, 1, null, now())
+    on conflict (nome_norm) do update
+      set falhas = case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                          and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                        then 1 else public.bebidas_login_tentativas.falhas + 1 end,
+          bloqueado_ate = case
+            when (case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                        and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                       then 1 else public.bebidas_login_tentativas.falhas + 1 end) >= 5
+            then now() + interval '5 minutes' else null end,
+          atualizado_em = now();
+    return jsonb_build_object('ok', false, 'motivo', 'divergente');
+  end if;
+  if not coalesce(u.ativo, true) then
+    return jsonb_build_object('ok', false, 'motivo', 'desativado');
+  end if;
+  delete from public.bebidas_login_tentativas where nome_norm = v_norm;
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
+  return jsonb_build_object('ok', true, 'recuperada', true,
+    'token', v_token, 'empresaId', u.empresa_id, 'empresaNome', '',
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
 end;
 $$;
 
@@ -1593,6 +980,8 @@ revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text)
 revoke all on function public.bebidas_sair_usuario(text) from public;
 revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
 revoke all on function public.bebidas_bootstrap_usuarios_senha(jsonb) from public;
+revoke all on function public.bebidas_recuperar_sessao_local(jsonb) from public;
+revoke all on function public.bebidas_emitir_token_senha(text) from public, anon, authenticated;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
@@ -1600,9 +989,12 @@ grant execute on function public.bebidas_trocar_minha_senha(text, text, text, te
 grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
 grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
 grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb) to anon, authenticated;
+grant execute on function public.bebidas_recuperar_sessao_local(jsonb) to anon, authenticated;
 
 notify pgrst, 'reload schema';
 `;
+/* Mesmo SQL final, nome antigo mantido para compatibilidade. */
+const SQL_SUPABASE = SQL_MIGRACAO_SENHA;
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -2045,6 +1437,7 @@ function iniciarSupabase() {
     if (usuario) { await carregarAcesso(); sincronizar('abertura'); }
     else if (tokenSenha && sessaoLocal) sincronizar('abertura');
     else atualizarTopo();
+    agendarEquipeAutomatica(true);
   });
   supabaseClient.auth.onAuthStateChange(async (_evento, sessao) => {
     const novo = sessao ? sessao.user : null;
@@ -2060,9 +1453,9 @@ function iniciarSupabase() {
       }
     }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar('volta'); });
-  window.addEventListener('focus', () => sincronizar('foco'));
-  window.addEventListener('online', () => { atualizarTopo(); assinarAvisoSync(); sincronizar('online'); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sincronizar('volta'); agendarEquipeAutomatica(true); } });
+  window.addEventListener('focus', () => { sincronizar('foco'); agendarEquipeAutomatica(true); });
+  window.addEventListener('online', () => { atualizarTopo(); assinarAvisoSync(); sincronizar('online'); agendarEquipeAutomatica(true); });
   window.addEventListener('offline', atualizarTopo);
   document.addEventListener('pointerdown', () => { ultimaAtividadeEm = Date.now(); }, true);
   document.addEventListener('keydown', () => { ultimaAtividadeEm = Date.now(); }, true);
@@ -2072,7 +1465,8 @@ function iniciarSupabase() {
      instantâneo continua; este ciclo de 2s é a garantia. Só redesenha
      quando algo mudou (ver sincronizar), então não pisca. */
   setInterval(() => {
-    if (document.hidden || !temSincronizacao() || sincronizandoAgora) return;
+    if (document.hidden || sincronizandoAgora) return;
+    if (!temSincronizacao()) { agendarEquipeAutomatica(false); return; }
     sincronizar('periodico');
   }, 2000);
   assinarAvisoSync();
@@ -2239,17 +1633,87 @@ async function gravarRemoto(fresco) {
 }
 
 
-/* Bootstrap dos usuários com senha (24/12/2026): a migração rodou com
-   a tabela de usuários vazia porque o estado sincronizado ainda não
-   tinha a lista. Quem tem os usuários é o aparelho do Administrador;
-   com a sessão antiga do dono ainda ativa aqui, ele sobe o cadastro
-   (sal/hash/papel) para o banco ao verificar/sincronizar, sem apagar
-   ninguém. Depois disso, aparelho novo entra só com usuário e senha. */
+/* Equipe automática (25/12/2026, pedido do Cláudio: "cria um modo
+   mais inteligente para não ficar fazendo isso, o pessoal não tem a
+   capacidade de fazer isso"). Acabou o botão "Enviar usuários para o
+   banco", acabou prompt de senha, acabou logoff/login para pegar
+   token. Ao abrir, entrar, voltar para a aba ou reconectar, se este
+   aparelho tem o cadastro de usuários (usuariosLocais) e ainda não
+   tem token de sincronização, o app resolve sozinho em segundo
+   plano:
+   1. Sessão local legada (ex.: Emily já logada só no aparelho):
+      recupera o token conferindo nome+sal+hash contra o banco
+      (ponte temporária no SQL, até 2027-01-15), sem digitar senha.
+   2. Banco ainda sem usuários: bootstrap automático sobe o cadastro
+      deste aparelho (só com tabela vazia + empresa única; a porta
+      fecha depois do primeiro cadastro) e já devolve o token de
+      quem está logado aqui.
+   3. Sessão antiga do dono por e-mail neste aparelho: importação
+      autenticada de sempre, depois o token pela ponte acima.
+   Falhou (sem internet, SQL novo ainda não rodado no banco, banco
+   fora): silêncio, status discreto "Sincronizando equipe
+   automaticamente…" e nova tentativa sozinha com espera crescente
+   (2s, 5s, 15s, 30s, até 60s). Quando o SQL rodar no banco, a
+   próxima tentativa entra sem ninguém tocar em nada. Aparelho sem
+   cadastro local (ex.: navegador novo) não tenta nada: só mostra a
+   tela de login, como sempre. */
 const CHAVE_USUARIOS_IMPORTADOS = 'distribuidora-bebidas-usuarios-importados-v1';
 function usuariosImportadosParaBanco() {
   if (!(estado.usuariosLocais || []).length) return true;
   try { return localStorage.getItem(CHAVE_USUARIOS_IMPORTADOS) === assinaturaUsuariosAtual(); }
   catch (e) { return false; }
+}
+function listaUsuariosParaBanco() {
+  return (estado.usuariosLocais || []).filter(u =>
+    u && u.id && String(u.nome || '').trim() && u.sal && u.hash &&
+    ['admin', 'caixa', 'garcom', 'estoque', 'consulta'].includes(u.papel));
+}
+function precisaEquipeAutomatica() {
+  return !tokenSenha && listaUsuariosParaBanco().length > 0 &&
+    !equipeAutomaticaEncerrada;
+}
+let equipeAutomaticaEncerrada = false; // ponte expirada/desativado: não insiste
+let equipeAutomaticaTentando = false;
+let equipeAutomaticaTentativas = 0;
+let equipeAutomaticaTimer = null;
+let equipeAutomaticaUltimoErro = '';
+function textoEquipeAutomatica() {
+  return '☁️ Sincronizando equipe automaticamente…';
+}
+function agendarEquipeAutomatica(imediato) {
+  if (!precisaEquipeAutomatica() || equipeAutomaticaTentando) return;
+  if (equipeAutomaticaTimer && !imediato) return;
+  clearTimeout(equipeAutomaticaTimer);
+  const esperas = [2000, 5000, 15000, 30000, 60000];
+  const espera = imediato ? 300
+    : esperas[Math.min(equipeAutomaticaTentativas, esperas.length - 1)];
+  equipeAutomaticaTimer = setTimeout(() => {
+    equipeAutomaticaTimer = null;
+    sincronizarEquipeAutomaticamente();
+  }, espera);
+}
+function adotarSessaoBanco(data) {
+  if (!data || !data.ok || !data.token || !data.usuario) return false;
+  /* Ninguém logado neste aparelho = tela de login: o token que o
+     bootstrap devolve é descartado, nada entra sozinho. */
+  if (!sessaoLocal) return false;
+  guardarTokenSenha(data.token, data.usuario.id, data.empresaId || data.empresa_id);
+  sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
+  acesso = { modo: 'senha', papel: data.usuario.papel, status: 'ativo',
+    empresaId: data.empresaId || data.empresa_id || null, empresaNome: data.empresaNome || '' };
+  guardarSessaoLocalPersistida();
+  loginSenhaDisponivel = true;
+  equipeAutomaticaTentativas = 0;
+  equipeAutomaticaUltimoErro = '';
+  ultimoErroSync = '';
+  marcarUsuariosConfirmados(assinaturaUsuariosAtual());
+  try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
+  aplicarAcessoNasAbas();
+  assinarAvisoSync();
+  renderizarTudo();
+  toast('✅ Equipe sincronizada automaticamente.');
+  sincronizar('equipe-automatica');
+  return true;
 }
 let importandoUsuarios = false;
 async function importarUsuariosLocaisParaBanco() {
@@ -2258,152 +1722,113 @@ async function importarUsuariosLocaisParaBanco() {
   if (acesso.modo === 'equipe' && (acesso.papel !== 'admin' || acesso.status !== 'ativo')) {
     return { ok: false, motivo: 'sem-sessao-admin' };
   }
-  const lista = (estado.usuariosLocais || []).filter(u =>
-    u && u.id && String(u.nome || '').trim() && u.sal && u.hash);
+  const lista = listaUsuariosParaBanco();
   if (!lista.length) return { ok: false, motivo: 'sem-usuarios' };
   if (importandoUsuarios) return { ok: false, motivo: 'em-andamento' };
   importandoUsuarios = true;
   try {
-    const { data, error } = await supabaseClient.rpc('bebidas_importar_usuarios_senha',
-      { p_usuarios: lista });
+    const { data, error } = await comPrazo(supabaseClient.rpc('bebidas_importar_usuarios_senha',
+      { p_usuarios: lista }), 9000, 'importar usuários');
     if (error) throw error;
     loginSenhaDisponivel = true;
     try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
     return { ok: true, ...(data || {}) };
   } finally { importandoUsuarios = false; }
 }
-
-/* Bootstrap único (24/12/2026): este aparelho perdeu a sessão antiga do
-   Administrador e o banco ainda tem ZERO usuários, então não há sessão
-   para a importação autenticada. O banco aceita este primeiro envio só
-   com a tabela vazia e uma única empresa, conferindo a senha do
-   Administrador contra o sal/hash enviado; depois do primeiro cadastro
-   a porta fecha para sempre. Nenhum usuário/senha é criado aqui: sobe
-   exatamente o cadastro que já existe neste aparelho. */
-function adminLocalParaBootstrap() {
-  const lista = (estado.usuariosLocais || []).filter(u =>
-    u && u.id && String(u.nome || '').trim() && u.sal && u.hash &&
-    u.papel === 'admin' && u.ativo !== false);
-  if (sessaoLocal && sessaoLocal.papel === 'admin') {
-    return lista.find(u => u.id === sessaoLocal.id) || lista[0] || null;
-  }
-  return lista[0] || null;
-}
-async function bootstrapUsuariosLocaisParaBanco(senhaAdmin) {
-  if (!supabaseClient || tokenSenha) return { ok: false, motivo: 'sem-bootstrap' };
-  if (sessaoLocal && sessaoLocal.papel !== 'admin') return { ok: false, motivo: 'sem-bootstrap' };
-  const admin = adminLocalParaBootstrap();
-  const lista = (estado.usuariosLocais || []).filter(u =>
-    u && u.id && String(u.nome || '').trim() && u.sal && u.hash);
-  if (!admin || !lista.length) return { ok: false, motivo: 'sem-admin' };
-  if (importandoUsuarios) return { ok: false, motivo: 'em-andamento' };
-  importandoUsuarios = true;
+async function sincronizarEquipeAutomaticamente() {
+  if (!precisaEquipeAutomatica() || equipeAutomaticaTentando) return false;
+  if (!supabaseClient || !navigator.onLine) { agendarEquipeAutomatica(false); return false; }
+  equipeAutomaticaTentando = true;
+  atualizarTopo();
   try {
-    /* Um só argumento jsonb, igual à assinatura no banco
-       (bebidas_bootstrap_usuarios_senha(p_payload jsonb)). */
-    const { data, error } = await supabaseClient.rpc('bebidas_bootstrap_usuarios_senha',
-      { p_payload: { usuarios: lista, admin_nome: admin.nome, admin_senha: senhaAdmin } });
-    if (error) throw error;
-    loginSenhaDisponivel = true;
-    try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
-    return { ok: true, ...(data || {}) };
-  } finally { importandoUsuarios = false; }
-}
-
-/* Foto 19:59 (24/12): Irlan Administrador local, usuários não
-   sincronizados e NENHUM botão de enviar — a flag antiga de
-   "importados" escondia o bloco de verificação. Regra agora:
-   Administrador local com usuários não confirmados sobe sozinho ao
-   entrar (com a senha que acabou de digitar) ou ao abrir
-   Configurações (confirmando a senha uma vez), e o botão
-   "Enviar usuários para o banco" fica visível na tela de usuários
-   enquanto não confirmar. */
-function precisaEnviarUsuariosParaBanco() {
-  if (tokenSenha) return false;
-  if (!(estado.usuariosLocais || []).length) return false;
-  if (sessaoLocal && sessaoLocal.papel !== 'admin') return false;
-  return !usuariosSincronizados() || !usuariosImportadosParaBanco();
-}
-let enviandoUsuariosBanco = false;
-let envioAutomaticoUsuariosEm = 0;
-async function enviarUsuariosParaBanco(senhaAdmin) {
-  if (enviandoUsuariosBanco) return false;
-  if (!supabaseClient || !navigator.onLine) {
-    toast('Sem internet agora. Conecte e toque em Enviar usuários para o banco.');
-    return false;
-  }
-  enviandoUsuariosBanco = true;
-  try {
-    const { error } = await supabaseClient.rpc('bebidas_login_usuario',
-      { p_nome: '__verificar__', p_senha: '__verificar__' });
-    if (error) throw error;
-    loginSenhaDisponivel = true;
-    let imp;
-    if (usuario) {
-      pendenteSync = true; gravarSyncLocal();
-      await sincronizar('verificar');
-      imp = await importarUsuariosLocaisParaBanco();
-    } else {
-      const admin = adminLocalParaBootstrap();
-      if (!admin) throw new Error('Não achei um Administrador ativo com senha neste aparelho.');
-      const senha = senhaAdmin || window.prompt(
-        'Confirme a senha do Administrador (' + admin.nome + ') para enviar os ' +
-        'usuários deste aparelho ao banco. Depois é só entrar com usuário e senha ' +
-        'em qualquer aparelho.');
-      if (!senha) { toast('Envio cancelado. Os usuários continuam salvos neste aparelho.'); return false; }
-      imp = await bootstrapUsuariosLocaisParaBanco(senha);
-      if (imp && imp.ok) {
-        /* Já entra pelo banco e pega o token: sincroniza na hora,
-           sem precisar logoff/login. */
-        try {
-          const { data } = await supabaseClient.rpc('bebidas_login_usuario',
-            { p_nome: admin.nome, p_senha: senha });
-          if (data && data.ok && data.token && data.usuario) {
-            guardarTokenSenha(data.token, data.usuario.id, data.empresaId || data.empresa_id);
-            sessaoLocal = { id: data.usuario.id, nome: data.usuario.nome, papel: data.usuario.papel };
-            acesso = { modo: 'senha', papel: data.usuario.papel, status: 'ativo',
-              empresaId: data.empresaId || data.empresa_id || null, empresaNome: '' };
-            guardarSessaoLocalPersistida();
-          }
-        } catch (e) { /* logoff/login resolve */ }
+    const lista = listaUsuariosParaBanco();
+    const cadastroSessao = sessaoLocal
+      ? lista.find(u => u.id === sessaoLocal.id) ||
+        lista.find(u => String(u.nome || '').trim().toLowerCase() ===
+          String(sessaoLocal.nome || '').trim().toLowerCase())
+      : null;
+    /* Sessão antiga do dono neste aparelho: sobe o cadastro mais
+       novo primeiro (autenticado), depois pega o token abaixo. */
+    if (usuario && sessaoLocal && sessaoLocal.papel === 'admin' &&
+        !usuariosImportadosParaBanco()) {
+      try { await importarUsuariosLocaisParaBanco(); } catch (e) { /* ponte/bootstrap abaixo */ }
+    }
+    for (let volta = 0; volta < 2; volta++) {
+      /* 1) Ponte da sessão legada: token sem digitar senha de novo. */
+      if (cadastroSessao) {
+        const { data, error } = await comPrazo(supabaseClient.rpc(
+          'bebidas_recuperar_sessao_local',
+          { p_payload: { nome: cadastroSessao.nome, sal: cadastroSessao.sal,
+              hash: cadastroSessao.hash } }), 9000, 'recuperar sessão');
+        if (error) throw error;
+        loginSenhaDisponivel = true;
+        if (data && data.ok) return adotarSessaoBanco(data);
+        const motivo = (data && data.motivo) || '';
+        if (motivo === 'ponte-expirada' || motivo === 'desativado') {
+          equipeAutomaticaEncerrada = true;
+          equipeAutomaticaUltimoErro = motivo;
+          atualizarTopo();
+          return false;
+        }
+        if (motivo === 'bloqueado') {
+          equipeAutomaticaTentativas = 4; // espera o bloqueio passar
+          throw new Error('bloqueado');
+        }
+        if (motivo !== 'nao-encontrado') throw new Error(motivo || 'divergente');
+        /* nao-encontrado: banco ainda sem usuários -> bootstrap. */
       }
-    }
-    if (!imp || !imp.ok) {
-      throw new Error('Não consegui enviar os usuários (' + ((imp && imp.motivo) || 'erro') +
-        '). Eles continuam salvos neste aparelho.');
-    }
-    marcarUsuariosConfirmados(assinaturaUsuariosAtual());
-    ultimoErroSync = '';
-    toast('✅ ' + (imp.importados || (estado.usuariosLocais || []).length) +
-      ' usuário(s) enviados para o banco. Em outro aparelho já entra direto com usuário e senha.');
-    if (temSincronizacao()) sincronizar('usuarios-enviados');
-    renderizarTudo();
-    return true;
-  } catch (e) {
-    if (erroMigracaoPendente(e)) {
-      loginSenhaDisponivel = false;
-      toast('Falta rodar o código atualizado uma vez no Supabase (projeto distribuidora-bebidas). (' +
-        String((e && (e.message || e.code)) || e).slice(0, 160) + ')');
-    } else if (/Bootstrap já feito|já existem usuários/i.test(String((e && e.message) || e))) {
+      /* 2) Bootstrap automático: sobe o cadastro deste aparelho. */
+      const admin = lista.find(u => u.papel === 'admin' && u.ativo !== false);
+      if (!admin) throw new Error('sem-admin');
+      const { data, error } = await comPrazo(supabaseClient.rpc(
+        'bebidas_bootstrap_usuarios_senha',
+        { p_payload: { usuarios: lista, admin_nome: admin.nome,
+            sessao_nome: cadastroSessao ? cadastroSessao.nome : '',
+            sessao_sal: cadastroSessao ? cadastroSessao.sal : '',
+            sessao_hash: cadastroSessao ? cadastroSessao.hash : '' } }),
+        9000, 'enviar usuários');
+      if (error) {
+        /* Outro aparelho subiu primeiro: volta e pega o token pela
+           ponte, sem pedir nada a ninguém. */
+        if (/Bootstrap já feito|já existem usuários/i.test(String(error.message || '')) &&
+            cadastroSessao && volta === 0) continue;
+        throw error;
+      }
       loginSenhaDisponivel = true;
+      try { localStorage.setItem(CHAVE_USUARIOS_IMPORTADOS, assinaturaUsuariosAtual()); } catch (e) {}
       marcarUsuariosConfirmados(assinaturaUsuariosAtual());
-      toast('✅ Já existem usuários no banco. Faça logoff e entre com usuário e senha.');
-    } else {
-      toast('Não consegui enviar os usuários agora: ' + ((e && e.message) || e));
+      if (sessaoLocal) return adotarSessaoBanco(data);
+      /* Tela de login: cadastro já está no banco, token descartado.
+         Não tenta de novo nesta abertura; ao entrar, o login normal
+         pega o token. */
+      equipeAutomaticaEncerrada = true;
+      atualizarTopo();
+      return true;
     }
-    renderizarTudo();
+    throw new Error('equipe-automatica');
+  } catch (e) {
+    /* Silêncio e retry: SQL novo ainda não rodado, sem internet ou
+       banco fora não travam a tela nem pedem nada à equipe. */
+    if (erroMigracaoPendente(e)) loginSenhaDisponivel = false;
+    equipeAutomaticaUltimoErro = String((e && (e.message || e.code)) || e || '');
+    equipeAutomaticaTentativas++;
+    atualizarTopo();
     return false;
-  } finally { enviandoUsuariosBanco = false; }
+  } finally {
+    equipeAutomaticaTentando = false;
+    /* Retry só depois de liberar a tentativa em andamento: agendar
+       dentro do catch era recusado pelo próprio single-flight e a
+       nova tentativa nunca acontecia. */
+    if (precisaEquipeAutomatica()) agendarEquipeAutomatica(false);
+  }
 }
 
 async function sincronizar(motivo) {
   if (!supabaseClient || !temSincronizacao()) {
-    ultimoErroSync = sessaoLocal
-      ? sessaoLocal.nome + ' entrou só neste aparelho, sem sessão de sincronização' +
-        (detalheLoginBanco ? ' (banco recusou o login: ' + detalheLoginBanco + ')' : '') +
-        '. O Administrador precisa redefinir a senha dela em Configurações ' +
-        '→ Usuários com senha e sincronizar.'
+    ultimoErroSync = precisaEquipeAutomatica()
+      ? textoEquipeAutomatica()
       : 'sem sessão de sincronização neste aparelho';
+    agendarEquipeAutomatica(false);
     atualizarTopo(); return false;
   }
   if (!tokenSenha && acesso.modo === 'sem-empresa') {
@@ -2415,7 +1840,7 @@ async function sincronizar(motivo) {
   if (sincronizandoAgora) { syncDeNovo = true; return false; }
   if (!navigator.onLine) { syncStatus = 'offline'; atualizarTopo(); return false; }
   /* Usuários deste aparelho ainda não estão no banco: força o envio
-     neste ciclo (login, volta, periódico ou Verificar). */
+     neste ciclo (login, volta ou periódico), sem botão. */
   if (!tokenSenha && usuario && (estado.usuariosLocais || []).length &&
       !usuariosImportadosParaBanco()) pendenteSync = true;
   sincronizandoAgora = true;
@@ -2494,15 +1919,15 @@ async function sincronizar(motivo) {
           !usuariosImportadosParaBanco()) {
         const imp = await importarUsuariosLocaisParaBanco();
         if (!imp.ok && imp.motivo !== 'em-andamento') {
-          throw new Error('Os usuários com senha ainda não subiram para o banco (' +
-            imp.motivo + '). Eles continuam salvos neste aparelho.');
+          throw new Error('Sincronização automática da equipe pendente (' +
+            imp.motivo + '). Tenta de novo sozinha.');
         }
       }
     }
     /* Confirma relendo a nuvem: só marca usuários como sincronizados
        se a seção gravada for exatamente a deste aparelho. */
     const assinaturaLocal = assinaturaUsuariosAtual();
-    if (gravouAgora && !tokenSenha && usuario && !usuariosSincronizados()) {
+    if (gravouAgora && ((!tokenSenha && usuario) || (tokenSenha && papelAtual() === 'admin')) && !usuariosSincronizados()) {
       const conferencia = await lerRemoto();
       const assinaturaConferida = conferencia
         ? L.assinaturaUsuariosLocais(conferencia.usuariosLocais || [],
@@ -2512,8 +1937,8 @@ async function sincronizar(motivo) {
         marcarUsuariosConfirmados(assinaturaLocal);
       } else {
         pendenteSync = true; gravarSyncLocal();
-        throw new Error('Os usuários com senha ainda não confirmaram na nuvem. ' +
-          'Eles estão salvos neste aparelho; toque em sincronizar de novo com internet.');
+        throw new Error('Sincronização automática da equipe ainda não confirmou. ' +
+          'Tenta de novo sozinha.');
       }
     } else if (assinaturaRemota !== null && assinaturaRemota === assinaturaLocal) {
       marcarUsuariosConfirmados(assinaturaLocal);
@@ -2613,6 +2038,9 @@ async function atualizarMesasAgora() {
     for (let i = 0; i < 300 && sincronizandoAgora; i++) {
       await new Promise(r => setTimeout(r, 100));
     }
+    if (!temSincronizacao() && precisaEquipeAutomatica()) {
+      await sincronizarEquipeAutomaticamente();
+    }
     const leituraAntes = ultimaLeituraMesasBalcaoEm;
     const ok = await sincronizar('manual-mesas');
     renderizarTudo();
@@ -2664,7 +2092,8 @@ function atualizarTopo() {
     /* Entrou com usuário e senha: sincroniza sozinho entre aparelhos.
        Sem internet ou sem sessão do banco, salva no aparelho e sobe
        quando der — sem aviso de ativação nem botão manual. */
-    const syncTexto = !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
+    const syncTexto = precisaEquipeAutomatica() ? textoEquipeAutomatica()
+      : !navigator.onLine || syncStatus === 'offline' ? '📴 Sem internet · salvo no aparelho'
       : syncStatus === 'sincronizando' || pendenteSync ? '☁️ Salvando…'
       : syncStatus === 'erro' ? '⚠️ Não sincronizou · salvo no aparelho'
       : temSincronizacao() ? '✅ Sincronizado' + horaSync
@@ -4475,11 +3904,8 @@ async function salvarUsuariosEConfirmar(mensagemOk) {
   salvar(false);
   renderizarTudo();
   if (!temSincronizacao()) {
-    toast('⚠️ Salvo só neste aparelho. Entre com usuário e senha com internet para valer em todos os aparelhos.');
-    return false;
-  }
-  if (!tokenSenha && acesso.modo === 'sem-empresa') {
-    toast('⚠️ Salvo só neste aparelho por enquanto. Assim que a sincronização automática estiver liberada no banco, vale em todos os aparelhos.');
+    agendarEquipeAutomatica(true);
+    toast('☁️ Salvo. A equipe sincroniza automaticamente, ninguém precisa fazer nada.');
     return false;
   }
   pendenteSync = true; gravarSyncLocal();
@@ -4489,7 +3915,7 @@ async function salvarUsuariosEConfirmar(mensagemOk) {
   await sincronizar('usuarios');
   renderizarTudo();
   if (usuariosSincronizados()) { toast(mensagemOk + ' Sincronizado no celular e no PC. ✅'); return true; }
-  toast('⚠️ Salvo neste aparelho, mas ainda não confirmou na nuvem. Confira a internet; ele sincroniza sozinho.');
+  toast('☁️ Salvo. A sincronização automática confirma sozinha em instantes.');
   return false;
 }
 function htmlUsuariosLocais() {
@@ -4513,10 +3939,9 @@ function htmlUsuariosLocais() {
     </div>
     <p class="muted" id="localPapelDescricao"></p>
     <button class="btn verdeBtn bloco" id="cadastrarLocal">➕ Cadastrar usuário com senha</button>
-    ${lista.length && precisaEnviarUsuariosParaBanco() ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
-      ⚠️ <strong>Usuários ainda não sincronizados:</strong> eles estão salvos neste aparelho, mas a nuvem
-      ainda não confirmou.</p>
-      <button class="btn verdeBtn bloco" id="enviarUsuariosBanco" style="margin-top:8px">📤 Enviar usuários para o banco</button>` : ''}
+    ${lista.length && precisaEquipeAutomatica() ? `<p class="muted" id="statusEquipeAutomatica" style="margin-top:10px">
+      ☁️ <strong>Sincronizando equipe automaticamente…</strong> Ninguém precisa fazer nada:
+      o cadastro sobe sozinho e a entrada em qualquer aparelho passa a valer com usuário e senha.</p>` : ''}
     ${lista.some(u => L.usuarioLocalPrecisaRedefinir(u)) ? `<p class="muted" style="margin-top:10px;color:#ffb3b3">
       ⚠️ Tem usuário com senha em formato antigo/incompatível (marcado abaixo). Toque em
       <strong>Redefinir senha</strong> nele uma vez e a pessoa entra normalmente.</p>` : ''}
@@ -4539,11 +3964,6 @@ function htmlUsuariosLocais() {
   </div>`;
 }
 function ligarUsuariosLocais() {
-  const enviarUsuarios = document.getElementById('enviarUsuariosBanco');
-  if (enviarUsuarios) enviarUsuarios.onclick = async () => {
-    enviarUsuarios.disabled = true; enviarUsuarios.textContent = 'Enviando…';
-    await enviarUsuariosParaBanco();
-  };
   const papelSel = document.getElementById('localPapel');
   const papelDescricao = document.getElementById('localPapelDescricao');
   if (papelSel && papelDescricao) {
@@ -4823,7 +4243,7 @@ function atualizarGate() {
             ? 'Seu usuário está desativado. Fale com o administrador.'
             : resultado.motivo === 'nao-encontrado'
             ? (loginSenhaDisponivel === false
-              ? 'Usuário não encontrado neste aparelho. Confira o nome; em aparelho novo, o Administrador precisa liberar a sincronização automática uma vez no banco (Configurações).'
+              ? 'Usuário não encontrado neste aparelho. Confira o nome e tente de novo.'
               : 'Usuário ou senha não conferem. Confira e tente de novo.')
             : resultado.motivo === 'redefinir'
             ? 'A senha deste usuário precisa ser redefinida pelo administrador em Configurações (Redefinir senha).'
@@ -4834,18 +4254,12 @@ function atualizarGate() {
         }
         sessaoLocal = { id: resultado.usuario.id, nome: resultado.usuario.nome, papel: resultado.usuario.papel };
         if (tokenSenha && tokenSenha.usuarioId !== sessaoLocal.id) guardarTokenSenha(null);
-        /* Entrou pelo cadastro do aparelho, sem token do banco: mesas e
-           balcão NÃO sincronizam. Avisa na hora, nunca em silêncio. */
-        if (!tokenSenha && !usuario) {
-          ultimoErroSync = sessaoLocal.nome + ' entrou só neste aparelho, sem sessão ' +
-            'de sincronização' +
-            (detalheLoginBanco ? ' (banco recusou o login: ' + detalheLoginBanco + ')' : '') +
-            '. Repetir logoff não resolve: o Administrador precisa entrar com o ' +
-            'usuário dele, redefinir a senha de ' + sessaoLocal.nome +
-            ' em Configurações → Usuários com senha e esperar sincronizar; ' +
-            'depois ' + sessaoLocal.nome + ' entra com a senha nova.';
-          setTimeout(() => toast('⚠️ ' + ultimoErroSync), 600);
-        }
+        /* Entrou pelo cadastro do aparelho, sem token do banco: a
+           equipe automática pega o token sozinha em segundo plano
+           (ponte da sessão legada ou bootstrap), sem logoff/login e
+           sem pedir nada a ninguém. */
+        equipeAutomaticaEncerrada = false;
+        agendarEquipeAutomatica(true);
       }
       mostrarErroGate('');
       gateUsuarioPrefill = '';
@@ -4855,14 +4269,7 @@ function atualizarGate() {
       renderizarTudo();
       toast('👋 Olá, ' + sessaoLocal.nome + '! Acesso: ' + L.nomePapel(sessaoLocal.papel) + '.');
       if (temSincronizacao()) sincronizar('login');
-      /* Administrador entrou pelo cadastro local e os usuários ainda
-         não estão no banco: sobe agora com a senha que ele acabou de
-         digitar, sem pedir de novo nem mandar procurar botão. */
-      if (!entrouPeloBanco && sessaoLocal.papel === 'admin' &&
-          precisaEnviarUsuariosParaBanco()) {
-        envioAutomaticoUsuariosEm = Date.now();
-        setTimeout(() => enviarUsuariosParaBanco(senha), 400);
-      }
+      else agendarEquipeAutomatica(true);
     } catch (e) {
       mostrarErroGate('Não consegui entrar agora: ' + ((e && e.message) || e) +
         ' Toque em Entrar de novo; se continuar, me mostre esta mensagem.');
@@ -5026,18 +4433,8 @@ function htmlUsuarios() {
 }
 
 function ligarUsuarios() {
-  const copiarMigracao = document.getElementById('copiarMigracaoSenha');
-  if (copiarMigracao) copiarMigracao.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(SQL_MIGRACAO_SENHA);
-      toast('📋 Código copiado. Cole no SQL Editor do projeto distribuidora-bebidas e toque em Run.');
-    } catch (e) { toast('Não consegui copiar. Selecione o código na tela e copie.'); }
-  };
-  const verificarMigracao = document.getElementById('verificarMigracaoSenha');
-  if (verificarMigracao) verificarMigracao.onclick = async () => {
-    verificarMigracao.disabled = true; verificarMigracao.textContent = 'Verificando…';
-    await enviarUsuariosParaBanco();
-  };
+  /* Sem botão de enviar/verificar: a equipe sincroniza sozinha. */
+  agendarEquipeAutomatica(false);
 }
 
 /* ---------------- Configurações ---------------- */
@@ -5083,26 +4480,11 @@ function renderConfig() {
              ? '✅ Sincronizado' + (ultimaSyncEm ? ' às ' + horaDe(ultimaSyncEm) : '') + '.'
              : !navigator.onLine ? '📴 Sem internet: salvo neste aparelho, sincroniza quando voltar.'
              : '☁️ Salvando…'}</p>`
-        : loginSenhaDisponivel === false || precisaEnviarUsuariosParaBanco()
-        ? `<p class="alertaEstoqueFaixa">⚠️ <strong>${loginSenhaDisponivel === false
-             ? 'Falta 1 passo único no banco'
-             : 'Enviar os usuários deste aparelho para o banco'}</strong> para a
-           sincronização automática valer em aparelho novo. Toque em <strong>verificar</strong>:
-           os usuários cadastrados aqui sobem para o banco, sem apagar ninguém. Se ele pedir o
-           código, copie, rode uma vez no Supabase e volte em verificar. Enquanto isso, o sistema
-           continua funcionando como estava neste aparelho, sem perder nada.</p>
-           <ol class="passosEquipe">
-             <li>Toque em <strong>Copiar código</strong> abaixo.</li>
-             <li>Abra o Supabase, projeto <strong>distribuidora-bebidas</strong> (o separado do CRM).</li>
-             <li>Menu <strong>SQL Editor → New query</strong>, cole o código e toque em <strong>Run</strong>.</li>
-             <li>Volte aqui e toque em <strong>Já rodei, verificar</strong> (isso também envia os usuários deste aparelho). Depois é só entrar com
-             usuário e senha em qualquer aparelho.</li>
-           </ol>
-           <div class="linha-flex">
-             <button class="btn primario cresce" id="copiarMigracaoSenha">📋 Copiar código</button>
-             <button class="btn verdeBtn cresce" id="verificarMigracaoSenha">✅ Já rodei, verificar</button>
-           </div>
-           <textarea class="sql" id="sqlMigracaoTexto" readonly style="margin-top:10px">${esc(SQL_MIGRACAO_SENHA)}</textarea>`
+        : precisaEquipeAutomatica()
+        ? `<p id="statusEquipeAutomatica">☁️ <strong>Sincronizando equipe automaticamente…</strong></p>
+           <p class="muted">Ninguém precisa fazer nada: o cadastro deste aparelho sobe sozinho
+           para o banco e cada pessoa passa a entrar em qualquer aparelho só com usuário e senha.
+           Se a internet ou o banco falharem agora, o sistema tenta de novo sozinho.</p>`
         : `<p class="muted">Ao entrar com usuário e senha, este aparelho sincroniza sozinho.
            Sem internet, salva no aparelho e sobe quando a internet voltar.</p>`}
     </div>` : ''}
@@ -5211,14 +4593,7 @@ function renderConfig() {
 
   ligarUsuariosLocais();
   ligarUsuarios();
-  /* Abrir Configurações como Administrador local com usuários não
-     confirmados: envia sozinho, confirmando a senha uma vez. */
-  if (precisaEnviarUsuariosParaBanco() &&
-      document.getElementById('tela-config').classList.contains('ativa') &&
-      Date.now() - envioAutomaticoUsuariosEm > 60000) {
-    envioAutomaticoUsuariosEm = Date.now();
-    setTimeout(() => { if (precisaEnviarUsuariosParaBanco()) enviarUsuariosParaBanco(); }, 400);
-  }
+  agendarEquipeAutomatica(false);
   const btnTrocarConfig = document.getElementById('trocarUsuarioConfig');
   if (btnTrocarConfig) btnTrocarConfig.onclick = fazerLogoff;
   const btnTrocarMinhaSenha = document.getElementById('trocarMinhaSenha');

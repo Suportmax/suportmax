@@ -25,9 +25,18 @@
 -- travavam a conversao uuid->text: TODAS as FKs de qualquer tabela
 -- bebidas_* (conrelid ou confrelid) caem ANTES de converter,
 -- empresa_id/id/usuario_id viram text e FK nao e recriada.
--- Bootstrap: só com tabela de usuários vazia, uma única empresa no
--- state, Administrador ativo na lista e senha dele conferindo; fecha
--- para sempre depois do primeiro cadastro.
+-- Bootstrap automático (25/12/2026, pedido do Cláudio: a equipe não
+-- faz nada): só com tabela de usuários vazia, uma única empresa no
+-- state e Administrador ativo na lista que o aparelho já tem; sem
+-- botão e sem pedir senha de novo. Fecha para sempre depois do
+-- primeiro cadastro e devolve token de sessão para o aparelho já
+-- sincronizar sem logoff/login.
+-- Ponte de migração da sessão local legada (ex.: Emily já logada só
+-- no aparelho): bebidas_recuperar_sessao_local confere nome+sal+hash
+-- do cadastro local contra o banco e devolve token sem digitar a
+-- senha de novo. PONTE TEMPORÁRIA: vale só até 2027-01-15
+-- (America/Bahia); depois disso, entrada só com usuário e senha no
+-- login normal. Erros da ponte contam no mesmo rate limit do login.
 -- pgcrypto fica em "extensions": função com digest() usa
 -- search_path = public, extensions.
 -- Erro real seguinte: relation public.bebidas_estado does not exist
@@ -114,6 +123,7 @@ begin
                'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
                'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
                'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario',
+               'bebidas_recuperar_sessao_local','bebidas_emitir_token_senha',
                'bebidas_senha_confere')
   loop
     execute 'drop function if exists ' || f.assinatura || ' cascade';
@@ -383,7 +393,8 @@ begin
                'bebidas_usuario_do_token','bebidas_ler_estado_token',
                'bebidas_gravar_estado_token','bebidas_trocar_minha_senha',
                'bebidas_sair_usuario','bebidas_importar_usuarios_senha',
-               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario')
+               'bebidas_bootstrap_usuarios_senha','bebidas_login_usuario',
+               'bebidas_recuperar_sessao_local','bebidas_emitir_token_senha')
   loop
     execute 'drop function if exists ' || f.assinatura || ' cascade';
   end loop;
@@ -440,6 +451,30 @@ returns boolean language sql immutable set search_path = public, extensions as $
       = lower(trim(coalesce(p_hash, ''))));
 $$;
 
+-- Emite token de sessão (30 dias, só o hash fica no banco). Uso
+-- interno: login, bootstrap automático e ponte de migração. Sem
+-- grant para anon/authenticated: só as funções security definer
+-- abaixo chamam, depois de conferir quem está entrando.
+create or replace function public.bebidas_emitir_token_senha(p_usuario_id text)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare u public.bebidas_usuarios_senha; v_token text;
+begin
+  select * into u from public.bebidas_usuarios_senha
+    where id::text = p_usuario_id and coalesce(ativo, true);
+  if u is null then return null; end if;
+  delete from public.bebidas_sessoes_senha where expira_em <= now();
+  v_token := encode(gen_random_bytes(32), 'hex');
+  insert into public.bebidas_sessoes_senha
+    (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
+  values (public.bebidas_uuid_seguro(u.empresa_id::text)::text,
+          public.bebidas_uuid_seguro(u.id::text)::text,
+          encode(digest(v_token, 'sha256'), 'hex'),
+          now() + interval '30 days', now());
+  return v_token;
+end;
+$$;
+
 -- Login usuário + senha (assinatura que o app chama). Remove a variante
 -- antiga (p_empresa_id, p_login, p_senha) que fazia o app cair no local.
 drop function if exists public.bebidas_login_usuario(text, text, text);
@@ -466,7 +501,7 @@ begin
     order by ativo desc, atualizado_em desc limit 1;
   if u is null then
     return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado',
-      'erro', 'Usuário não está no banco. O Administrador precisa enviar o cadastro (Verificar).');
+      'erro', 'Usuário ainda não está no banco. A sincronização automática tenta de novo sozinha.');
   end if;
   if not public.bebidas_senha_confere(u.senha_sal, u.senha_hash, p_senha) then
     insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
@@ -488,14 +523,7 @@ begin
     return jsonb_build_object('ok', false, 'motivo', 'desativado');
   end if;
   delete from public.bebidas_login_tentativas where nome_norm = v_norm;
-  delete from public.bebidas_sessoes_senha where expira_em <= now();
-  v_token := encode(gen_random_bytes(32), 'hex');
-  insert into public.bebidas_sessoes_senha
-    (empresa_id, usuario_id, token_hash, expira_em, ultimo_uso_em)
-  values (public.bebidas_uuid_seguro(u.empresa_id::text)::text,
-          public.bebidas_uuid_seguro(u.id::text)::text,
-          encode(digest(v_token, 'sha256'), 'hex'),
-          now() + interval '30 days', now());
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
   return jsonb_build_object('ok', true, 'token', v_token,
     'empresaId', u.empresa_id, 'empresaNome', '',
     'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
@@ -749,8 +777,13 @@ begin
 end;
 $$;
 
--- Bootstrap único: tabela vazia + uma empresa no state + senha do
--- Administrador conferindo. Fecha para sempre após o 1º cadastro.
+-- Bootstrap automático único (25/12/2026): tabela vazia + uma
+-- empresa no state + Administrador ativo na lista do aparelho.
+-- Sem botão, sem prompt e sem senha de novo: o app chama sozinho ao
+-- abrir/entrar/reconectar. Fecha para sempre após o 1º cadastro.
+-- Devolve token de sessão de quem já está logado no aparelho
+-- (sessao_nome/sal/hash conferindo com a lista enviada) ou do
+-- Administrador, para sincronizar na hora sem logoff/login.
 drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb, text, text);
 drop function if exists public.bebidas_bootstrap_usuarios_senha(jsonb);
 create or replace function public.bebidas_bootstrap_usuarios_senha(p_payload jsonb)
@@ -759,9 +792,12 @@ set search_path = public, extensions as $$
 declare
   p_usuarios jsonb := p_payload -> 'usuarios';
   p_admin_nome text := p_payload ->> 'admin_nome';
-  p_admin_senha text := p_payload ->> 'admin_senha';
+  p_sessao_nome text := p_payload ->> 'sessao_nome';
+  p_sessao_sal text := p_payload ->> 'sessao_sal';
+  p_sessao_hash text := p_payload ->> 'sessao_hash';
   v_empresa uuid; v_empresas integer; item jsonb; validos jsonb;
   admin_item jsonb; atuais jsonb; mesclados jsonb; importados integer := 0;
+  u public.bebidas_usuarios_senha; v_token text;
 begin
   perform pg_advisory_xact_lock(hashtext('bebidas_bootstrap_usuarios_senha'));
   if exists (select 1 from public.bebidas_usuarios_senha) then
@@ -793,15 +829,15 @@ begin
     raise exception 'Lista de usuários inválida: nome repetido.';
   end if;
   select u into admin_item from jsonb_array_elements(validos) u
-  where public.bebidas_nome_norm(u->>'nome') = public.bebidas_nome_norm(p_admin_nome)
-    and u->>'papel' = 'admin' and coalesce((u->>'ativo')::boolean, true)
+  where u->>'papel' = 'admin' and coalesce((u->>'ativo')::boolean, true)
+    and (coalesce(trim(p_admin_nome), '') = ''
+         or public.bebidas_nome_norm(u->>'nome')
+            = public.bebidas_nome_norm(p_admin_nome))
+  order by case when public.bebidas_nome_norm(u->>'nome')
+                  = public.bebidas_nome_norm(p_admin_nome) then 0 else 1 end
   limit 1;
   if admin_item is null then
-    raise exception 'A lista precisa ter o Administrador ativo que está enviando.';
-  end if;
-  if not public.bebidas_senha_confere(
-       admin_item->>'sal', admin_item->>'hash', p_admin_senha) then
-    raise exception 'Senha do Administrador não confere.';
+    raise exception 'A lista precisa ter um Administrador ativo.';
   end if;
   for item in select * from jsonb_array_elements(validos) loop
     insert into public.bebidas_usuarios_senha
@@ -827,8 +863,92 @@ begin
         dados = jsonb_set(coalesce(nullif(data, '{}'::jsonb), nullif(state, '{}'::jsonb), nullif(dados, '{}'::jsonb), '{}'::jsonb), '{usuariosLocais}', mesclados),
         updated_at = now(), atualizado_em = now()
     where empresa_id::text = v_empresa::text;
+  -- Token para quem já está logado neste aparelho (sessão local
+  -- legada), conferindo sal/hash contra a lista que acabou de subir;
+  -- sem sessão no aparelho, token do Administrador (o app descarta
+  -- se ninguém estiver logado: nada entra sozinho na tela de login).
+  select * into u from public.bebidas_usuarios_senha
+    where empresa_id::text = v_empresa::text
+      and nome_norm = public.bebidas_nome_norm(p_sessao_nome)
+      and trim(senha_sal) = trim(coalesce(p_sessao_sal, ''))
+      and lower(trim(senha_hash)) = lower(trim(coalesce(p_sessao_hash, '')))
+      and coalesce(ativo, true)
+    limit 1;
+  if u is null then
+    select * into u from public.bebidas_usuarios_senha
+      where empresa_id::text = v_empresa::text
+        and nome_norm = public.bebidas_nome_norm(admin_item->>'nome')
+      limit 1;
+  end if;
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
   return jsonb_build_object('ok', true, 'bootstrap', true,
-    'importados', importados, 'total', importados);
+    'importados', importados, 'total', importados,
+    'token', v_token, 'empresaId', u.empresa_id, 'empresaNome', '',
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
+end;
+$$;
+
+-- Ponte de migração da sessão local legada (25/12/2026): quem já
+-- estava logado só no aparelho (ex.: Emily Caixa) recupera o token
+-- conferindo nome+sal+hash do cadastro local contra o banco, sem
+-- digitar a senha de novo e sem logoff/login. TEMPORÁRIA: só até
+-- 2027-01-15 America/Bahia (= 2027-01-16 03:00 UTC). Depois disso
+-- responde 'ponte-expirada' e a entrada volta a ser só o login
+-- normal com usuário e senha. Falha conta no rate limit do login
+-- (5 erros bloqueiam o nome por 5 minutos), igual ao login.
+drop function if exists public.bebidas_recuperar_sessao_local(jsonb);
+create or replace function public.bebidas_recuperar_sessao_local(p_payload jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_norm text := public.bebidas_nome_norm(p_payload ->> 'nome');
+  v_sal text := trim(coalesce(p_payload ->> 'sal', ''));
+  v_hash text := lower(trim(coalesce(p_payload ->> 'hash', '')));
+  u public.bebidas_usuarios_senha;
+  t public.bebidas_login_tentativas;
+  v_token text;
+begin
+  if now() >= timestamptz '2027-01-16 03:00:00+00' then
+    return jsonb_build_object('ok', false, 'motivo', 'ponte-expirada');
+  end if;
+  if v_norm = '' or v_sal = '' or v_hash = '' then
+    return jsonb_build_object('ok', false, 'motivo', 'formato');
+  end if;
+  select * into t from public.bebidas_login_tentativas where nome_norm = v_norm;
+  if t is not null and t.bloqueado_ate is not null and t.bloqueado_ate > now() then
+    return jsonb_build_object('ok', false, 'motivo', 'bloqueado',
+      'minutos', greatest(1, ceil(extract(epoch from (t.bloqueado_ate - now())) / 60)::int));
+  end if;
+  select * into u from public.bebidas_usuarios_senha
+    where nome_norm = v_norm or public.bebidas_nome_norm(nome) = v_norm
+    order by ativo desc, atualizado_em desc limit 1;
+  if u is null then
+    return jsonb_build_object('ok', false, 'motivo', 'nao-encontrado');
+  end if;
+  if trim(coalesce(u.senha_sal, '')) <> v_sal
+     or lower(trim(coalesce(u.senha_hash, ''))) <> v_hash then
+    insert into public.bebidas_login_tentativas (nome_norm, falhas, bloqueado_ate, atualizado_em)
+    values (v_norm, 1, null, now())
+    on conflict (nome_norm) do update
+      set falhas = case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                          and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                        then 1 else public.bebidas_login_tentativas.falhas + 1 end,
+          bloqueado_ate = case
+            when (case when public.bebidas_login_tentativas.bloqueado_ate is not null
+                        and public.bebidas_login_tentativas.bloqueado_ate <= now()
+                       then 1 else public.bebidas_login_tentativas.falhas + 1 end) >= 5
+            then now() + interval '5 minutes' else null end,
+          atualizado_em = now();
+    return jsonb_build_object('ok', false, 'motivo', 'divergente');
+  end if;
+  if not coalesce(u.ativo, true) then
+    return jsonb_build_object('ok', false, 'motivo', 'desativado');
+  end if;
+  delete from public.bebidas_login_tentativas where nome_norm = v_norm;
+  v_token := public.bebidas_emitir_token_senha(u.id::text);
+  return jsonb_build_object('ok', true, 'recuperada', true,
+    'token', v_token, 'empresaId', u.empresa_id, 'empresaNome', '',
+    'usuario', jsonb_build_object('id', u.id, 'nome', u.nome, 'papel', u.papel));
 end;
 $$;
 
@@ -845,6 +965,8 @@ revoke all on function public.bebidas_trocar_minha_senha(text, text, text, text)
 revoke all on function public.bebidas_sair_usuario(text) from public;
 revoke all on function public.bebidas_importar_usuarios_senha(jsonb) from public, anon;
 revoke all on function public.bebidas_bootstrap_usuarios_senha(jsonb) from public;
+revoke all on function public.bebidas_recuperar_sessao_local(jsonb) from public;
+revoke all on function public.bebidas_emitir_token_senha(text) from public, anon, authenticated;
 grant execute on function public.bebidas_login_usuario(text, text) to anon, authenticated;
 grant execute on function public.bebidas_ler_estado_token(text) to anon, authenticated;
 grant execute on function public.bebidas_gravar_estado_token(text, jsonb) to anon, authenticated;
@@ -852,5 +974,6 @@ grant execute on function public.bebidas_trocar_minha_senha(text, text, text, te
 grant execute on function public.bebidas_sair_usuario(text) to anon, authenticated;
 grant execute on function public.bebidas_importar_usuarios_senha(jsonb) to authenticated;
 grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb) to anon, authenticated;
+grant execute on function public.bebidas_recuperar_sessao_local(jsonb) to anon, authenticated;
 
 notify pgrst, 'reload schema';

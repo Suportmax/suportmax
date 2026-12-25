@@ -203,9 +203,9 @@ teste('usuarios com senha sincronizam com confirmacao, sem falha silenciosa (fot
   assert.ok(app.includes('assinaturaConferida === assinaturaLocal'),
     'sincronizar relê a nuvem e confere a secao de usuarios');
   assert.ok(app.includes('CHAVE_USUARIOS_CONFIRMADOS'), 'assinatura confirmada guardada no aparelho');
-  assert.ok(app.includes('Usuários ainda não sincronizados'), 'aviso visivel em Configuracoes');
+  assert.ok(app.includes('Sincronizando equipe automaticamente'), 'status automatico visivel em Configuracoes');
   assert.ok(!app.includes('Sincronizar usuários agora'), 'sem botão manual de sincronizar usuários');
-  assert.ok(app.includes('Salvo só neste aparelho'), 'sem sessao do dono avisa na hora');
+  assert.ok(app.includes('A equipe sincroniza automaticamente, ninguém precisa fazer nada'), 'sem token, pendencia automatica sem passo manual');
   assert.ok(app.includes('Usuário não encontrado neste aparelho'),
     'login distingue nao sincronizado de senha errada');
   assert.ok(app.includes('Redefinir senha') && app.includes('usuarioLocalPrecisaRedefinir'),
@@ -308,13 +308,13 @@ teste('pgcrypto em extensions e importacao de usuarios pelo Administrador (24/12
   assert.ok(app.includes("rpc('bebidas_importar_usuarios_senha'"),
     'app chama a importacao');
   assert.ok(app.includes('importarUsuariosLocaisParaBanco()') &&
-    app.includes("sincronizar('verificar')"),
-    'Verificar sobe estado e usuarios deste aparelho');
+    app.includes('sincronizarEquipeAutomaticamente'),
+    'equipe automatica sobe usuarios deste aparelho sem botao');
   assert.ok(app.includes('usuariosImportadosParaBanco'),
     'sincronizar forca envio enquanto usuarios nao estao no banco');
 });
 
-teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
+teste('bootstrap automatico sem senha de novo, so com banco vazio (25/12)', () => {
   const app = ler('app.js');
   const mig = ler('migracao-login-usuario-senha.sql');
   const sup = ler('supabase.sql');
@@ -325,8 +325,14 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
       'bootstrap recusa se ja existe usuario');
     assert.ok(sql.includes('Bootstrap já feito'), 'bootstrap fechado depois do primeiro cadastro');
     assert.ok(sql.includes('v_empresas <> 1'), 'bootstrap so com uma unica empresa');
-    assert.ok(sql.includes('bebidas_senha_confere(\n       admin_item'),
-      'bootstrap confere senha do admin contra sal/hash enviado');
+    assert.ok(!sql.includes('p_admin_senha'),
+      'bootstrap automatico nao pede senha do admin de novo');
+    assert.ok(sql.includes('bebidas_recuperar_sessao_local'),
+      'ponte da sessao legada no SQL');
+    assert.ok(sql.includes("timestamptz '2027-01-16 03:00:00+00'"),
+      'ponte temporaria ate 2027-01-15 America/Bahia');
+    assert.ok(sql.includes('bebidas_emitir_token_senha'),
+      'bootstrap/ponte devolvem token de sessao');
     assert.ok(sql.includes(
       'grant execute on function public.bebidas_bootstrap_usuarios_senha(jsonb) to anon'),
       'bootstrap chamavel sem sessao antiga');
@@ -337,13 +343,17 @@ teste('bootstrap unico sem sessao antiga, so com banco vazio (24/12)', () => {
   const emb = app.slice(app.indexOf('const SQL_MIGRACAO_SENHA = `') + 28,
     app.indexOf('`;', app.indexOf('const SQL_MIGRACAO_SENHA = `')));
   assert.equal(emb.trim(), mig.trim(), 'SQL embutido identico ao arquivo da migracao');
-  assert.ok(app.includes("rpc('bebidas_bootstrap_usuarios_senha'"), 'app chama o bootstrap');
-  assert.ok(app.includes('bootstrapUsuariosLocaisParaBanco(senhaAdmin)'),
-    'Verificar sem sessao antiga usa o bootstrap');
-  assert.ok(app.includes('Confirme a senha do Administrador'),
-    'bootstrap pede a senha do Administrador');
-  assert.ok(app.includes('p_payload: { usuarios: lista, admin_nome: admin.nome, admin_senha: senhaAdmin }'),
-    'app chama bootstrap com um so argumento jsonb, igual ao banco');
+  assert.ok(app.includes("'bebidas_bootstrap_usuarios_senha'"), 'app chama o bootstrap');
+  assert.ok(app.includes('sincronizarEquipeAutomaticamente'),
+    'bootstrap automatico ao abrir/entrar/reconectar');
+  assert.ok(!app.includes('Confirme a senha do Administrador'),
+    'sem prompt de senha do Administrador');
+  assert.ok(!app.includes('window.prompt'), 'sem prompt nenhum no envio da equipe');
+  assert.ok(app.includes('sessao_nome: cadastroSessao ? cadastroSessao.nome'),
+    'bootstrap devolve token de quem ja esta logado no aparelho');
+  assert.ok(app.includes("rpc(\n          'bebidas_recuperar_sessao_local'") ||
+    app.includes('bebidas_recuperar_sessao_local'),
+    'sessao legada de qualquer papel recupera token sozinha');
   for (const sql of [mig, sup]) {
     assert.ok(sql.includes('bebidas_bootstrap_usuarios_senha(p_payload jsonb)'),
       'bootstrap no SQL com assinatura unica (jsonb)');
@@ -373,8 +383,8 @@ teste('sincronizacao rapida entre aparelhos (24/12)', () => {
   assert.ok(app.includes("sincronizar('aviso')"), 'quem recebe o aviso sincroniza');
   assert.ok(app.includes('guardarTokenSenha(data.token, data.usuario.id, data.empresaId)'),
     'token guarda a empresa para assinar o aviso ao reabrir');
-  assert.ok(app.includes('if (gravouAgora && !tokenSenha && usuario && !usuariosSincronizados())'),
-    'confirmacao de usuarios so do dono por e-mail, nao trava mesas/balcao do Caixa');
+  assert.ok(app.includes("tokenSenha && papelAtual() === 'admin'"),
+    'confirmacao de usuarios do admin com token, nao trava mesas/balcao do Caixa');
 });
 
 teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
@@ -399,8 +409,8 @@ teste('botao Atualizar mesas ao lado de Trocar senha (24/12)', () => {
   assert.ok(app.includes('ultimoErroSync') &&
     app.includes("toast('⚠️ Não deu para atualizar agora: '"),
     'toast mostra o erro real pra proxima foto diagnosticar');
-  assert.ok(app.includes('entrou só neste aparelho, sem sessão'),
-    'sessao local sem token avisa na hora, nunca falha em silencio');
+  assert.ok(app.includes('textoEquipeAutomatica()'),
+    'sessao local sem token sincroniza sozinha, status discreto');
   assert.ok(css.includes('.faixaBotoes.tresBotoes'),
     'tres botoes do topo cabem no celular sem empurrar a tela');
 });
@@ -456,15 +466,15 @@ teste('aviso de atualizacao nao repete na mesma versao (24/12 noite)', () => {
     'atualizacao obrigatoria de verdade continua bloqueando');
 });
 
-teste('login da Emily recusado no banco mostra erro real (24/12 noite)', () => {
+teste('login da Emily sem token sincroniza sozinho, sem logoff (25/12)', () => {
   const app = ler('app.js');
   const sql = ler('migracao-login-usuario-senha.sql');
   // Foto/relato: logoff+login nao resolveu, caiu no fallback local.
-  assert.ok(app.includes('detalheLoginBanco') &&
-    app.includes('banco recusou o login: '),
-    'fallback local mostra o motivo real do banco, nao manda repetir logoff');
-  assert.ok(app.includes('Repetir logoff não resolve'),
-    'aviso forte com o passo do Administrador redefinir a senha');
+  assert.ok(app.includes('detalheLoginBanco'),
+    'motivo real do banco fica guardado para diagnostico');
+  assert.ok(!app.includes('Repetir logoff não resolve') &&
+    app.includes('equipeAutomaticaEncerrada = false'),
+    'fallback local agenda a equipe automatica, sem passo manual');
   assert.ok(app.includes('bruto.access_token') && app.includes('bruto.empresa_id'),
     'aceita formato antigo da funcao no banco e pega o token');
   assert.ok(sql.includes("public.bebidas_nome_norm(nome) = v_norm"),
@@ -576,19 +586,33 @@ teste('migracao sem bebidas_estado: empresa_state data/state/dados (24/12 noite)
     'gravacao espelha data, state e dados');
 });
 
-teste('botao enviar usuarios visivel e envio automatico admin local (foto 19:59)', () => {
+teste('equipe automatica sem botao nem prompt, retry silencioso (25/12)', () => {
   const app = ler('app.js');
-  assert.ok(app.includes('id="enviarUsuariosBanco"') &&
-    app.includes('📤 Enviar usuários para o banco') &&
-    app.includes('lista.length && precisaEnviarUsuariosParaBanco()'),
-    'botao visivel se nao sincronizado OU nao importado pro banco');
-  assert.ok(app.includes('function precisaEnviarUsuariosParaBanco()') &&
-    app.includes('!usuariosSincronizados() || !usuariosImportadosParaBanco()'),
-    'flag antiga de importados nao esconde o envio');
-  assert.ok(app.includes('precisaEnviarUsuariosParaBanco()') &&
-    app.includes('enviarUsuariosParaBanco(senha)'),
-    'admin local sobe sozinho ao entrar, com a senha digitada');
-  assert.ok(app.includes("classList.contains('ativa')") &&
-    app.includes('envioAutomaticoUsuariosEm'),
-    'abrir Config envia sozinho uma vez, sem loop de prompt');
+  assert.ok(!app.includes('id="enviarUsuariosBanco"') &&
+    !app.includes('📤 Enviar usuários para o banco') &&
+    !app.includes('enviarUsuariosParaBanco') &&
+    !app.includes('precisaEnviarUsuariosParaBanco'),
+    'botao Enviar usuarios removido de vez');
+  assert.ok(!app.includes('Já rodei, verificar') && !app.includes('copiarMigracaoSenha'),
+    'sem passo manual de verificar/copiar codigo na tela');
+  assert.ok(app.includes('function precisaEquipeAutomatica()') &&
+    app.includes('listaUsuariosParaBanco().length > 0'),
+    'so tenta se este aparelho tem o cadastro local');
+  assert.ok(app.includes('Sincronizando equipe automaticamente'),
+    'status discreto em vez de aviso mandando redefinir senha');
+  assert.ok(!app.includes('precisa redefinir a senha dela'),
+    'sem aviso jogando o passo para o Administrador/equipe');
+  assert.ok(app.includes('const esperas = [2000, 5000, 15000, 30000, 60000]'),
+    'retry automatico com espera crescente ate 60s');
+  assert.ok(app.includes('agendarEquipeAutomatica(true)') &&
+    app.includes("window.addEventListener('online'"),
+    'tenta ao abrir, entrar, voltar e reconectar');
+  assert.ok(app.includes('equipeAutomaticaEncerrada = true') &&
+    app.includes('ponte-expirada'),
+    'ponte expirada nao entra em loop');
+  const sql = ler('migracao-login-usuario-senha.sql');
+  assert.ok(sql.includes('grant execute on function public.bebidas_recuperar_sessao_local(jsonb) to anon'),
+    'ponte chamavel sem sessao antiga');
+  assert.ok(sql.includes('revoke all on function public.bebidas_emitir_token_senha(text) from public, anon, authenticated'),
+    'emissor de token fechado, so funcoes internas');
 });
