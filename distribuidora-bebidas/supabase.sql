@@ -1051,6 +1051,7 @@ revoke all on table public.bebidas_usuarios_senha from public, anon, authenticat
 revoke all on table public.bebidas_sessoes_senha from public, anon, authenticated;
 revoke all on table public.bebidas_login_tentativas from public, anon, authenticated;
 
+drop function if exists public.bebidas_nome_norm(text) cascade;
 create or replace function public.bebidas_nome_norm(p_nome text)
 returns text language sql immutable set search_path = public, extensions as $$
   select trim(regexp_replace(
@@ -1101,6 +1102,7 @@ end $idx$;
 -- Cast seguro text->uuid: variante antiga guarda id em text; valor que
 -- nao e uuid valido vira null em vez de quebrar a migracao inteira
 -- (return type mismatch / operator does not exist: uuid = text).
+drop function if exists public.bebidas_uuid_seguro(text) cascade;
 create or replace function public.bebidas_uuid_seguro(p_valor text)
 returns uuid language sql immutable set search_path = public, extensions as $$
   select case when trim(coalesce(p_valor, '')) ~
